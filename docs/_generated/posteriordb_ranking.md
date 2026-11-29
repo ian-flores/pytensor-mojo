@@ -22,8 +22,4 @@
 |---|---:|---:|---|
 | `Scan` | 5 | 2 | arma-arma11, garch-garch11, hmm_example-hmm_example, hudson_lynx_hare-lotka_volterra, one_comp_mm_elim_abs-one_comp_mm_elim_abs |
 | `Split` | 3 | 0 | arma-arma11, garch-garch11, hmm_example-hmm_example |
-| `AllocDiag` | 2 | 0 | gp_pois_regr-gp_regr, gp_pois_regr-gp_pois_regr |
-| `Cholesky` | 2 | 0 | gp_pois_regr-gp_regr, gp_pois_regr-gp_pois_regr |
-| `ExtractDiag` | 2 | 0 | gp_pois_regr-gp_regr, gp_pois_regr-gp_pois_regr |
-| `SolveTriangular` | 2 | 0 | gp_pois_regr-gp_regr, gp_pois_regr-gp_pois_regr |
 | `CAReduce[OR]` | 1 | 0 | hmm_example-hmm_example |

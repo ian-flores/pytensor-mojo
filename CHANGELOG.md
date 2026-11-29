@@ -40,6 +40,15 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   constant indices, stepped `Subtensor`, `CumOp`, `AllocEmpty`, `SpecifyShape`, max / min
   reductions, `All` over N-d bool arrays and the scalar op `Second`.
   `PYTENSOR_MOJO_NO_EXT=1` disables them.
+- Linear algebra in `pytensor_mojo/ndcodegen_ext.py`, so MvNormal, LKJCholeskyCov and exact
+  GPs compile: `Cholesky` (NaN factor for non-positive-definite input, as PyTensor),
+  `SolveTriangular`, `ExtractDiag`, `AllocDiag`, N-d advanced get / set / inc indexing,
+  inlined `OpFromGraph`, `DeepCopyOp` and the scalar op `Clip`. Tests against the C backend
+  at rtol 1e-12 (`tests/test_linalg.py`) and four census models against PyMC and nutpie
+  (`bench/phase9_linalg.py`, `tests/test_linalg_models.py`).
+- posteriordb: both exact GPs now compile and match the reference (23 of 28 compile).
+  `models.Port.rtol` documents a looser PyMC tolerance for ill-conditioned ports, and
+  `sweep.py --merge` re-runs a subset without dropping the other results.
 
 ### Fixed
 

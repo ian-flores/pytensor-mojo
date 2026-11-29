@@ -1515,12 +1515,7 @@
    ],
    "symbol": "pdb_gpregr",
    "dim": 3,
-   "missing_tensor": [
-    "AllocDiag",
-    "Cholesky",
-    "ExtractDiag",
-    "SolveTriangular"
-   ],
+   "missing_tensor": [],
    "missing_scalar": [],
    "baseline_missing": [
     "AllocDiag",
@@ -1528,25 +1523,68 @@
     "ExtractDiag",
     "SolveTriangular"
    ],
-   "compiles": false,
-   "matches_pymc": false,
-   "matches_reference": null,
-   "sweep_s": 0.23870916600571945
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": true,
+   "build_s": 5.3483072080416605,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 5.784817601205815e-16,
+    "max_rel_err_grad": 7.70026788184294e-14
+   },
+   "kernel_us": {
+    "mojo": 6.9413914585,
+    "numba": 8.936285834934097
+   },
+   "mojo": {
+    "sampler_s": 0.064999333,
+    "sampler_s_runs": [
+     0.064999333
+    ],
+    "wall_s": 0.6172291249968112,
+    "divergences": 0,
+    "n_params": 3,
+    "missing_params": [],
+    "max_z": 1.439051887581396,
+    "worst_param": "alpha",
+    "max_rhat": 1.0020738283034518,
+    "min_ess_bulk": 5210.334485062176,
+    "means_match": true,
+    "match": true
+   },
+   "nutpie": {
+    "sampler_s": 0.04727554100099951,
+    "sampler_s_runs": [
+     0.04727554100099951
+    ],
+    "wall_s": 0.11619799997424707,
+    "compile_s": 3.562807582959067,
+    "divergences": 0,
+    "n_params": 3,
+    "missing_params": [],
+    "max_z": 1.9091085255846094,
+    "worst_param": "alpha",
+    "max_rhat": 1.0007225490192875,
+    "min_ess_bulk": 5084.961611397422,
+    "means_match": true,
+    "match": true
+   },
+   "speedup": 0.7273234788578447,
+   "sweep_s": 38.80396437499439
   },
   {
    "posterior": "gp_pois_regr-gp_pois_regr",
    "family": "Gaussian process (latent, Poisson)",
    "notes": [
-    "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant)."
+    "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant).",
+    "Checked against PyMC at rtol 1e-6, not 1e-10: the covariance has jitter 1e-10, so cholesky(K) is ill-conditioned (cond(K) up to 1e11 and beyond at large rho). PyMC's own logp and gradient move by up to 3e-8 and 5e-5 (relative) when the inputs are nudged by 1 ulp; Mojo agrees with PyMC to 1.6e-8 and 1.8e-5 and passes at 1e-7."
    ],
    "symbol": "pdb_gppoisregr",
    "dim": 13,
-   "missing_tensor": [
-    "AllocDiag",
-    "Cholesky",
-    "ExtractDiag",
-    "SolveTriangular"
-   ],
+   "missing_tensor": [],
    "missing_scalar": [],
    "baseline_missing": [
     "AllocDiag",
@@ -1554,10 +1592,57 @@
     "ExtractDiag",
     "SolveTriangular"
    ],
-   "compiles": false,
-   "matches_pymc": false,
-   "matches_reference": null,
-   "sweep_s": 0.1585816249717027
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": true,
+   "build_s": 3.557681083038915,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-06,
+    "max_rel_err_logp": 1.6212336687674367e-08,
+    "max_rel_err_grad": 1.803154929354904e-05
+   },
+   "kernel_us": {
+    "mojo": 1.9032293125000002,
+    "numba": 8.396040829829872
+   },
+   "mojo": {
+    "sampler_s": 0.532919042,
+    "sampler_s_runs": [
+     0.532919042
+    ],
+    "wall_s": 1.4186285419855267,
+    "divergences": 29,
+    "n_params": 13,
+    "missing_params": [],
+    "max_z": 1.7839206986942087,
+    "worst_param": "f[11]",
+    "max_rhat": 1.0062269183950419,
+    "min_ess_bulk": 740.7123514779739,
+    "means_match": true,
+    "match": true
+   },
+   "nutpie": {
+    "sampler_s": 1.335991458967328,
+    "sampler_s_runs": [
+     1.335991458967328
+    ],
+    "wall_s": 1.5778160829795524,
+    "compile_s": 2.6666433330392465,
+    "divergences": 38,
+    "n_params": 13,
+    "missing_params": [],
+    "max_z": 1.3753632597202408,
+    "worst_param": "f[9]",
+    "max_rhat": 1.0066217625624803,
+    "min_ess_bulk": 412.70214958726876,
+    "means_match": true,
+    "match": true
+   },
+   "speedup": 2.50693136044354,
+   "sweep_s": 26.508892000012565
   },
   {
    "posterior": "hudson_lynx_hare-lotka_volterra",

@@ -13,8 +13,10 @@ Contents:
 - Phase 2: NUTS with no Python in the gradient loop (Mojo C ABI driven by nuts-rs)
 - Phase 3: generated N-d, fused, SIMD code through the same C ABI
 - Phase 4: special functions and common likelihoods (census, accuracy, sampling)
+- Phase 6: posteriordb sweep
 - Phase 7: SIMD transcendentals (vectorized exp, log, log1p, expm1, lgamma)
 - Phase 8: fusion planner sees through broadcast dims; SIMD generic Dot
+- Phase 9: linear algebra (Cholesky, triangular solves, diagonal ops, N-d advanced indexing)
 - Caveats across all phases
 - Test record
 
@@ -1157,6 +1159,181 @@ back under the same machine load; "before" is main at 18bf504.
   were not rerun in this phase; they wait for a quiet machine.
 
 ---
+
+# Phase 9: linear algebra
+
+Goal: compile MvNormal, LKJCholeskyCov and exact GP models. The posteriordb sweep found both
+exact GPs blocked on `Cholesky`, `SolveTriangular`, `AllocDiag` and `ExtractDiag`.
+
+## 1. Census
+
+Four small PyMC models in `bench/phase9_linalg.py`, plus the two posteriordb GPs. The table
+lists what `missing_ops` reports with `ndcodegen_ext` switched off, on the optimized logp +
+gradient graph:
+
+| model | dim | missing before Phase 9 (ext off) |
+|---|---:|---|
+| MvNormal, fixed cov, N=5, 40 rows | 5 | `SolveTriangular` |
+| MvNormal, chol from LKJCholeskyCov, N=3, 60 rows | 9 | `SolveTriangular`, `AllocDiag`, `ExtractDiag` (+ `CumOp`, `IncSubtensor` from Phase 6) |
+| marginal GP, `pm.gp.Marginal` + ExpQuad, N=40 | 3 | `Cholesky`, `SolveTriangular`, `AllocDiag`, `ExtractDiag`, `OpFromGraph`, scalar `Clip` |
+| latent GP, `pm.gp.Latent` + ExpQuad, Poisson, N=30 | 32 | `Cholesky`, `SolveTriangular`, `AllocDiag`, `ExtractDiag`, scalar `Clip` |
+| posteriordb `gp_regr`, N=11 | 3 | `Cholesky`, `SolveTriangular`, `AllocDiag`, `ExtractDiag` |
+| posteriordb `gp_pois_regr`, N=11 | 13 | `Cholesky`, `SolveTriangular`, `AllocDiag`, `ExtractDiag` |
+
+Findings from the census:
+
+- **No dedicated gradient ops.** PyTensor 3.3 writes the Cholesky gradient symbolically
+  (Murray 2016): two upper `SolveTriangular` with matrix right-hand sides, `tril` as an
+  elementwise mask, `diag` / `diagonal` as `AllocDiag` / `ExtractDiag`, and a `Dot`. The
+  `SolveTriangular` gradient is another `SolveTriangular` on the transposed factor. There is no
+  `CholeskyGrad`, and no `Det`, `SlogDet` or `MatrixInverse`: the log-determinant is
+  `sum(log(diagonal(L)))`.
+- **Core ops, not `Blockwise`.** Without batch dims PyTensor rewrites the `Blockwise` wrappers
+  away, so only the core 2-D ops reach codegen.
+- **`missing_ops` blind spots again.** The LKJ and GP graphs contain N-d advanced indexing:
+  `zeros(3, 3)[r, c].set(v)` (PyMC's `fill_triangular`), `M[arange, arange].inc(x)` (adding a
+  jitter or noise diagonal), `T[:, d, d].set(...)` on a `(1, 3, 3)` tensor, and row gathers
+  `M[idx]` of a matrix. `missing_ops` counts every `AdvancedSubtensor` / `AdvancedIncSubtensor`
+  as supported, but `ndcodegen` only emits the 1-D gather and the 1-D scatter-add, so these
+  would have raised in codegen.
+- **`OpFromGraph`.** The marginal GP's graph keeps a non-inlined `OpFromGraph` whose inner graph
+  is one `ExtractDiag`.
+
+## 2. Implementation
+
+All in `pytensor_mojo/ndcodegen_ext.py`, through the existing hooks. `ndcodegen.py` is not
+touched.
+
+| op | implementation |
+|---|---|
+| `Cholesky` | unblocked left-looking Cholesky-Crout, one division per off-diagonal entry; reads only the requested triangle; `lower=False` factors the transposed view and returns a transposed view |
+| `SolveTriangular` | row-oriented forward / back substitution; the row update `x[i, :] -= a_ik x[k, :]` runs W lanes wide plus a scalar tail, with the same operations per element at any width; `unit_diagonal`, `b_ndim` 1 or 2, any strides for A and b |
+| `ExtractDiag` | strided view (stride s1 + s2), any offset and axis pair, N-d |
+| `AllocDiag` | zero-filled square buffer plus the diagonal, any offset (1-D input) |
+| N-d advanced indexing | get, set and inc with 1-D integer arrays on consecutive dims and full slices elsewhere; runtime index arrays may be negative |
+| `OpFromGraph` | inlined when its inner graph has no array constants and every inner op is supported |
+| `DeepCopyOp` | view |
+| `Clip` (scalar) | `x < lo ? lo : (x > hi ? hi : x)` with SIMD `select`, as PyTensor's C code |
+
+**Non-positive-definite input.** PyTensor's `Cholesky.perform` calls LAPACK `potrf` and, when
+`info != 0`, returns a factor that is entirely NaN; it does not raise. `potrf` stops at the
+first pivot that is `<= 0` or NaN. The Mojo kernel stops at the first pivot that is not `> 0`
+(the same set, NaN included) and fills the factor with NaN. Downstream, PyMC's
+`posdef covariance` check sees the NaN and the kernel returns status 1, so logp is -inf
+exactly where PyMC's is. `SolveTriangular` follows `trtrs`: an exactly zero diagonal entry
+(non-unit) gives an all-NaN result, and NaN on the diagonal simply propagates.
+
+**Limits.** Core 2-D ops only (no batch dims), float64, O(N^3) scalar or W-wide loops with no
+blocking. Tested to N = 100. The `Dot` products in the Cholesky gradient use the generic
+`ndcodegen` triple loop, which is changed separately.
+
+## 3. Accuracy
+
+Per-op tests are in `tests/test_linalg.py` (35 tests), against the C backend at rtol 1e-12,
+values and gradients:
+
+- `Cholesky`, lower and upper, N = 1, 3, 30, 100, with junk in the unused triangle;
+- **badly scaled SPD matrices** `D C D`, with D spanning 8 decades (cond 1e16). The factor is
+  `D L_C`, which any Cholesky computes to full relative accuracy, so these still pass at
+  rtol 1e-12 with atol 0;
+- non-PD input (indefinite, zero pivot, NaN on the diagonal, semidefinite): all NaN, as in the C
+  backend; the tests assert the C backend's NaN contract too;
+- the gradient of `sum(W * L) + 2 sum(log(diag(L)))` (a log-determinant), well-conditioned and
+  badly scaled;
+- `SolveTriangular`: lower / upper, unit diagonal, vector and matrix b, transposed and strided b,
+  row-scaled A over 8 decades, right-hand-side widths 1, 7, 8, 9 and 40 (SIMD tail); zero pivot
+  gives NaN; gradients for A and b;
+- `ExtractDiag`, `AllocDiag`, N-d advanced indexing (constant and runtime negative indices),
+  `OpFromGraph`, `Clip`, and an MvNormal logp with a computed covariance, with gradients.
+
+**Intrinsically ill-conditioned matrices** (GP kernels with jitter) cannot pass rtol 1e-12
+against LAPACK: their factor is only determined to about cond(K) * eps, and two correct
+implementations with different summation orders differ by that much. They are checked against
+a 50-digit `Decimal` Cholesky instead (N = 30, ExpQuad kernel):
+
+| cond(K) | backward error, Mojo | forward error, Mojo | forward error, LAPACK |
+|---:|---:|---:|---:|
+| 7.9e6 | 6.7e-16 | 4.2e-11 | 6.1e-12 |
+| 1.4e7 | 2.2e-16 | 2.4e-11 | 2.5e-11 |
+| 7.9e8 | 4.4e-16 | 1.5e-9 | 6.0e-10 |
+
+Backward error is `max|L L^T - K| / max|K|`; forward error is `max|L - L_exact| / max|L_exact|`.
+The Mojo factor is backward stable at the eps level and its forward error is within a small
+factor of LAPACK's (1x to 7x). The tests assert backward error below 4 N eps and forward
+error below 10x LAPACK's.
+
+## 4. Models vs PyMC
+
+`tests/test_linalg_models.py` and the posteriordb sweep, 20 points each
+(`sweep.check_vs_pymc`):
+
+| model | rtol | worst logp rel. error | worst grad rel. error |
+|---|---:|---:|---:|
+| MvNormal, fixed cov | 1e-10 | 5.9e-16 | 4.3e-16 |
+| MvNormal, LKJ | 1e-10 | 5.4e-16 | 1.6e-14 |
+| marginal GP | 1e-10 | 1.1e-15 | 4.8e-12 |
+| latent GP (jitter 1e-6) | 1e-8 | 6.6e-10 | 3.9e-8 |
+| posteriordb `gp_regr` | 1e-10 | 5.8e-16 | 7.7e-14 |
+| posteriordb `gp_pois_regr` (jitter 1e-10) | 1e-6 | 1.6e-8 | 1.8e-5 |
+
+The two looser tolerances are justified by conditioning, measured on PyMC itself: nudging each
+input point by 1 ulp (`np.nextafter`) moves PyMC's own logp / gradient by 8e-11 / 2e-8 for the
+latent GP and by 3e-8 / 5e-5 for `gp_pois_regr` (worst at rho = 39, where K is numerically
+singular). Mojo's disagreement with PyMC is of the same order. The latent GP passes at 1e-8 and
+`gp_pois_regr` at 1e-7; the port uses 1e-6. To support this, `models.Port` gained an `rtol`
+field and the sweep's gradient `atol` scales with it (`10 * rtol * scale`, the old 1e-9 at
+rtol 1e-10).
+
+**Sampling** with `pytensor_mojo.sample` against nutpie (4 chains, 1000 + 1000, seed 11,
+unconstrained space): the marginal GP (3 parameters, worst |z| 1.24) and the LKJ MvNormal
+(9 parameters, worst |z| 0.97) match within 4.5 combined MCSE, with sd within 20%, R-hat
+< 1.01 and ESS > 400.
+
+## 5. posteriordb
+
+Re-run for the two GPs only (`sweep.py --models ... --reps 1 --merge`), before the rebase onto
+Phase 8:
+
+| posterior | status | max z vs ref (Mojo / nutpie) | div. (Mojo / nutpie) | kernel us, Mojo / numba | speedup |
+|---|---|---|---:|---:|---:|
+| `gp_regr` | matches reference | 1.44 / 1.91 | 0 / 0 | 6.9 / 8.9 | 0.73x |
+| `gp_pois_regr` | matches reference | 1.78 / 1.38 | 29 / 38 | 1.9 / 8.4 | 2.51x |
+
+**28 posteriors: 23 compile, 23 match PyMC, 21 match the reference.** Only the 5 `Scan` models
+are still blocked. The speedups are single timing runs on a shared machine, not benchmarks.
+
+## 6. Kernel timing
+
+Per-evaluation logp + gradient, Mojo kernel through the Rust driver against PyTensor's numba
+backend (Phase 2 method, shared machine, single measurement each). These were measured before
+the branch was rebased onto Phase 8 (SIMD generic `Dot`); a re-run after the rebase, under load
+average 24 from other jobs, roughly doubled both columns and is not usable as a comparison:
+
+| model | Mojo us | numba us |
+|---|---:|---:|
+| MvNormal, fixed cov | 0.88 | 2.46 |
+| MvNormal, LKJ | 2.35 | 6.29 |
+| marginal GP, N=40 | 63.7 | 31.4 |
+| latent GP, N=30 | 16.5 | 17.5 |
+
+The marginal GP is 2x slower than numba. Its gradient has N x N matrix products and two
+triangular solves with N right-hand sides, all O(N^3). Measured alone at N=40 through
+`MOJO_ND`, after subtracting the call overhead, the triangular solve is close to numba's LAPACK
+once its row update is W-wide (about 3x slower as a scalar loop), the Cholesky costs about 2x
+LAPACK, and the pre-Phase-8 scalar `Dot` was about 10x slower than BLAS and dominated.
+
+## NOT done in Phase 9
+
+- `Blockwise` (batched) linear algebra, `Solve`, `MatrixInverse`, `Det` / `SlogDet`, `Eigh`
+  (none appeared in the census).
+- Blocked or SIMD Cholesky. Kernel timings with Phase 8's SIMD `Dot` on a quiet machine.
+  Large-N GPs (N in the hundreds or more) will be slow.
+- `AllocDiag` of N-d input; advanced indexing with non-consecutive index arrays, partial slices
+  or bool masks.
+- No multi-rep sampling benchmark of the GP or LKJ models.
+
+---
+
 
 # Caveats across all phases
 

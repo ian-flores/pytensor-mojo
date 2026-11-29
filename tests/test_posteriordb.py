@@ -1,7 +1,7 @@
 """posteriordb ports (bench/posteriordb/models.py) through ndcodegen vs PyMC.
 
 By default a fast subset of small models is compiled and its logp / dlogp checked against
-PyMC at rtol 1e-10 on 20 points (no sampling). Set ``PYTENSOR_MOJO_POSTERIORDB_FULL=1`` to
+PyMC at rtol 1e-10 (or the port's documented ``rtol``) on 20 points (no sampling). Set ``PYTENSOR_MOJO_POSTERIORDB_FULL=1`` to
 run the whole sweep, including sampling and the comparison with the reference draws.
 
 The posteriordb files are read from ``.cache/posteriordb`` (or ``$POSTERIORDB_PATH``); fetch
@@ -38,6 +38,8 @@ FAST = [
     "low_dim_gauss_mix-low_dim_gauss_mix",       # ordered transform: CumOp, stepped Subtensor, Second
     "dogs-dogs",                                 # All over a 2-D bool array
     "nes_logit_data-nes_logit_model",            # length-1 view q[1:] in a fused loop
+    "gp_pois_regr-gp_regr",                      # Cholesky, SolveTriangular, diag ops (Phase 9)
+    "gp_pois_regr-gp_pois_regr",                 # latent GP, jitter 1e-10: checked at the port's rtol 1e-6
 ]
 FULL = os.environ.get("PYTENSOR_MOJO_POSTERIORDB_FULL", "0") == "1"
 
