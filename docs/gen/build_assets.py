@@ -166,7 +166,7 @@ TENSOR_NOTES = {
     "ScalarFromTensor": "view",
     "TensorFromScalar": "view",
     "MakeVector": "bool vectors folded into All; float vectors materialized",
-    "Dot": "2-D/1-D combinations; mat-vec fused into loops (row dot inlined, X^T w accumulated); otherwise scalar loops, no BLAS",
+    "Dot": "2-D/1-D combinations; mat-vec fused into loops (row dot inlined, X^T w accumulated, also through broadcast-dim views); otherwise SIMD dot / axpy loops, no BLAS",
     "AdvancedSubtensor": "1-D gather a[idx]; inlined into fused loops (splat when all lanes share an index)",
     "AdvancedSubtensor1": "alias of AdvancedSubtensor in PyTensor 3",
     "AdvancedIncSubtensor": "1-D scatter-add inc_subtensor(a[idx], v); fused as a run-length register accumulator",

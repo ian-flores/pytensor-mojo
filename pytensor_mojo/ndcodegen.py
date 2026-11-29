@@ -61,6 +61,7 @@ AdvancedIncSubtensor1 = getattr(_st, "AdvancedIncSubtensor1", AdvancedIncSubtens
 
 CACHE = pathlib.Path(os.environ.get("PYTENSOR_MOJO_CACHE", pathlib.Path(__file__).parent / "__mojocache__"))
 W = int(os.environ.get("PYTENSOR_MOJO_SIMD", "8"))
+COLDOT_MAX_K = 64   # max SIMD accumulators of one fused column-dot (X^T @ w)
 # Opt-in: x / splat(s) -> x * splat(1 / s) inside SIMD loops (changes rounding by <= 1-2 ulp).
 RECIP = os.environ.get("PYTENSOR_MOJO_RECIP", "0") == "1"
 # exp/log/log1p/expm1/gammaln come from pytensor_mojo.mojo_math (vectorized; PYTENSOR_MOJO_LIBM=1
@@ -509,7 +510,11 @@ class Codegen:
                         if len(dcl) == 1 and isinstance(dcl[0].op, Dot) and dcl[0].inputs[1] is c.outputs[0]:
                             dot = dcl[0]
                             sq = _clients(fg, dot.outputs[0])
-                            if len(sq) == 1 and _ds_is(sq[0], _squeeze1) and dot.inputs[0].type.ndim == 2:
+                            kdim = dot.inputs[0].type.shape[0] if dot.inputs[0].type.ndim == 2 else None
+                            # cap the accumulator count: a large K (e.g. X @ w over a short loop)
+                            # would emit K SIMD accumulators; leave those to row-dot / matvec
+                            if len(sq) == 1 and _ds_is(sq[0], _squeeze1) and kdim is not None \
+                                    and kdim <= COLDOT_MAX_K:
                                 p.coldots.setdefault(k, []).append((c, dot, sq[0]))
                                 continue
                     p.materialize.add(k)
@@ -1256,12 +1261,66 @@ class Codegen:
         ptr = self.alloc("float64", full)
         i, j, k = self.fresh("j"), self.fresh("j"), self.fresh("j")
         acc = self.fresh("s")
-        self.emit(f"for {i} in range({M}):")
-        self.emit(f"    for {j} in range({P}):")
-        self.emit(f"        var {acc} = Float64(0)")
-        self.emit(f"        for {k} in range({K}):")
-        self.emit(f"            {acc} += {self.scalar_of(A2, [i, k])} * {self.scalar_of(B2, [k, j])}")
-        self.emit(f"        {ptr}[unsafe_offset={_add(_mul(i, P), j)}] = {acc}")
+        a_k, b_k, a_i = A2.strides[1], B2.strides[0], A2.strides[0]
+        if a_k == "1" and b_k == "1" and K != "1":
+            # SIMD dot over k (both operands contiguous along k): W-lane partial sums + tail
+            kk = self.fresh("k")
+            self.emit("# dot: simd over k")
+            self.emit(f"for {i} in range({M}):")
+            self.emit(f"    for {j} in range({P}):")
+            self.emit(f"        var {acc} = SIMD[DType.float64, W](0)")
+            self.emit(f"        var {acc}_t = Float64(0)")
+            self.emit(f"        var {kk} = 0")
+            self.emit(f"        while {kk} + W <= {K}:")
+            self.emit(f"            {acc} += {A2.ptr}.unsafe_offset({A2.index([i, kk])}).unsafe_load[width=W]()"
+                      f" * {B2.ptr}.unsafe_offset({B2.index([kk, j])}).unsafe_load[width=W]()")
+            self.emit(f"            {kk} += W")
+            self.emit(f"        while {kk} < {K}:")
+            self.emit(f"            {acc}_t += {self.scalar_of(A2, [i, kk])} * {self.scalar_of(B2, [kk, j])}")
+            self.emit(f"            {kk} += 1")
+            self.emit(f"        {ptr}[unsafe_offset={_add(_mul(i, P), j)}] = {acc}.reduce_add() + {acc}_t")
+        elif a_i == "1" and P == "1" and M != "1":
+            # A contiguous along i, matrix-vector: axpy over i, out[i:i+W] += A[i:i+W, k] * b[k]
+            ii = self.fresh("i")
+            self.emit("# dot: simd axpy over i")
+            self.emit(f"for {i} in range({M}):")
+            self.emit(f"    {ptr}[unsafe_offset={i}] = 0.0")
+            self.emit(f"for {k} in range({K}):")
+            self.emit(f"    var {acc} = {self.scalar_of(B2, [k, '0'])}")
+            self.emit(f"    var {ii} = 0")
+            self.emit(f"    while {ii} + W <= {M}:")
+            self.emit(f"        {ptr}.unsafe_offset({ii}).unsafe_store({ptr}.unsafe_offset({ii}).unsafe_load[width=W]()"
+                      f" + {A2.ptr}.unsafe_offset({A2.index([ii, k])}).unsafe_load[width=W]() * SIMD[DType.float64, W]({acc}))")
+            self.emit(f"        {ii} += W")
+            self.emit(f"    while {ii} < {M}:")
+            self.emit(f"        {ptr}[unsafe_offset={ii}] += {self.scalar_of(A2, [ii, k])} * {acc}")
+            self.emit(f"        {ii} += 1")
+        elif B2.strides[1] == "1" and P != "1":
+            # B contiguous along j (matrix-matrix, C order): out[i, j:j+W] += A[i, k] * B[k, j:j+W]
+            jj = self.fresh("i")
+            self.emit("# dot: simd axpy over j")
+            self.emit(f"for {i} in range({M}):")
+            self.emit(f"    for {j} in range({P}):")
+            self.emit(f"        {ptr}[unsafe_offset={_add(_mul(i, P), j)}] = 0.0")
+            self.emit(f"    for {k} in range({K}):")
+            self.emit(f"        var {acc} = {self.scalar_of(A2, [i, k])}")
+            self.emit(f"        var {jj} = 0")
+            self.emit(f"        while {jj} + W <= {P}:")
+            row = _add(_mul(i, P), jj)
+            self.emit(f"            {ptr}.unsafe_offset({row}).unsafe_store({ptr}.unsafe_offset({row}).unsafe_load[width=W]()"
+                      f" + {B2.ptr}.unsafe_offset({B2.index([k, jj])}).unsafe_load[width=W]() * SIMD[DType.float64, W]({acc}))")
+            self.emit(f"            {jj} += W")
+            self.emit(f"        while {jj} < {P}:")
+            self.emit(f"            {ptr}[unsafe_offset={_add(_mul(i, P), jj)}] += {acc} * {self.scalar_of(B2, [k, jj])}")
+            self.emit(f"            {jj} += 1")
+        else:
+            self.emit("# dot: generic scalar")
+            self.emit(f"for {i} in range({M}):")
+            self.emit(f"    for {j} in range({P}):")
+            self.emit(f"        var {acc} = Float64(0)")
+            self.emit(f"        for {k} in range({K}):")
+            self.emit(f"            {acc} += {self.scalar_of(A2, [i, k])} * {self.scalar_of(B2, [k, j])}")
+            self.emit(f"        {ptr}[unsafe_offset={_add(_mul(i, P), j)}] = {acc}")
         if o.type.ndim == 0:
             s = self.fresh("s")
             self.emit(f"var {s} = {ptr}[unsafe_offset=0]")
@@ -1371,6 +1430,8 @@ def build_library(fgraph, name, flat_input_dim=None, simd=W):
     info : dict
         ``consts`` (constant, layout, dtype), output shape expressions, ``source``, ``src_path``.
     """
+    from . import fusion_rewrites
+    fgraph = fusion_rewrites.prepare(fgraph)   # clone + sink broadcast dims, re-fuse (Phase 8)
     cg = Codegen(fgraph, name, simd)
     body = cg.generate()
     nin = len(fgraph.inputs)

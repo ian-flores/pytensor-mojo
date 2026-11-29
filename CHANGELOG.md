@@ -6,6 +6,13 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Added
 
+- Fusion through broadcast dims (`pytensor_mojo/fusion_rewrites.py`). Elemwise nodes on
+  `(n, 1)` operands, which PyTensor produces after an ExpandDims, are rewritten to 1-D and
+  re-fused, so `X^T ((y - mu) / sigma^2)` and `X @ (sqrt(spd) * z)` join the data loop. Kernel
+  time drops 4.5x on posteriordb `diamonds`, 4.0x on `arK`, 3.3x on `blr` and 3.2x on
+  `accel_gp`; no other posteriordb model changes.
+- SIMD generic Dot fallback (dot over k, axpy over i or j); scalar loops only for strided
+  layouts.
 - Vectorized float64 `exp`, `log`, `log1p`, `expm1` and `lgamma` (x > 0) in generated code
   (`pytensor_mojo/mojo_math.py`, fdlibm algorithms plus a Chebyshev lgamma kernel). These are
   the default now, within 0.91 ulp (lgamma 3.71 ulp), measured over 10M points each with
@@ -36,6 +43,7 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Fixed
 
+- A fused column-dot no longer emits an unbounded number of accumulators (cap at 64).
 - A length-1 view such as `q[1:]` feeding a fused loop was read with stride 1 instead of
   being broadcast, which gave wrong logp and gradients silently (found by the posteriordb
   sweep on `nes_logit_model`).
