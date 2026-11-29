@@ -5,7 +5,7 @@ also change the cache key.
 
 | Flag | Default | Effect |
 |---|---|---|
-| `PYTENSOR_MOJO_LIBM=1` | off | `exp`, `log`, `log1p`, `expm1` and `gammaln` call libm one SIMD lane at a time, instead of the vectorized implementations in `pytensor_mojo.mojo_math` |
+| `PYTENSOR_MOJO_LIBM=1` | off | `exp`, `log`, `log1p`, `expm1`, `gammaln`, `erf` and `erfc` call libm one SIMD lane at a time, `psi` uses the previous per-lane implementation and `erfcx` a per-lane libm form, instead of the vectorized implementations in `pytensor_mojo.mojo_math` |
 | `PYTENSOR_MOJO_RECIP=1` | off | Inside SIMD loops, `x / s` with a loop-invariant scalar `s` becomes `x * (1 / s)` |
 | `PYTENSOR_MOJO_SIMD=N` | 8 | SIMD width of the main loops (float64 lanes) |
 | `PYTENSOR_MOJO_CACHE=DIR` | `pytensor_mojo/__mojocache__` | Location of generated sources and libraries |

@@ -3,7 +3,7 @@
 Shift x up to y >= 30 with the recurrences, then use the Stirling / asymptotic series with
 exact Bernoulli numbers through B_40. Truncation error at y >= 30 is below 1e-40.
 """
-from decimal import Decimal, getcontext
+from decimal import Decimal, getcontext, localcontext
 from fractions import Fraction
 
 getcontext().prec = 45
@@ -182,3 +182,71 @@ def lgamma_D(x: float) -> Decimal:
         return _lgamma_dec_pos(d)
     s, _ = _sincos_pi(d)
     return (_PI / abs(s)).ln() - _lgamma_dec_pos(1 - d)
+
+
+# ---- Phase 10 references: erf, erfc, erfcx, psi (Decimal-valued) ------------------------
+def _erf_taylor_D(d: Decimal) -> Decimal:
+    """erf by its Taylor series, for |d| <= 3, carried at 62 digits (the terms peak near e^9)."""
+    with localcontext() as ctx:
+        ctx.prec = 62
+        s, term, n = Decimal(0), d, 0
+        while abs(term) > abs(d) * Decimal(10) ** -60:
+            s += term / (2 * n + 1)
+            n += 1
+            term *= -d * d / n
+        return 2 / _PI_75.sqrt() * s
+
+
+def _erfc_cf_D(d: Decimal) -> Decimal:
+    """erfc for d >= 3 by the Laplace continued fraction (backward, enough terms for 40 digits)."""
+    nterms = 40 + int(1600 / min(float(d), 1e3) ** 2)   # measured: 160 terms reach 1e-42 at d = 3
+    f = d
+    for n in range(nterms, 0, -1):
+        f = d + Decimal(n) / 2 / f
+    return (-(d * d)).exp() / _PI.sqrt() / f
+
+
+def _erfcx_cf_D(d: Decimal) -> Decimal:
+    nterms = 40 + int(1600 / min(float(d), 1e3) ** 2)   # measured: 160 terms reach 1e-42 at d = 3
+    f = d
+    for n in range(nterms, 0, -1):
+        f = d + Decimal(n) / 2 / f
+    return 1 / _PI.sqrt() / f
+
+
+_PI_75 = Decimal("3.141592653589793238462643383279502884197169399375105820974944592307816406286")
+
+
+def erfc_D(x: float) -> Decimal:
+    d = Decimal(x)
+    if d >= 3:
+        return _erfc_cf_D(d)
+    if d <= -3:
+        return 2 - _erfc_cf_D(-d)
+    with localcontext() as ctx:
+        ctx.prec = 62
+        return +(1 - _erf_taylor_D(d))
+
+
+def erf_D(x: float) -> Decimal:
+    d = Decimal(x)
+    if abs(d) < 3:
+        return _erf_taylor_D(d)
+    r = 1 - _erfc_cf_D(abs(d))
+    return r if d > 0 else -r
+
+
+def erfcx_D(x: float) -> Decimal:
+    """exp(x^2) erfc(x)."""
+    d = Decimal(x)
+    if d >= 3:
+        return _erfcx_cf_D(d)
+    return (d * d).exp() * erfc_D(x)
+
+
+def psi_D(x: float) -> Decimal:
+    d = Decimal(x)
+    if d > 0:
+        return _psi_dec_pos(d)
+    s, c = _sincos_pi(d)
+    return _psi_dec_pos(1 - d) - _PI * c / s
