@@ -26,6 +26,14 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   and sampling against nutpie improves from 1.7-2.5x to 2.1-3.2x on those models. Eight schools
   regresses slightly at 4 chains (0.86x, +12 ns per evaluation).
 - `PYTENSOR_MOJO_LIBM=1`, which restores per-lane libm calls.
+- Vectorized `psi`, `erf`, `erfc` and the new op `erfcx` in generated code
+  (`pytensor_mojo/mojo_math.py`): fdlibm's erf/erfc pieces with a compensated erfc, a degree-24
+  digamma kernel fitted in 40-digit Decimal (`bench/fit_psi.py`) with a double-double
+  recurrence, and erfcx from fdlibm's erfc rationals. Measured over 10M points each against
+  40-digit references (`bench/phase10_accuracy.py`): erf 0.94 ulp, erfc 1.64 ulp including
+  subnormal results, psi 1.92 ulp for x > 0, erfcx 2.49 ulp; psi at negative x is within the
+  previous implementation's relative bound. `erfcx` makes `pm.Censored` normal likelihoods and
+  normal `logcdf` compile. `PYTENSOR_MOJO_LIBM=1` restores the per-lane versions.
 - Special functions in generated code:
   - gammaln (libm `lgamma_r`) and psi / digamma (own implementation);
   - erf, erfc, expm1, log1mexp, pow, sign, isinf, isnan, floor, ceil, log2, log10, tanh, sin,

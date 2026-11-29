@@ -9,6 +9,11 @@ relative terms (its condition number grows near the poles).
 
 Usage: python bench/phase10_accuracy.py [--n 10000000] [--funcs psi,erf,erfc,erfcx]
                                         [--out bench/phase10_accuracy.json] [--workers N]
+                                        [--only SET-PREFIX]
+With PYTENSOR_MOJO_LIBM=1 it measures the per-lane implementations instead, for example
+the previous psi on its negative-x set:
+  PYTENSOR_MOJO_LIBM=1 python bench/phase10_accuracy.py --funcs psi --only negative \
+      --out bench/phase10_psi_negative_libm.json
 """
 from __future__ import annotations
 
@@ -94,11 +99,13 @@ def compiled(name):
     return pytensor.function([x], op(x), mode=MOJO_ND)
 
 
-def measure(name, n, workers=None, chunk=20000):
+def measure(name, n, workers=None, chunk=20000, only=None):
     f = compiled(name)
     rows = []
     with ProcessPoolExecutor(max_workers=workers or os.cpu_count()) as ex:
         for label, xs in point_sets(name, n):
+            if only and not label.startswith(only):
+                continue
             xs = np.ascontiguousarray(xs, dtype=np.float64)
             ys = f(xs)
             parts = [(name, xs[i:i + chunk], ys[i:i + chunk]) for i in range(0, len(xs), chunk)]
@@ -117,12 +124,13 @@ def main():
     ap.add_argument("--n", type=int, default=10_000_000)
     ap.add_argument("--funcs", default=",".join(FUNCS))
     ap.add_argument("--workers", type=int, default=None)
+    ap.add_argument("--only", default=None, help="measure only the sets whose label starts with this")
     ap.add_argument("--out", default=str(ROOT / "bench" / "phase10_accuracy.json"))
     a = ap.parse_args()
     allrows = []
     for name in a.funcs.split(","):
         t = time.time()
-        rows = measure(name, a.n, workers=a.workers)
+        rows = measure(name, a.n, workers=a.workers, only=a.only)
         allrows += rows
         print(f"{name}: {sum(r['n'] for r in rows):,} points in {time.time() - t:.0f}s, "
               f"max {max(r['max_ulp'] for r in rows):.3f} ulp", flush=True)

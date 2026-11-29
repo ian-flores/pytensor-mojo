@@ -317,7 +317,7 @@ def _exp_core[w: Int](xh: SIMD[DType.float64, w], xl: SIMD[DType.float64, w]) ->
 comptime _PSI_T0 = __PSI_T0__
 comptime _PSI_C0 = __PSI_C0__
 comptime _PSI_N = __PSI_N__
-comptime _PSI_CHEB = [__PSI_COEFS__]
+comptime _PSI_POLY = [__PSI_COEFS__]
 comptime _PI = 3.14159265358979323846264338327950288
 
 
@@ -327,10 +327,10 @@ def _psi_g[w: Int](t: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
     # in the power basis; measured 1.0 ulp max, where Clenshaw in 2t - 1 gave 1.9)
     comptime F = SIMD[DType.float64, w]
     var v = t - F(0.5)
-    comptime cn = _PSI_CHEB[_PSI_N - 1]
+    comptime cn = _PSI_POLY[_PSI_N - 1]
     var acc = F(cn)
     comptime for j in range(_PSI_N - 2, -1, -1):
-        comptime cj = _PSI_CHEB[j]
+        comptime cj = _PSI_POLY[j]
         acc = v.fma(acc, F(cj))
     return acc
 
@@ -380,38 +380,44 @@ def _psi_pos[w: Int](x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
 
 
 @always_inline
-def _sin_kernel[w: Int](z: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
-    # fdlibm k_sin, |z| <= pi/4, no tail
+def _sin_kernel[w: Int](z: SIMD[DType.float64, w], y: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
+    # fdlibm k_sin: sin(z + y), |z| <= pi/4, |y| below half an ulp of z
     comptime F = SIMD[DType.float64, w]
     var zz = z * z
     var ww = zz * zz
     var r = F(8.33333333332248946124e-03) + zz * (F(-1.98412698298579493134e-04) + zz * F(2.75573137070700676789e-06)) + zz * ww * (F(-2.50507602534068634195e-08) + zz * F(1.58969099521155010221e-10))
-    return z + (zz * z) * (F(-1.66666666666666324348e-01) + zz * r)
+    var v = zz * z
+    return z - ((zz * (F(0.5) * y - v * r) - y) - v * F(-1.66666666666666324348e-01))
 
 
 @always_inline
-def _cos_kernel[w: Int](z: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
-    # fdlibm k_cos, |z| <= pi/4, no tail
+def _cos_kernel[w: Int](z: SIMD[DType.float64, w], y: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
+    # fdlibm k_cos: cos(z + y), |z| <= pi/4, |y| below half an ulp of z
     comptime F = SIMD[DType.float64, w]
     var zz = z * z
     var ww = zz * zz
     var r = zz * (F(4.16666666666666019037e-02) + zz * (F(-1.38888888888741095749e-03) + zz * F(2.48015872894767294178e-05))) + ww * ww * (F(-2.75573143513906633035e-07) + zz * (F(2.08757232129817482790e-09) + zz * F(-1.13596475577881948265e-11)))
     var hz = F(0.5) * zz
     var w1 = F(1) - hz
-    return w1 + (((F(1) - w1) - hz) + zz * r)
+    return w1 + (((F(1) - w1) - hz) + (zz * r - z * y))
+
+
+comptime _PI_LO = 1.2246467991473532e-16   # pi - _PI as doubles
 
 
 @always_inline
 def _cotpi[w: Int](x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
-    # cot(pi x) with exact reduction: r = x - round(x) in [-1/2, 1/2], then |r| or 1/2 - |r|
-    # (both exact) times pi lands in [0, pi/4]
+    # cot(pi x) with exact reduction: r = x - round(x) in [-1/2, 1/2], then b = |r| or 1/2 - |r|
+    # (both exact); pi b lands in [0, pi/4] and is carried as z + y (FMA plus pi's low part)
     comptime F = SIMD[DType.float64, w]
     var r = x - round(x)
     var a = abs(r)
     var near = a.le(F(0.25))
-    var z = near.select(a, F(0.5) - a) * F(_PI)
-    var sn = _sin_kernel[w](z)
-    var cs = _cos_kernel[w](z)
+    var b = near.select(a, F(0.5) - a)
+    var z = b * F(_PI)
+    var y = b.fma(F(_PI), -z) + b * F(_PI_LO)
+    var sn = _sin_kernel[w](z, y)
+    var cs = _cos_kernel[w](z, y)
     var c = near.select(cs / sn, sn / cs)
     return r.lt(F(0)).select(-c, c)
 
