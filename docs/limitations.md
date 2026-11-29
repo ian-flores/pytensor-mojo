@@ -6,7 +6,7 @@
 |---|---|
 | Platform | Built and tested only on macOS / Apple Silicon. Linux should be possible, but the build assumes `.dylib`. |
 | Shapes | Fused loops specialize on static dims, which PyMC models with constant data have. Runtime-shaped graphs use a generic path that does not fuse dots or scatters. |
-| Linear algebra | No BLAS. Unfused `Dot` and axis reductions are scalar loops. No Cholesky, solves or determinants. |
+| Linear algebra | No BLAS. Mat-vecs are fused into data loops where possible. Unfused `Dot` uses SIMD dot or axpy loops (scalar only for strided layouts); axis reductions are scalar loops. No Cholesky, solves or determinants. |
 | Indexing | Gather and scatter are 1-D (`a[idx]`). No multi-dimensional advanced indexing. `set_subtensor` / `inc_subtensor` only with constant indices and slices. |
 | Special functions | No trigamma or polygamma, incomplete gamma or beta, Bessel functions or erfcx. |
 | Transcendentals | exp, log, log1p, expm1 and lgamma (x > 0) are vectorized. psi, erf, erfc, pow and trig functions are still per-lane calls; psi appears in gradients that involve gammaln. |

@@ -6,7 +6,7 @@
 | `Alloc` | broadcast fill |
 | `CheckAndRaise` | CheckParameterValue: failed condition returns status 1 |
 | `DimShuffle` | view (transpose, expand, squeeze); no copy |
-| `Dot` | 2-D/1-D combinations; mat-vec fused into loops (row dot inlined, X^T w accumulated); otherwise scalar loops, no BLAS |
+| `Dot` | 2-D/1-D combinations; mat-vec fused into loops (row dot inlined, X^T w accumulated, also through broadcast-dim views); otherwise SIMD dot / axpy loops, no BLAS |
 | `Elemwise` | N-d broadcasting; 1-D loops fused with producers/consumers and emitted as SIMD (W=8) + scalar tail |
 | `Join` | axis 0 of 1-D inputs |
 | `MakeVector` | bool vectors folded into All; float vectors materialized |

@@ -14,6 +14,7 @@ Contents:
 - Phase 3: generated N-d, fused, SIMD code through the same C ABI
 - Phase 4: special functions and common likelihoods (census, accuracy, sampling)
 - Phase 7: SIMD transcendentals (vectorized exp, log, log1p, expm1, lgamma)
+- Phase 8: fusion planner sees through broadcast dims; SIMD generic Dot
 - Caveats across all phases
 - Test record
 
@@ -1052,6 +1053,108 @@ per-run ratios. Measured with no other benchmark jobs running; load average (1, 
   Beta-Binomial).
 - **erf, erfc, pow and trig** are still per-lane libm calls.
 - **lgamma for x <= 0** goes through libm.
+
+---
+
+# Phase 8: fusion planner sees through broadcast dims
+
+The posteriordb sweep (Phase 6) found two models far behind nutpie: `diamonds` at 0.21x (kernel
+169 us, against 47 us for the numba graph) and `accel_gp` at 0.44x.
+
+## Root cause
+
+The optimized FunctionGraph of `diamonds` contains
+
+```
+Dot(Xc^T, true_div(ExpandDims{axis=1}(Composite.1), ExpandDims{axes=(0, 1)}(sigma2)))
+```
+
+The residual `y - mu` comes out of the fused 1-D loop over the 5000 rows. PyTensor's
+`local_dimshuffle_lift` pushes DimShuffles toward the inputs, so the division by sigma^2 is
+applied after the ExpandDims, as a **2-D `(5000, 1)` Elemwise**. The planner only builds fused
+loops from 1-D Elemwise nodes, and it only recognized `Dot(A, ExpandDims(1-D loop output))` as
+the X^T w column-dot consumer. This node matched neither, so the gradient's
+`Xc^T ((y - mu) / sigma^2)` fell back to the scalar generic Dot.
+
+`accel_gp` has the same cause in two places:
+
+- `sqrt(spd) * z` is a `(K, 1)` Elemwise feeding `X @ .`, so the row-dot into the N=133 loop
+  was not recognized.
+- A second `(K, 1)` Elemwise, the chain rule through `sqrt(spd)`, consumed the gradient's Dot.
+  That gave the Dot two clients, which the single-client rule for fused column-dots rejects.
+
+## Fix (general, not per model)
+
+`pytensor_mojo/fusion_rewrites.py`, applied to a clone of the graph just before codegen:
+
+- **`sink_broadcast_dims`.** For any Elemwise whose inputs are all extent-1 on a set of axes
+  D, rewrite `E(x1, ..., xk)` to `ExpandDims_D(E(squeeze_D(x1), ..., squeeze_D(xk)))`. This is
+  exact, since broadcasting over extent-1 axes is the identity. A DimShuffle that only inserted
+  those axes is collapsed.
+- **Merge and re-fuse.** PyTensor's `MergeOptimizer` and `FusionOptimizer` are then re-run, so
+  the now 1-D nodes join the loop that produced their inputs, and duplicate Squeeze views
+  merge. The existing row-dot / column-dot / reduction planning then applies unchanged.
+
+The clone matters: the JIT linker's storage map refers to the original graph's outputs.
+
+Two related changes in `ndcodegen.py`:
+
+- **Column-dot accumulator cap.** A fused column-dot keeps K SIMD accumulators, and the planner
+  used to accept any K. After the rewrite, accel_gp's `X(133 x 20) @ w` was claimed as a
+  column-dot of the length-20 loop, with 133 accumulators. Above `COLDOT_MAX_K = 64` such Dots
+  are left to the row-dot inlining or the generic path.
+- **Generic Dot fallback.** Unfused Dots are no longer always scalar. The strides are static
+  literals, so the codegen picks a SIMD form:
+  - a dot over k, when both operands are contiguous along k;
+  - an axpy over i, when A is contiguous along i (e.g. `X.T @ w` without fusion, and vec-mat);
+  - an axpy over j, for C-order mat-mat.
+  Each variant is tagged in the generated source (`# dot: ...`), and the tests check the tag.
+
+## Result
+
+Kernel time per logp + gradient evaluation, from Rust, min of 5. Both trees were run back to
+back under the same machine load; "before" is main at 18bf504.
+
+| Model | Before (us) | After (us) | Speedup |
+|---|---|---|---|
+| hlr (N=10k) | 20.2 | 20.3 | 0.99x |
+| Rate_1_data-Rate_1_model | 0.0258 | 0.0257 | 1.00x |
+| Rate_3_data-Rate_3_model | 0.0276 | 0.0268 | 1.03x |
+| wells_data-wells_dist | 24.6 | 24.4 | 1.01x |
+| nes_logit_data-nes_logit_model | 9.65 | 9.55 | 1.01x |
+| dogs-dogs | 10.4 | 10.3 | 1.02x |
+| dogs-dogs_hierarchical | 32.4 | 31.9 | 1.01x |
+| earnings-logearn_interaction | 1.18 | 1.16 | 1.02x |
+| earnings-logearn_logheight_male | 0.911 | 0.9 | 1.01x |
+| kidiq-kidscore_momhsiq | 0.375 | 0.37 | 1.02x |
+| kidiq_with_mom_work-kidscore_interaction_c | 0.751 | 0.75 | 1.00x |
+| kilpisjarvi_mod-kilpisjarvi | 0.0836 | 0.0839 | 1.00x |
+| mesquite-logmesquite_logvas | 0.17 | 0.18 | 0.94x |
+| nes2000-nes | 1.6 | 1.6 | 1.00x |
+| radon_mn-radon_pooled | 0.543 | 0.542 | 1.00x |
+| sblrc-blr | 0.539 | 0.163 | 3.30x |
+| diamonds-diamonds | 174 | 38.7 | 4.51x |
+| eight_schools-eight_schools_centered | 0.06 | 0.0625 | 0.96x |
+| eight_schools-eight_schools_noncentered | 0.0542 | 0.0544 | 1.00x |
+| low_dim_gauss_mix-low_dim_gauss_mix | 9.13 | 9.35 | 0.98x |
+| arK-arK | 1.11 | 0.281 | 3.97x |
+| mcycle_gp-accel_gp | 10.7 | 3.39 | 3.15x |
+
+- **Models that gained.** `diamonds` (4.5x) and `accel_gp` (3.2x) are the two models this
+  phase targeted. `arK` (4.0x) and `sblrc-blr` (3.3x) gained from the same rewrite: their
+  graphs contained the same `(n, 1)` pattern.
+- **Everything else is within run-to-run variation (0.94-1.03x).** The one model below 0.97x,
+  `logmesquite` (+10 ns), produced **byte-identical generated code** before and after (same
+  content hash), so that difference is measurement or library-placement noise.
+- **Correctness.** All existing tests pass, including the rtol 1e-10 model tests and the
+  posteriordb subset. New tests in `tests/test_fusion_planner.py`:
+  - diamonds-style and accel_gp-style models fuse completely: no `# dot:` fallback in the
+    generated source, and a small static stack workspace. They also match PyMC at rtol 1e-10.
+  - the rewrite removes every `(n, 1)` Elemwise and does not mutate the linker's graph.
+  - each generic Dot path matches the C backend at rtol 1e-12, with the expected SIMD path
+    asserted.
+- **Not yet done.** Sampling benchmarks against nutpie, which update the posteriordb tables,
+  were not rerun in this phase; they wait for a quiet machine.
 
 ---
 
