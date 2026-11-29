@@ -4,7 +4,7 @@ For each hand-ported posterior in ``models.MODELS``:
 
 1. build the PyMC model and list the ops ``ndcodegen`` cannot emit (``missing_ops``);
 2. if nothing is missing, compile it through ``ndcodegen`` and check logp / dlogp against
-   PyMC at rtol 1e-10 on 20 points;
+   PyMC at rtol 1e-10 on 20 points (looser only where the port documents why, ``Port.rtol``);
 3. sample it with ``pytensor_mojo.sample`` and with nutpie (4 chains, 1000 tune + 1000 draws,
    same seed), time both, and compare each with the posteriordb reference draws: every
    parameter mean must lie within ``Z_TOL`` combined MCSEs of the reference mean and the max
@@ -84,11 +84,12 @@ def optimized_graph(model):
     return _Capture.sink[-1], dim
 
 
-def check_vs_pymc(model, so, sym, data, dim, n_points=20, seed=42):
+def check_vs_pymc(model, so, sym, data, dim, n_points=20, seed=42, rtol=RTOL):
     """Generated logp / dlogp vs PyMC's compile_logp / compile_dlogp on ``n_points`` points.
 
     Points are drawn around the initial point in the unconstrained space at four scales.
-    Returns a dict with the worst relative errors and whether every point matched at RTOL.
+    Returns a dict with the worst relative errors and whether every point matched at
+    ``rtol`` (RTOL unless the port documents a looser one, see ``models.Port.rtol``).
     """
     from pymc.blocking import DictToArrayBijection, RaveledVars
     from pytensor_mojo.ndlinker import CapiModel
@@ -118,10 +119,10 @@ def check_vs_pymc(model, so, sym, data, dim, n_points=20, seed=42):
         # relative error per coordinate, floored at 1e-3 of the largest gradient entry
         e_g = float(np.max(np.abs(g - g_ref) / np.maximum(np.abs(g_ref), 1e-3 * scale)))
         # same criterion as tests/test_phase4_models.py
-        g_ok = np.allclose(g, g_ref, rtol=RTOL, atol=1e-9 * scale)
+        g_ok = np.allclose(g, g_ref, rtol=rtol, atol=10 * rtol * scale)   # 1e-9 * scale at RTOL
         worst_lp, worst_g = max(worst_lp, e_lp), max(worst_g, e_g if np.isfinite(e_g) else 0.0)
-        ok &= bool(e_lp <= RTOL and g_ok)
-    return dict(match=bool(ok and n_finite > 0), n_points=len(scales), n_finite=n_finite,
+        ok &= bool(e_lp <= rtol and g_ok)
+    return dict(match=bool(ok and n_finite > 0), n_points=len(scales), n_finite=n_finite, rtol=rtol,
                 max_rel_err_logp=worst_lp, max_rel_err_grad=worst_g)
 
 
@@ -227,7 +228,7 @@ def run_one(name, do_sample=True, chains=4, tune=1000, draws=1000, seed=1, reps=
         res["compile_error"] = f"{type(e).__name__}: {e}"[:400]
         return res
     res["compiles"] = True
-    res["pymc_check"] = check_vs_pymc(model, so, sym, data, dim2)
+    res["pymc_check"] = check_vs_pymc(model, so, sym, data, dim2, rtol=port.rtol)
     res["matches_pymc"] = res["pymc_check"]["match"]
     if not (do_sample and res["matches_pymc"]):
         return res
@@ -323,7 +324,7 @@ def summary(results):
     p = sum(bool(r["matches_pymc"]) for r in results)
     f = sum(bool(r.get("matches_reference")) for r in results)
     sp = [r["speedup"] for r in results if "speedup" in r]
-    s = f"{n} posteriors: {c} compile, {p} match PyMC at rtol 1e-10, {f} match the reference posterior"
+    s = f"{n} posteriors: {c} compile, {p} match PyMC (rtol 1e-10, or a documented port rtol), {f} match the reference posterior"
     if sp:
         s += f"; speedup vs nutpie median {np.median(sp):.2f}x (min {min(sp):.2f}x, max {max(sp):.2f}x, n={len(sp)})"
     return s
@@ -344,6 +345,8 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--reps", type=int, default=3, help="timing runs per sampler (median reported)")
     ap.add_argument("--out", default=str(OUT_JSON))
+    ap.add_argument("--merge", action="store_true",
+                    help="replace only the --models entries in the existing --out JSON (keeps the others and their meta)")
     a = ap.parse_args()
     if a.fetch:
         fetch(ROOT / ".cache" / "posteriordb")
@@ -379,6 +382,14 @@ def main():
         results.append(r)
         print(f"{n}: {status_of(r)} {r.get('missing_tensor', [])} {r.get('missing_scalar', [])} "
               f"{r.get('compile_error', '')} speedup={r.get('speedup', '-')} ({r['sweep_s']:.1f}s)", flush=True)
+    if a.merge:
+        doc = json.loads(pathlib.Path(a.out).read_text())
+        new = {r["posterior"]: r for r in results}
+        doc["results"] = [new.pop(r["posterior"], r) for r in doc["results"]] + list(new.values())
+        pathlib.Path(a.out).write_text(json.dumps(doc, indent=1))
+        write_tables(doc["results"])
+        print(summary(doc["results"]))
+        return
     meta = dict(chains=4, tune=1000, draws=1000, seed=a.seed, z_tol=Z_TOL, rhat_tol=RHAT_TOL, rtol=RTOL, n_points=20,
                 reps=a.reps, timing="sampler only, median of reps: mojo-nuts sample_seconds vs nutpie.sample(return_raw_trace=True) wall time",
                 sampled=not a.no_sample)

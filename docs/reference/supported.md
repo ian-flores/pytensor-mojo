@@ -17,10 +17,20 @@ Beyond single distributions, five complete models are sampled and checked agains
 ([Benchmarks](../benchmarks.md)): a hierarchical linear regression, a Poisson GLM, a robust
 StudentT regression, a hierarchical Beta-Binomial, and eight schools.
 
+Multivariate models with linear algebra (`bench/phase9_linalg.py`,
+`tests/test_linalg_models.py`) compile and match PyMC:
+
+- `MvNormal` with a fixed covariance, and with `chol` from `LKJCholeskyCov`;
+- exact GPs: `pm.gp.Marginal` (marginal likelihood) and `pm.gp.Latent` (non-centred prior),
+  with `ExpQuad` covariances.
+
+The marginal GP and the LKJ model are also sampled and checked against nutpie.
+
 Not supported yet:
 
 - **Missing ops:** incomplete gamma or beta (so CDFs, and censored or truncated likelihoods),
-  trigamma, Bessel functions, linear algebra (MvNormal, LKJ), and anything built on `Scan`.
+  trigamma, Bessel functions, general solves and determinants (`Solve`, `MatrixInverse`,
+  `Det`), batched (`Blockwise`) linear algebra, and anything built on `Scan`.
 - **Untested:** mixtures, zero-inflated likelihoods, and the simplex transform (Dirichlet).
 
 ## Tensor ops

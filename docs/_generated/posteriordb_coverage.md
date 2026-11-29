@@ -24,7 +24,7 @@
 | garch-garch11 | time series (GARCH(1,1)) | 4 | unsupported | `Scan`, `Split` | - | - | - | - | - | - | - | - |
 | hmm_example-hmm_example | hidden Markov model | 4 | unsupported | `CAReduce[OR]`, `Scan`, `Split` | - | - | - | - | - | - | - | - |
 | mcycle_gp-accel_gp | Gaussian process (basis-function approx.) | 66 | matches-reference | - | 2.05 / 5.02 | 1.011 | 670 | 235 / 3087 | 10.97 / 5.88 | 9.971 | 4.398 | 0.44x |
-| gp_pois_regr-gp_regr | Gaussian process (exact) | 3 | unsupported | `AllocDiag`, `Cholesky`, `ExtractDiag`, `SolveTriangular` | - | - | - | - | - | - | - | - |
-| gp_pois_regr-gp_pois_regr | Gaussian process (latent, Poisson) | 13 | unsupported | `AllocDiag`, `Cholesky`, `ExtractDiag`, `SolveTriangular` | - | - | - | - | - | - | - | - |
+| gp_pois_regr-gp_regr | Gaussian process (exact) | 3 | matches-reference | - | 1.44 / 1.91 | 1.002 | 5210 | 0 / 0 | 6.94 / 8.94 | 0.065 | 0.047 | 0.73x |
+| gp_pois_regr-gp_pois_regr | Gaussian process (latent, Poisson) | 13 | matches-reference | - | 1.78 / 1.38 | 1.006 | 741 | 29 / 38 | 1.90 / 8.40 | 0.533 | 1.336 | 2.51x |
 | hudson_lynx_hare-lotka_volterra | ODE (Lotka-Volterra) | 8 | unsupported | `Scan` | - | - | - | - | - | - | - | - |
 | one_comp_mm_elim_abs-one_comp_mm_elim_abs | ODE (pharmacokinetic) | 4 | unsupported | `Scan` | - | - | - | - | - | - | - | - |

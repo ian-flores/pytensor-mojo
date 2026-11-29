@@ -20,18 +20,45 @@ Ops handled here:
 - ``All`` over a materialized N-d (ndim >= 2) bool array, e.g. the parameter check of a
   Bernoulli likelihood with matrix-shaped data (1-D ``All`` is fused by ``ndcodegen``);
 - the scalar op ``Second`` (``second(a, b) = b`` broadcast to ``a``).
+
+Linear algebra (Phase 9; MvNormal, LKJCholeskyCov, exact GPs), core 2-D ops only (no
+``Blockwise`` batch dims), float64, unblocked algorithms:
+
+- ``Cholesky`` (lower or upper): left-looking Cholesky-Crout with a division per entry. A
+  non-positive or NaN pivot fills the whole factor with NaN, which is what PyTensor's
+  ``perform`` does when LAPACK ``potrf`` reports ``info != 0``;
+- ``SolveTriangular`` (lower / upper, unit diagonal, ``b_ndim`` 1 or 2): forward or back
+  substitution. An exactly zero diagonal entry fills the result with NaN (LAPACK ``trtrs``
+  ``info > 0``);
+- ``ExtractDiag`` (any offset and axis pair), as a strided view, and ``AllocDiag`` (1-D input);
+- ``AdvancedSubtensor`` / ``AdvancedIncSubtensor`` / ``AdvancedSetSubtensor`` with 1-D integer
+  index arrays on consecutive dims and full slices elsewhere, beyond the 1-D gather /
+  scatter-add that ``ndcodegen`` fuses (``x[idx, idx]`` diagonals, row gathers, PyMC's
+  ``fill_triangular``);
+- ``OpFromGraph`` (inlined when every inner op is supported) and ``DeepCopyOp`` (a view);
+- the scalar op ``Clip``.
 """
 from __future__ import annotations
 
 import os
 
+import numpy as np
+from pytensor.compile.builders import OpFromGraph
+from pytensor.compile.ops import DeepCopyOp
 from pytensor.graph.basic import Constant
 from pytensor.scalar import basic as ps
-from pytensor.tensor.basic import AllocEmpty
+from pytensor.tensor.basic import AllocDiag, AllocEmpty, ExtractDiag
 from pytensor.tensor.elemwise import CAReduce
 from pytensor.tensor.extra_ops import CumOp
 from pytensor.tensor.shape import SpecifyShape
-from pytensor.tensor.subtensor import IncSubtensor, Subtensor, indices_from_subtensor
+from pytensor.tensor.linalg.decomposition.cholesky import Cholesky
+from pytensor.tensor.linalg.solvers.triangular import SolveTriangular
+from pytensor.tensor import subtensor as _st
+from pytensor.tensor.subtensor import (AdvancedIncSubtensor, AdvancedSubtensor, IncSubtensor, Subtensor,
+                                       indices_from_subtensor)
+
+AdvancedSubtensor1 = getattr(_st, "AdvancedSubtensor1", AdvancedSubtensor)
+AdvancedIncSubtensor1 = getattr(_st, "AdvancedIncSubtensor1", AdvancedIncSubtensor)
 
 # Set PYTENSOR_MOJO_NO_EXT=1 to disable every op in this module (baseline census).
 DISABLED = os.environ.get("PYTENSOR_MOJO_NO_EXT", "0") == "1"
@@ -45,11 +72,20 @@ TENSOR_NOTES = {
     "SpecifyShape": "no-op view (`ndcodegen_ext`)",
     "CAReduce[Maximum/Minimum]": "max / min over all or some axes (`ndcodegen_ext`)",
     "All (N-d)": "AND over a materialized bool array of ndim >= 2 (`ndcodegen_ext`)",
+    "Cholesky": "unblocked left-looking Cholesky, lower or upper; NaN factor when not positive definite, as PyTensor (`ndcodegen_ext`)",
+    "SolveTriangular": "forward / back substitution, lower or upper, unit diagonal, 1 or 2-D `b`; NaN on a zero pivot (`ndcodegen_ext`)",
+    "ExtractDiag": "strided view, any offset and axis pair (`ndcodegen_ext`)",
+    "AllocDiag": "zero matrix with a 1-D diagonal, any offset (`ndcodegen_ext`)",
+    "AdvancedSubtensor / AdvancedIncSubtensor (N-d)": "1-D int index arrays on consecutive dims, full slices elsewhere; get, set and inc (`ndcodegen_ext`)",
+    "OpFromGraph": "inlined when every inner op is supported (`ndcodegen_ext`)",
+    "DeepCopyOp": "view (`ndcodegen_ext`)",
 }
 
 # ------------------------------------------------------------------ scalar ops
 _SCALAR = {
     ps.Second: lambda w: (lambda a, b: b),
+    # clip(x, lo, hi) = x < lo ? lo : (x > hi ? hi : x), as PyTensor's C code (NaN x stays NaN)
+    ps.Clip: lambda w: (lambda x, lo, hi: f"{x}.lt({lo}).select({lo}, {x}.gt({hi}).select({hi}, {x}))"),
 }
 
 
@@ -100,6 +136,23 @@ def claims(node) -> bool:
     if DISABLED:
         return False
     op = node.op
+    if isinstance(op, Cholesky):
+        return node.inputs[0].type.ndim == 2 and node.inputs[0].type.dtype == "float64"
+    if isinstance(op, SolveTriangular):
+        a, b = node.inputs
+        return a.type.ndim == 2 and b.type.ndim == op.b_ndim and a.type.dtype == b.type.dtype == "float64"
+    if isinstance(op, ExtractDiag):
+        return node.inputs[0].type.ndim >= 2
+    if isinstance(op, AllocDiag):
+        return node.inputs[0].type.ndim == 1 and node.inputs[0].type.dtype == "float64"
+    if isinstance(op, DeepCopyOp):
+        return True
+    if isinstance(op, OpFromGraph):
+        return _ofg_ok(op)
+    if isinstance(op, (AdvancedSubtensor, AdvancedSubtensor1)):
+        return _adv_claims(node, inc=False)
+    if isinstance(op, (AdvancedIncSubtensor, AdvancedIncSubtensor1)):
+        return _adv_claims(node, inc=True)
     if isinstance(op, IncSubtensor):
         idx = indices_from_subtensor(node.inputs[2:], op.idx_list)
         x = node.inputs[0]
@@ -124,6 +177,21 @@ def claims(node) -> bool:
 
 def emit(cg, node):
     op = node.op
+    if isinstance(op, Cholesky):
+        return _cholesky(cg, node)
+    if isinstance(op, SolveTriangular):
+        return _solve_triangular(cg, node)
+    if isinstance(op, ExtractDiag):
+        return _extract_diag(cg, node)
+    if isinstance(op, AllocDiag):
+        return _alloc_diag(cg, node)
+    if isinstance(op, DeepCopyOp):
+        cg.vals[node.outputs[0]] = cg.vals[node.inputs[0]]
+        return None
+    if isinstance(op, OpFromGraph):
+        return _inline_ofg(cg, node)
+    if isinstance(op, (AdvancedSubtensor, AdvancedSubtensor1, AdvancedIncSubtensor, AdvancedIncSubtensor1)):
+        return _advanced(cg, node)
     if isinstance(op, IncSubtensor):
         return _inc_subtensor(cg, node)
     if isinstance(op, Subtensor):
@@ -359,3 +427,309 @@ def _reduce_all_nd(cg, node):
     r = cg.fresh("s")
     cg.emit(f"var {r} = SIMD[DType.bool, 1]({s})")
     cg.vals[o] = nd.Scal(r, "bool")
+
+
+# ------------------------------------------------------------------ linear algebra
+def _sdim(var, val, d):
+    """Static extent of dim ``d`` of ``var`` as a literal, else the value's shape expression."""
+    s = var.type.shape[d]
+    return str(s) if s is not None else val.shape[d]
+
+
+def _T(b):
+    """Transposed view of a 2-D Buf."""
+    nd = _nd()
+    return nd.Buf(b.ptr, b.dtype, [b.shape[1], b.shape[0]], [b.strides[1], b.strides[0]], b.offset, mask=b.mask)
+
+
+def _fill(cg, ptr, size, value):
+    q = cg.fresh("j")
+    cg.emit(f"for {q} in range({size}):")
+    cg.emit(f"    {ptr}[unsafe_offset={q}] = {value}")
+
+
+def _row_loop(cg, X, dst, src, m, s, kind):
+    """Over a contiguous row of m entries: ``X[dst + c] -= s * X[src + c]`` (axpy) or
+    ``X[dst + c] /= s`` (div). W lanes at a time plus a scalar tail; each element sees the
+    same operations in the same order either way, so the result does not depend on W."""
+    add = _nd()._add
+
+    def body(w, c):
+        r = add(dst, c)
+        if w == "1":
+            if kind == "axpy":
+                return f"{X}[unsafe_offset={r}] -= {s} * {X}[unsafe_offset={add(src, c)}]"
+            return f"{X}[unsafe_offset={r}] = {X}[unsafe_offset={r}] / {s}"
+        cur = f"{X}.unsafe_offset({r}).unsafe_load[width=W]()"
+        if kind == "axpy":
+            new = f"{cur} - SIMD[DType.float64, W]({s}) * {X}.unsafe_offset({add(src, c)}).unsafe_load[width=W]()"
+        else:
+            new = f"{cur} / SIMD[DType.float64, W]({s})"
+        return f"{X}.unsafe_offset({r}).unsafe_store({new})"
+    if m == "1":
+        cg.emit(body("1", "0"))
+        return
+    c = cg.fresh("c")
+    cg.emit(f"var {c} = 0")
+    cg.emit(f"while {c} + W <= {m}:")
+    cg.emit(f"    {body('W', c)}")
+    cg.emit(f"    {c} += W")
+    cg.emit(f"while {c} < {m}:")
+    cg.emit(f"    {body('1', c)}")
+    cg.emit(f"    {c} += 1")
+
+
+def _cholesky(cg, node):
+    """Unblocked left-looking Cholesky-Crout.
+
+    ``L[j, j] = sqrt(A[j, j] - sum_k L[j, k]^2)`` and
+    ``L[i, j] = (A[i, j] - sum_k L[i, k] L[j, k]) / L[j, j]``, k ascending. Only the lower
+    triangle of A is read (the upper one for ``lower=False``, through a transposed view; that
+    factor is returned as a transposed view). A pivot that is not > 0, NaN included, makes
+    the whole factor NaN, as PyTensor's ``Cholesky.perform`` does when ``potrf`` fails.
+    """
+    nd = _nd()
+    (a,), (o,) = node.inputs, node.outputs
+    A = _materialize(cg, a)
+    n = _sdim(o, A, 0)
+    if not node.op.lower:
+        A = _T(A)
+    nn = nd._mul(n, n)
+    L = cg.alloc("float64", [n, n])
+    Lb = nd.Buf(L, "float64", [n, n], [n, "1"])
+    _fill(cg, L, nn, "0.0")
+    ok, j, k, i, s, t, d = (cg.fresh(p) for p in ("ok", "j", "j", "j", "s", "s", "s"))
+    rd = cg.scalar_of
+    cg.emit(f"var {ok} = True")
+    cg.emit(f"for {j} in range({n}):")
+    cg.ind += 1
+    cg.emit(f"var {s} = {rd(A, [j, j])}")
+    cg.emit(f"for {k} in range({j}):")
+    cg.emit(f"    {s} -= {L}[unsafe_offset={Lb.index([j, k])}] * {L}[unsafe_offset={Lb.index([j, k])}]")
+    cg.emit(f"if not Bool({s} > 0.0):")
+    cg.emit(f"    {ok} = False")
+    cg.emit("    break")
+    cg.emit(f"var {d} = sqrt({s})")
+    cg.emit(f"{L}[unsafe_offset={Lb.index([j, j])}] = {d}")
+    cg.emit(f"for {i} in range({j} + 1, {n}):")
+    cg.ind += 1
+    cg.emit(f"var {t} = {rd(A, [i, j])}")
+    cg.emit(f"for {k} in range({j}):")
+    cg.emit(f"    {t} -= {L}[unsafe_offset={Lb.index([i, k])}] * {L}[unsafe_offset={Lb.index([j, k])}]")
+    cg.emit(f"{L}[unsafe_offset={Lb.index([i, j])}] = {t} / {d}")
+    cg.ind -= 2
+    cg.emit(f"if not {ok}:")
+    cg.ind += 1
+    _fill(cg, L, nn, "NAN")
+    cg.ind -= 1
+    cg.vals[o] = Lb if node.op.lower else nd.Buf(L, "float64", [n, n], ["1", n])
+
+
+def _solve_triangular(cg, node):
+    """x = A^-1 b by forward (lower) or back (upper) substitution, one row at a time.
+
+    ``x[i, :] = (b[i, :] - sum_k A[i, k] x[k, :]) / A[i, i]``, with k running over the rows
+    already solved, in the order they were solved. Only the stated triangle of A is read. An
+    exactly zero diagonal entry (non-unit) makes the result NaN, as ``trtrs`` with
+    ``info > 0`` does in PyTensor's ``SolveTriangular.perform``.
+    """
+    nd = _nd()
+    a, b = node.inputs
+    o = node.outputs[0]
+    op = node.op
+    A, B = _materialize(cg, a), _materialize(cg, b)
+    n = _sdim(a, A, 0)
+    if op.b_ndim == 1:
+        B = nd.Buf(B.ptr, B.dtype, [B.shape[0], "1"], [B.strides[0], "0"], B.offset, mask=B.mask)
+        m = "1"
+    else:
+        m = _sdim(o, B, 1)
+    X = cg.alloc("float64", [n, m])
+    Xb = nd.Buf(X, "float64", [n, m], [m, "1"] if m != "1" else ["1", "0"])
+    rd = cg.scalar_of
+    ok, ii, i, k, c, aik, dv = (cg.fresh(p) for p in ("ok", "j", "i", "j", "j", "s", "s"))
+    cg.emit(f"var {ok} = True")
+    if not op.unit_diagonal:
+        cg.emit(f"for {ii} in range({n}):")
+        cg.emit(f"    if Bool({rd(A, [ii, ii])} == 0.0):")
+        cg.emit(f"        {ok} = False")
+    cg.emit(f"for {ii} in range({n}):")
+    cg.ind += 1
+    cg.emit(f"var {i} = {ii}" if op.lower else f"var {i} = {n} - 1 - {ii}")
+    cg.emit(f"for {c} in range({m}):")
+    cg.emit(f"    {X}[unsafe_offset={Xb.index([i, c])}] = {rd(B, [i, c])}")
+    cg.emit(f"for {k} in range({i}):" if op.lower else f"for {k} in range({i} + 1, {n}):")
+    cg.ind += 1
+    cg.emit(f"var {aik} = {rd(A, [i, k])}")
+    _row_loop(cg, X, Xb.index([i, "0"]), Xb.index([k, "0"]), m, aik, "axpy")
+    cg.ind -= 1
+    if not op.unit_diagonal:
+        cg.emit(f"var {dv} = {rd(A, [i, i])}")
+        _row_loop(cg, X, Xb.index([i, "0"]), None, m, dv, "div")
+    cg.ind -= 1
+    cg.emit(f"if not {ok}:")
+    cg.ind += 1
+    _fill(cg, X, nd._mul(n, m), "NAN")
+    cg.ind -= 1
+    cg.vals[o] = nd.Buf(X, "float64", [n], ["1"]) if op.b_ndim == 1 else Xb
+
+
+def _extract_diag(cg, node):
+    """numpy.diagonal as a view: drop axis1 and axis2, append the diagonal with stride s1 + s2."""
+    nd = _nd()
+    (x,), (o,) = node.inputs, node.outputs
+    val = cg.vals[x]
+    if not isinstance(val, nd.Buf):
+        sc = val if isinstance(val, nd.Scal) else val.scal
+        cg.vals[o] = nd.Bcast(sc, o.type.ndim) if o.type.ndim else sc
+        return
+    a1, a2, k = node.op.axis1 % x.type.ndim, node.op.axis2 % x.type.ndim, node.op.offset
+    n1, n2 = _sdim(x, val, a1), _sdim(x, val, a2)
+    s1, s2 = val.strides[a1], val.strides[a2]
+    if k >= 0:
+        off = nd._add(val.offset, nd._mul(str(k), s2)) if k else val.offset
+        length = f"max(min({n1}, {n2} - {k}), 0)"
+    else:
+        off = nd._add(val.offset, nd._mul(str(-k), s1))
+        length = f"max(min({n1} - {-k}, {n2}), 0)"
+    if o.type.shape[-1] is not None:
+        length = str(o.type.shape[-1])
+    keep = [d for d in range(x.type.ndim) if d not in (a1, a2)]
+    shape = [val.shape[d] for d in keep] + [length]
+    st = [val.strides[d] for d in keep] + ["0" if length == "1" else nd._add(s1, s2)]
+    cg.vals[o] = nd.Buf(val.ptr, val.dtype, shape, st, off, mask=val.mask)
+
+
+def _alloc_diag(cg, node):
+    """Zero (n + |offset|)-square matrix with the 1-D input on the given diagonal."""
+    nd = _nd()
+    (x,), (o,) = node.inputs, node.outputs
+    k = node.op.offset
+    xv = _materialize(cg, x)
+    n = _sdim(x, xv, 0)
+    N = str(o.type.shape[0]) if o.type.shape[0] is not None else f"({n} + {abs(k)})"
+    ptr = cg.alloc("float64", [N, N])
+    ob = nd.Buf(ptr, "float64", [N, N], [N, "1"])
+    _fill(cg, ptr, nd._mul(N, N), "0.0")
+    i = cg.fresh("j")
+    r = f"({i} + {-k})" if k < 0 else i
+    c = f"({i} + {k})" if k > 0 else i
+    cg.emit(f"for {i} in range({n}):")
+    cg.emit(f"    {ptr}[unsafe_offset={ob.index([r, c])}] = {cg.scalar_of(xv, [i])}")
+    cg.vals[o] = ob
+
+
+# ------------------------------------------------------------------ advanced indexing (N-d)
+def _adv_parse(node, inc):
+    """``(x, entries, p, k)`` for ``x[entries]``, or None when unsupported.
+
+    Entries are None (a full slice) or 1-D integer index variables; the k index arrays sit
+    on consecutive dims starting at p, so the result has the index dim at position p.
+    """
+    op = node.op
+    x = node.inputs[0]
+    rest = node.inputs[2:] if inc else node.inputs[1:]
+    il = getattr(op, "idx_list", None)
+    idx = indices_from_subtensor(rest, il) if il is not None else list(rest)
+    ents = []
+    for it in idx:
+        if isinstance(it, slice):
+            if any(b is not None for b in (it.start, it.stop, it.step)):
+                return None
+            ents.append(None)
+        elif getattr(it, "type", None) is not None and it.type.ndim == 1 \
+                and it.type.dtype.startswith(("int", "uint")):
+            ents.append(it)
+        else:
+            return None
+    if len(ents) > x.type.ndim:
+        return None
+    ents += [None] * (x.type.ndim - len(ents))
+    pos = [d for d, e in enumerate(ents) if e is not None]
+    if not pos or pos != list(range(pos[0], pos[0] + len(pos))):
+        return None
+    return x, ents, pos[0], len(pos)
+
+
+def _adv_claims(node, inc):
+    r = _adv_parse(node, inc)
+    if r is None:
+        return False
+    x, ents, p, k = r
+    if x.type.dtype != "float64" or node.outputs[0].type.dtype != "float64":
+        return False
+    simple = x.type.ndim == 1 and k == 1    # 1-D gather / scatter-add stay in ndcodegen (fused)
+    if inc:
+        return node.op.set_instead_of_inc or not simple
+    return not simple
+
+
+def _nonneg_const(v):
+    if not isinstance(v, Constant):
+        return False
+    d = np.asarray(v.data)
+    return d.size > 0 and d.min() >= 0
+
+
+def _advanced(cg, node):
+    nd = _nd()
+    inc = isinstance(node.op, (AdvancedIncSubtensor, AdvancedIncSubtensor1))
+    x, ents, p, k = _adv_parse(node, inc)
+    X = _materialize(cg, x)
+    arrs = [e for e in ents if e is not None]
+    Is = [cg.vals[e] for e in arrs]
+    L = next((str(e.type.shape[0]) for e in arrs if e.type.shape[0] not in (None, 1)), None)
+    if L is None:
+        L = next((I.shape[0] for e, I in zip(arrs, Is) if e.type.shape[0] != 1), "1")
+    xs = [_sdim(x, X, d) for d in range(x.type.ndim)]
+    vshape = xs[:p] + [L] + xs[p + k:]
+    if inc:
+        ptr = cg.alloc("float64", xs)
+        out = nd.Buf(ptr, "float64", xs, cg.c_strides(xs))
+        cg.copy_into(out, X, xs)
+    else:
+        o = node.outputs[0]
+        vshape = [str(s) if s is not None else e for s, e in zip(o.type.shape, vshape)]
+        ptr = cg.alloc("float64", vshape)
+        out = nd.Buf(ptr, "float64", vshape, cg.c_strides(vshape))
+    li = _loop(cg, vshape)
+    qs = []
+    for e, I, d in zip(arrs, Is, range(p, p + k)):
+        q = cg.fresh("q")
+        cg.emit(f"var {q} = Int({cg.scalar_of(I, [li[p]])})")
+        if not _nonneg_const(e):
+            cg.emit(f"if {q} < 0:")
+            cg.emit(f"    {q} += {xs[d]}")
+        qs.append(q)
+    full = li[:p] + qs + li[p + 1:]
+    if inc:
+        y = node.inputs[1]
+        opr = "=" if node.op.set_instead_of_inc else "+="
+        cg.emit(f"{ptr}[unsafe_offset={out.index(full)}] {opr} {_src_expr(cg, y, cg.vals[y], len(vshape), li)}")
+    else:
+        cg.emit(f"{ptr}[unsafe_offset={out.index(li)}] = {cg.scalar_of(X, full)}")
+    cg.ind -= len(vshape)
+    cg.vals[node.outputs[0]] = out
+
+
+# ------------------------------------------------------------------ OpFromGraph
+def _ofg_ok(op):
+    if isinstance(op, AllocDiag):
+        return False
+    fg = op.fgraph
+    for n in fg.apply_nodes:
+        if any(isinstance(v, Constant) and v.type.ndim > 0 for v in n.inputs):
+            return False    # array constants would need a slot in the kernel's table
+    mt, ms = _nd().missing_ops(fg)
+    return not mt and not ms
+
+
+def _inline_ofg(cg, node):
+    fg = node.op.fgraph
+    for iv, ov in zip(fg.inputs, node.inputs):
+        cg.vals[iv] = cg.vals[ov]
+    for n in fg.toposort():
+        cg.node(n)
+    for io, oo in zip(fg.outputs, node.outputs):
+        cg.ensure(io)
+        cg.vals[oo] = cg.vals[io]

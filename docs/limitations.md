@@ -6,14 +6,14 @@
 |---|---|
 | Platform | Built and tested only on macOS / Apple Silicon. Linux should be possible, but the build assumes `.dylib`. |
 | Shapes | Fused loops specialize on static dims, which PyMC models with constant data have. Runtime-shaped graphs use a generic path that does not fuse dots or scatters. |
-| Linear algebra | No BLAS. Mat-vecs are fused into data loops where possible. Unfused `Dot` uses SIMD dot or axpy loops (scalar only for strided layouts); axis reductions are scalar loops. No Cholesky, solves or determinants. |
-| Indexing | Gather and scatter are 1-D (`a[idx]`). No multi-dimensional advanced indexing. `set_subtensor` / `inc_subtensor` only with constant indices and slices. |
+| Linear algebra | No BLAS. Mat-vecs are fused into data loops where possible. Unfused `Dot` uses SIMD dot or axpy loops (scalar only for strided layouts); axis reductions are scalar loops. `Cholesky` and `SolveTriangular` are unblocked float64 loops on core 2-D ops (no `Blockwise` batch dims), meant for small-to-moderate N (tested to N = 100; O(N^3) per evaluation). No `Solve`, `MatrixInverse`, `Det` / `SlogDet` or eigen decompositions. With badly conditioned covariances (GP jitter 1e-6 to 1e-10) logp agrees with PyMC only to about cond(K) * eps, as two LAPACKs would. |
+| Indexing | Fused gather and scatter are 1-D (`a[idx]`). N-d advanced indexing takes 1-D integer arrays on consecutive dims with full slices elsewhere (`M[i, j]`, `M[i]`, `T[:, i, i]`), unfused. `set_subtensor` / `inc_subtensor` with basic indices need constant indices and slices. |
 | Special functions | No trigamma or polygamma, incomplete gamma or beta, Bessel functions or erfcx. |
 | Transcendentals | exp, log, log1p, expm1 and lgamma (x > 0) are vectorized. psi, erf, erfc, pow and trig functions are still per-lane calls; psi appears in gradients that involve gammaln. |
 | Control flow | No `Scan`, no `IfElse`. |
 | Data types | Computation is float64. Integer and bool data are packed as float64, which is exact for these values. |
 | Python path | `MOJO_ND` through `pytensor.function` pays PyTensor's per-call overhead. Sampling should go through the C ABI. |
-| Coverage | 27 single-distribution census models, five benchmarked models and a 28-posterior posteriordb sweep ([results](benchmarks/posteriordb.md)). |
+| Coverage | 27 single-distribution census models, four linear-algebra models (MvNormal, LKJ, two GPs), five benchmarked models and a 28-posterior posteriordb sweep ([results](benchmarks/posteriordb.md)). |
 
 ## Roadmap
 
@@ -27,7 +27,9 @@
    [posteriordb sweep](benchmarks/posteriordb.md) for coverage, the missing-op ranking and
    speed against nutpie. Next: more hierarchical models (most posteriordb hierarchical
    posteriors have no reference draws).
-3. **Linear algebra.** Cholesky, triangular solves and log-determinants (MvNormal, LKJ).
+3. **Linear algebra, first pass done.** Cholesky, triangular solves and diagonal ops: MvNormal,
+   LKJCholeskyCov and exact GPs compile. Next: a blocked or SIMD Cholesky and `Dot` for larger N,
+   `Solve`, `Det` / `SlogDet`, and `Blockwise` batch dims.
 4. **Scan.** Time-series and recurrent models.
 5. **Apple GPU many-chain sampler.** float32 batched logp + gradient across many chains. A first
    check gave about 1e-7 typical error, so the GPU suits massively parallel chains rather than

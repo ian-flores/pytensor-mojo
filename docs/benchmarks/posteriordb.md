@@ -69,9 +69,15 @@ The sweep added the cheap ops at the top of the first table. They live in
   needs.
 - `SpecifyShape`, `max` / `min` reductions, and `All` over N-d bool arrays.
 
-`Scan` (time series, HMM, ODEs) and the linear algebra ops (`Cholesky`, `SolveTriangular`,
-`AllocDiag`, `ExtractDiag`, for exact GPs) are left for later. Each is a larger piece of
-work. See [Limitations and roadmap](../limitations.md).
+`Scan` (time series, HMM, ODEs) is left for later. See
+[Limitations and roadmap](../limitations.md).
+
+The linear algebra ops (`Cholesky`, `SolveTriangular`, `AllocDiag`, `ExtractDiag`) were added
+in Phase 9 and unblock both exact GPs. `gp_regr` matches PyMC at rtol 1e-10. `gp_pois_regr`
+is checked at rtol 1e-6: its covariance has jitter 1e-10, so the Cholesky factor is
+ill-conditioned (cond(K) beyond 1e11 at large length scales), and PyMC's own logp and
+gradient move by up to 3e-8 and 5e-5 when the inputs are nudged by 1 ulp. Mojo agrees with
+PyMC to 1.6e-8 and 1.8e-5.
 
 `missing_ops` had blind spots. On three models it reported nothing missing at baseline, but
 codegen still failed or gave wrong answers:
@@ -83,8 +89,8 @@ codegen still failed or gave wrong answers:
 
 ## Result
 
-**28 posteriors: 21 compile, 21 match PyMC at rtol 1e-10, and 19 match the reference
-posterior.** The two that do not match are sampling problems, not codegen problems:
+**28 posteriors: 23 compile, 23 match PyMC (22 at rtol 1e-10, `gp_pois_regr` at its
+documented 1e-6), and 21 match the reference posterior.** The two that do not match are sampling problems, not codegen problems:
 
 - `eight_schools_centered` is the funnel. Mojo had R-hat 1.06 and 26 divergences; nutpie
   had R-hat 1.03 and 36 divergences with the same seed (1.13 in an earlier run of the sweep).
@@ -92,13 +98,14 @@ posterior.** The two that do not match are sampling problems, not codegen proble
   where the two components merge (135 divergences, R-hat 1.58). Seeds 2 and 3 mix on all
   four chains. The logp and gradient along the stuck chain match PyMC.
 
-nutpie matches the reference on 20 of the 21. It fails on `accel_gp`, with 3087 divergences
-and R-hat 4.1; Mojo has 235 divergences and matches. All seven unsupported models are blocked
-by `Scan` or by linear algebra.
+nutpie matches the reference on 22 of the 23. It fails on `accel_gp`, with 3087 divergences
+and R-hat 4.1; Mojo has 235 divergences and matches. All five unsupported models are blocked
+by `Scan`.
 
 ## Speed
 
-The median speedup is 0.91x (range 0.21x to 1.53x, 21 models). Most of these posteriors are
+The median speedup is 0.91x (range 0.21x to 2.51x, 23 models; the two GPs were timed with one
+run per sampler, the others with three). Most of these posteriors are
 small (N <= 1200, dim <= 10). There the Mojo kernel is as fast as numba or faster
 (0.03-2 us per evaluation), but the whole run takes only 0.02-0.3 s, and the differences come
 from sampler-side costs and step counts, not from the kernel. Step counts were not recorded
@@ -111,6 +118,11 @@ Two larger models are slower than nutpie:
   The kernel then falls back to a 2-D elemwise plus a scalar `Dot` loop (no BLAS).
 - `accel_gp`, 0.44x (11 us against 5.9 us): the same unfused scalar `Dot` loops, on the
   133 x 40 and 133 x 20 basis-function matrices.
+
+The exact GPs (N = 11) have kernels of 6.9 us (`gp_regr`, numba 8.9 us) and 1.9 us
+(`gp_pois_regr`, numba 8.4 us). `gp_pois_regr` samples 2.5x faster than nutpie; `gp_regr`
+takes 0.065 s against 0.047 s (0.73x). Both are single timing runs, so read them as a
+survey.
 
 The data-bound regressions in [Sampling performance](../benchmarks.md) are fused and gain
 2-5x. Extending the fusion planner to these graph shapes is the next speed item.

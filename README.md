@@ -48,8 +48,10 @@ same factor. Full methodology and Min / Typ / Max tables are on the
 - **It doesn't help small models** like eight schools, and at 4 chains it is slightly slower
   (0.86x). Their logp + gradient takes about 50 ns, while the sampler spends about 700 ns per
   leapfrog step on its own work, and that part is identical on both sides.
-- **It doesn't run models it can't compile yet**, such as those that use linear algebra
-  (MvNormal, LKJ, exact GPs), Scan (time-series loops and ODEs) or CDFs. `missing_ops()`
+- **It doesn't run models it can't compile yet**, such as those that use Scan (time-series
+  loops and ODEs), CDFs or general solves and determinants. MvNormal, LKJ and exact GPs
+  compile, with unblocked Cholesky and triangular solves meant for small-to-moderate N.
+  `missing_ops()`
   lists what a given model is missing. See
   [Supported distributions and ops](https://ian-flores.github.io/pytensor-mojo/reference/supported/).
 
@@ -122,12 +124,13 @@ otherwise stores them as float32 constants (see
 
 - **Models nobody wrote for this backend:** of 28
   [posteriordb](https://github.com/stan-dev/posteriordb) reference posteriors ported to PyMC,
-  21 compile, all 21 match PyMC's logp and gradient at rtol 1e-10, and 19 match the published
-  reference draws (the other 2 are sampler mixing issues). The remaining 7 need Scan or linear
-  algebra. See the [posteriordb coverage](https://ian-flores.github.io/pytensor-mojo/benchmarks/posteriordb/)
+  23 compile, all 23 match PyMC's logp and gradient (22 at rtol 1e-10, one ill-conditioned GP at
+  a documented 1e-6), and 21 match the published reference draws (the other 2 are sampler
+  mixing issues). The remaining 5 need Scan. See the [posteriordb coverage](https://ian-flores.github.io/pytensor-mojo/benchmarks/posteriordb/)
   page; speed on those mostly small models is roughly at parity with nutpie.
 - **Generated logp and gradient** match PyMC's `compile_logp` / `compile_dlogp` at rtol 1e-10
-  for every supported model in the test suite.
+  for every supported model in the test suite, except two GPs whose jittered covariances are
+  ill-conditioned (1e-8 and 1e-6, justified per model).
 - **Sampled posteriors** match nutpie within Monte Carlo error. The tests check means against
   combined MCSE, standard deviations, R-hat and ESS.
 - **Special functions** (`gammaln`, `digamma`, `erf`, `erfc`, ...) are accuracy-tested against

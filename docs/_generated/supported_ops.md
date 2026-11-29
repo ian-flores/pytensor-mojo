@@ -14,11 +14,18 @@
 | `Subtensor` | view, constant integer index or slice (step 1) |
 | `Sum` | all axes or given axes; fused as a SIMD accumulator when it consumes a 1-D loop |
 | `TensorFromScalar` | view |
+| `AdvancedSubtensor / AdvancedIncSubtensor (N-d)` | 1-D int index arrays on consecutive dims, full slices elsewhere; get, set and inc (`ndcodegen_ext`) |
 | `All (N-d)` | AND over a materialized bool array of ndim >= 2 (`ndcodegen_ext`) |
+| `AllocDiag` | zero matrix with a 1-D diagonal, any offset (`ndcodegen_ext`) |
 | `AllocEmpty` | zero-filled workspace (`ndcodegen_ext`) |
 | `CAReduce[Maximum/Minimum]` | max / min over all or some axes (`ndcodegen_ext`) |
+| `Cholesky` | unblocked left-looking Cholesky, lower or upper; NaN factor when not positive definite, as PyTensor (`ndcodegen_ext`) |
 | `CumOp` | cumsum / cumprod along one axis or flattened (`ndcodegen_ext`) |
+| `DeepCopyOp` | view (`ndcodegen_ext`) |
+| `ExtractDiag` | strided view, any offset and axis pair (`ndcodegen_ext`) |
 | `IncSubtensor` | set/inc into a copy of the base, constant int indices and constant slices (`ndcodegen_ext`) |
+| `OpFromGraph` | inlined when every inner op is supported (`ndcodegen_ext`) |
+| `SolveTriangular` | forward / back substitution, lower or upper, unit diagonal, 1 or 2-D `b`; NaN on a zero pivot (`ndcodegen_ext`) |
 | `SpecifyShape` | no-op view (`ndcodegen_ext`) |
 | `Subtensor (stepped)` | non-unit constant step on static dims, as a strided view (`ndcodegen_ext`) |
 
@@ -28,6 +35,7 @@
 | `Abs` | inline SIMD |
 | `Add` | inline SIMD |
 | `Ceil` | libm `ceil` per lane |
+| `Clip` | inline SIMD |
 | `Cos` | libm `cos` per lane |
 | `EQ` | inline SIMD |
 | `Erf` | libm `erf` per lane |

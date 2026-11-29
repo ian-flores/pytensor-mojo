@@ -518,6 +518,8 @@ class Port:
     family: str
     build: Callable
     notes: list = field(default_factory=list)
+    # logp / dlogp tolerance against PyMC; looser than 1e-10 only with a note on why
+    rtol: float = 1e-10
 
 
 _HALF = "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant)."
@@ -564,7 +566,12 @@ MODELS: dict[str, Port] = {
                                 "The length-1 vector wrappers vsdgp / vlscale are dropped."]),
     "gp_pois_regr-gp_regr": Port("Gaussian process (exact)", gp_regr,
                                  [_HALF, "multi_normal_cholesky as MvNormal(chol=cholesky(cov))."]),
-    "gp_pois_regr-gp_pois_regr": Port("Gaussian process (latent, Poisson)", gp_pois_regr, [_HALF]),
+    "gp_pois_regr-gp_pois_regr": Port("Gaussian process (latent, Poisson)", gp_pois_regr,
+                                      [_HALF, "Checked against PyMC at rtol 1e-6, not 1e-10: the covariance has jitter 1e-10, so "
+                                       "cholesky(K) is ill-conditioned (cond(K) up to 1e11 and beyond at large rho). PyMC's own "
+                                       "logp and gradient move by up to 3e-8 and 5e-5 (relative) when the inputs are nudged by "
+                                       "1 ulp; Mojo agrees with PyMC to 1.6e-8 and 1.8e-5 and passes at 1e-7."],
+                                      rtol=1e-6),
     "hudson_lynx_hare-lotka_volterra": Port("ODE (Lotka-Volterra)", lotka_volterra,
                                             ["integrate_ode_rk45 (adaptive, rtol 1e-5) replaced by fixed-step RK4, 8 steps per year, in pytensor.scan.",
                                              "theta <lower=0> with normal priors: Normal(..., transform=log) (Stan's truncation constant omitted)."]),

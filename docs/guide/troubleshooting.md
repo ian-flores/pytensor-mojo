@@ -22,7 +22,7 @@ emit for the optimized graph. `bench/phase4_census.py` uses it for the table in
 
 | Message | Cause | What to do |
 |---|---|---|
-| `NotImplementedError: MojoND: unsupported op X` | A tensor op without codegen, e.g. `Cholesky`, `Scan`, `Sort` | Check the roadmap, or [add the op](../contributing.md) |
+| `NotImplementedError: MojoND: unsupported op X` | A tensor op without codegen, e.g. `Scan`, `Sort`, `Solve` | Check the roadmap, or [add the op](../contributing.md) |
 | `NotImplementedError: MojoND: unsupported scalar op X` | A scalar op without an entry, e.g. `TriGamma` | Same |
 | `NotImplementedError: value vars need static shapes` | A free variable with unknown shape | Give `shape=` explicitly |
 | `NotImplementedError: runtime K in fused rowdot` | A fused mat-vec whose inner dimension is not static | Use constant data (static shapes) |

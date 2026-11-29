@@ -15,7 +15,8 @@ title: Home
 - Has no Python in the per-gradient loop
 - Supports common likelihoods and priors with their default transforms; see [Supported distributions and ops](reference/supported.md)
 - Has special functions accuracy-tested against 40-digit references
-- Matches PyMC's `compile_logp` / `compile_dlogp` at rtol 1e-10 in every test
+- Matches PyMC's `compile_logp` / `compile_dlogp` at rtol 1e-10 in every test, except two GPs with
+  ill-conditioned covariances, which are held to documented looser tolerances (1e-8, 1e-6)
 
 ## Applications
 
