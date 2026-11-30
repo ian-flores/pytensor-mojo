@@ -48,7 +48,8 @@ def _symbol(model) -> str:
 
 
 def sample(model, *, chains: int = 4, tune: int = 1000, draws: int = 1000, seed: int = 1,
-           cores: int | None = None, name: str | None = None, return_raw: bool = False):
+           cores: int | None = None, target_accept: float = 0.8, name: str | None = None,
+           return_raw: bool = False):
     """Compile ``model`` with ``ndcodegen`` and sample it with ``mojo-nuts``.
 
     Parameters
@@ -65,7 +66,9 @@ def sample(model, *, chains: int = 4, tune: int = 1000, draws: int = 1000, seed:
         Base random seed.
     cores : int, optional
         Worker threads; defaults to ``chains``. Other NUTS settings follow nutpie's defaults
-        (diagonal mass matrix, maxdepth 10, target_accept 0.8).
+        (diagonal mass matrix, maxdepth 10).
+    target_accept : float
+        Target acceptance rate for step-size adaptation (default 0.8, as in nutpie).
     name : str, optional
         Symbol prefix for the generated library (default derived from the model name).
     return_raw : bool
@@ -86,7 +89,8 @@ def sample(model, *, chains: int = 4, tune: int = 1000, draws: int = 1000, seed:
         np.ascontiguousarray(data, dtype="<f8").tofile(dp)
         cmd = [str(find_sampler()), "--lib", str(so), "--model", sym, "--data", str(dp),
                "--chains", str(chains), "--tune", str(tune), "--draws", str(draws),
-               "--seed", str(seed), "--cores", str(cores or chains), "--out", str(out)]
+               "--seed", str(seed), "--cores", str(cores or chains), "--out", str(out),
+               "--target-accept", repr(float(target_accept))]
         subprocess.run(cmd, check=True, capture_output=True, text=True)
         raw = json.loads(out.read_text())
     if return_raw:
