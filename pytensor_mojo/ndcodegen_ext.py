@@ -49,6 +49,7 @@ from pytensor.graph.basic import Constant
 from pytensor.scalar import basic as ps
 from pytensor.tensor.basic import AllocDiag, AllocEmpty, ExtractDiag
 from pytensor.tensor.elemwise import CAReduce
+from pytensor.tensor.math import MulWithoutZeros
 from pytensor.tensor.extra_ops import CumOp
 from pytensor.tensor.shape import SpecifyShape
 from pytensor.tensor.linalg.decomposition.cholesky import Cholesky
@@ -71,6 +72,7 @@ TENSOR_NOTES = {
     "AllocEmpty": "zero-filled workspace (`ndcodegen_ext`)",
     "SpecifyShape": "no-op view (`ndcodegen_ext`)",
     "CAReduce[Maximum/Minimum]": "max / min over all or some axes (`ndcodegen_ext`)",
+    "CAReduce[Mul/MulWithoutZeros]": "prod over all or some axes; the zero-skipping product of Prod's gradient (`ndcodegen_ext`)",
     "All (N-d)": "AND over a materialized bool array of ndim >= 2 (`ndcodegen_ext`)",
     "Cholesky": "unblocked left-looking Cholesky, lower or upper; NaN factor when not positive definite, as PyTensor (`ndcodegen_ext`)",
     "SolveTriangular": "forward / back substitution, lower or upper, unit diagonal, 1 or 2-D `b`; NaN on a zero pivot (`ndcodegen_ext`)",
@@ -167,7 +169,7 @@ def claims(node) -> bool:
         return op.dtype == "float64"
     if isinstance(op, SpecifyShape):
         return True
-    if isinstance(op, CAReduce) and isinstance(op.scalar_op, (ps.Maximum, ps.Minimum)):
+    if isinstance(op, CAReduce) and isinstance(op.scalar_op, (ps.Maximum, ps.Minimum, ps.Mul, MulWithoutZeros)):
         return node.inputs[0].type.dtype == "float64"
     if isinstance(op, CAReduce) and isinstance(op.scalar_op, ps.AND):
         x = node.inputs[0]
@@ -381,9 +383,23 @@ def _reduce_maxmin(cg, node):
     nd = _nd()
     (x,), (o,) = node.inputs, node.outputs
     val = cg.vals[x]
-    is_max = isinstance(node.op.scalar_op, ps.Maximum)
-    fn, init = ("max", "NEG_INF") if is_max else ("min", "POS_INF")
+    sop = node.op.scalar_op
+    if isinstance(sop, (ps.Mul, MulWithoutZeros)):
+        init = "1.0"
+        if isinstance(sop, MulWithoutZeros):     # zeros are skipped (identity 1)
+            def comb(a, v):
+                return f"({a} if {v} == 0.0 else ({v} if {a} == 0.0 else {a} * {v}))"
+        else:
+            def comb(a, v):
+                return f"{a} * {v}"
+    else:
+        fn, init = ("max", "NEG_INF") if isinstance(sop, ps.Maximum) else ("min", "POS_INF")
+
+        def comb(a, v):
+            return f"{fn}({a}, {v})"
     if not isinstance(val, nd.Buf):
+        if isinstance(sop, (ps.Mul, MulWithoutZeros)) and isinstance(val, nd.Bcast):
+            raise NotImplementedError("ndcodegen_ext: prod of a broadcast scalar")
         cg.vals[o] = val if isinstance(val, nd.Scal) else val.scal
         return
     ndim = val.ndim
@@ -394,7 +410,7 @@ def _reduce_maxmin(cg, node):
         s = cg.fresh("s")
         cg.emit(f"var {s} = Float64({init})")
         li = _loop(cg, val.shape)
-        cg.emit(f"{s} = {fn}({s}, {cg.scalar_of(val, li)})")
+        cg.emit(f"{s} = {comb(s, cg.scalar_of(val, li))}")
         cg.ind -= ndim
         cg.vals[o] = nd.Scal(s, "float64")
         return
@@ -406,7 +422,7 @@ def _reduce_maxmin(cg, node):
     cg.ind -= len(oshape)
     li = _loop(cg, val.shape)
     oi = ob.index([li[d] for d in keep])
-    cg.emit(f"{ptr}[unsafe_offset={oi}] = {fn}({ptr}[unsafe_offset={oi}], {cg.scalar_of(val, li)})")
+    cg.emit(f"{ptr}[unsafe_offset={oi}] = {comb(f'{ptr}[unsafe_offset={oi}]', cg.scalar_of(val, li))}")
     cg.ind -= ndim
     cg.vals[o] = ob
 

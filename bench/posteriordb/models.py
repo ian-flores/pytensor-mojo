@@ -524,6 +524,12 @@ class Port:
     # FAST_COMPILE (Python linker, same results) where the C backend cannot compile the graph
     # in reasonable time.
     ref_mode: str | None = None
+    # pytensor_mojo.sample start (Phase 12); pm.sample's jitter+adapt_diag unless the port
+    # documents why another start is needed
+    init: str = "jitter+adapt_diag"
+    # set when the port itself differs from the Stan model in a way that moves the posterior,
+    # so a reference mismatch is expected under any sampler (the test xfails with this reason)
+    ref_mismatch: str | None = None
 
 
 _HALF = "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant)."
@@ -569,7 +575,11 @@ MODELS: dict[str, Port] = {
                                      "Forward algorithm written with pytensor.scan."]),
     "mcycle_gp-accel_gp": Port("Gaussian process (basis-function approx.)", accel_gp,
                                ["student_t_lpdf - student_t_lccdf(0 | ...) on sdgp: HalfStudentT (exact).",
-                                "The length-1 vector wrappers vsdgp / vlscale are dropped."]),
+                                "The length-1 vector wrappers vsdgp / vlscale are dropped.",
+                                "Sampled with init='uniform': from PyMC's start (support point + U(-1, 1)) the "
+                                "chains do not mix (seeds 1-3: R-hat 1.5-4.0, bulk ESS 4-7, 1165-3068 divergences; "
+                                "nutpie, which also starts there, fails the same way), while U(-2, 2) matches the "
+                                "reference on all three seeds (R-hat <= 1.008)."], init="uniform"),
     "gp_pois_regr-gp_regr": Port("Gaussian process (exact)", gp_regr,
                                  [_HALF, "multi_normal_cholesky as MvNormal(chol=cholesky(cov))."]),
     "gp_pois_regr-gp_pois_regr": Port("Gaussian process (latent, Poisson)", gp_pois_regr,
@@ -584,5 +594,7 @@ MODELS: dict[str, Port] = {
                                              _REF_FC], ref_mode="FAST_COMPILE"),
     "one_comp_mm_elim_abs-one_comp_mm_elim_abs": Port("ODE (pharmacokinetic)", one_comp_mm_elim_abs,
                                                       [_HALF, "integrate_ode_bdf replaced by fixed-step RK4, 8 steps per 0.5-day interval, in pytensor.scan.",
-                                                       _REF_FC], ref_mode="FAST_COMPILE"),
+                                                       _REF_FC], ref_mode="FAST_COMPILE",
+                                                      ref_mismatch="fixed-step RK4 instead of Stan's integrate_ode_bdf; "
+                                                                   "nutpie misses the reference by as much (max z 12.6 vs 13.0)"),
 }

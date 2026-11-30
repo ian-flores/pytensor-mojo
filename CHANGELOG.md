@@ -6,6 +6,18 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Added
 
+- Sampler start from PyMC's initial point plus uniform(-1, 1) jitter, redrawn while logp is
+  not finite, as in `pm.sample`'s `jitter+adapt_diag`. `mojo-nuts --init FILE.f64
+  [--init-jitter J]`, and `pytensor_mojo.sample(init="jitter+adapt_diag" | "adapt_diag" |
+  "uniform")`, where the default changes from uniform(-2, 2), which is kept as `"uniform"`.
+  With it arma11 and lotka_volterra sample and match the posteriordb reference.
+- `Reshape` with a static target shape: a zero-copy view of contiguous input, otherwise one
+  copy. `fusion_rewrites.lift_reshape` moves it above elementwise chains so they stay fused.
+  `missing_ops()` reports `Reshape[symbolic shape]`. This unblocks the gallery's
+  factor_analysis and probabilistic_matrix_factorization models.
+- `prod`: `CAReduce[Mul]` and `CAReduce[MulWithoutZeros]` (used in Prod's gradient).
+- posteriordb ports can set `init` (accel_gp uses `"uniform"`) and `ref_mismatch` (one_comp,
+  whose RK4 port differs from Stan's model; its full-sweep test is an expected failure).
 - `Scan` in generated code (`pytensor_mojo/ndcodegen_scan.py`). The inner graph is emitted as
   the body of a Mojo loop by the same code generator, so every supported op works inside it.
   It supports static `n_steps` with float64 states and covers sequences, sit-sot, mit-sot,
@@ -81,6 +93,10 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Fixed
 
+- A sum of bool values (e.g. counting zeros) was added to a float64 accumulator without a
+  cast, and the Mojo build failed.
+- `missing_ops()` reported `All` over some axes, and gather / scatter with an N-d source or
+  several index arrays, as supported, although code generation raised.
 - A fused column-dot no longer emits an unbounded number of accumulators (cap at 64).
 - A length-1 view such as `q[1:]` feeding a fused loop was read with stride 1 instead of
   being broadcast, which gave wrong logp and gradients silently (found by the posteriordb

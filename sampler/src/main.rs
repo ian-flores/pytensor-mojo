@@ -1,10 +1,11 @@
 //! CLI: mojo-nuts --lib PATH --model NAME [--data FILE.f64] [--chains 4] [--tune 1000]
 //!                [--draws 1000] [--seed 1] [--cores N] [--out out.json] [--repeat 1]
-//!                [--target-accept 0.8] [--bench-evals N]
+//!                [--target-accept 0.8] [--init FILE.f64] [--init-jitter 1]
+//!                [--bench-evals N]
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
-use mojo_nuts::{MojoLib, nutpie_like_settings, run};
+use mojo_nuts::{Init, MojoLib, nutpie_like_settings, run_with_init};
 
 const USAGE: &str = "\
 usage: mojo-nuts --lib PATH --model NAME [options]
@@ -23,6 +24,11 @@ options:
   --cores N          worker threads (default: chains)
   --out FILE         write the JSON result here (default: stdout)
   --target-accept X  step-size adaptation target (default 0.8)
+  --init FILE        little-endian float64 starting point (unconstrained, dim values); each
+                     chain starts at it plus uniform(-J, J) jitter, redrawn up to 10 times
+                     while logp is not finite (pm.sample's jitter+adapt_diag start).
+                     Without --init, every coordinate starts uniform in (-2, 2).
+  --init-jitter J    jitter half-width for --init (default 1; 0 starts every chain at FILE)
   --repeat N         sample N times in-process (seeds seed..seed+N-1), report all timings
   --bench-evals N    time N logp+grad evaluations at x = 0.1 and exit
   --help             show this message
@@ -50,16 +56,40 @@ fn main() -> Result<()> {
     if !(target_accept > 0.0 && target_accept < 1.0) {
         return Err(anyhow!("--target-accept must be in (0, 1)"));
     }
-    let data = match get("--data") {
-        Some(p) => std::fs::read(p)?
+    let read_f64 = |p: String| -> Result<Vec<f64>> {
+        Ok(std::fs::read(p)?
             .as_chunks::<8>()
             .0
             .iter()
             .map(|c| f64::from_le_bytes(*c))
-            .collect(),
+            .collect())
+    };
+    let data = match get("--data") {
+        Some(p) => read_f64(p)?,
         None => Vec::new(),
     };
+    let jitter: f64 = get("--init-jitter").map_or(Ok(1.0), |v| v.parse())?;
+    if !(jitter >= 0.0 && jitter.is_finite()) {
+        return Err(anyhow!("--init-jitter must be finite and >= 0"));
+    }
+    let init = match get("--init") {
+        Some(p) => Init::Jitter {
+            point: read_f64(p)?,
+            jitter,
+            max_retries: 10,
+        },
+        None => Init::Uniform,
+    };
     let lib = Arc::new(MojoLib::load(&lib_path, &model, data)?);
+    if let Init::Jitter { point, .. } = &init
+        && point.len() != lib.dim()
+    {
+        return Err(anyhow!(
+            "--init has {} values, model dim is {}",
+            point.len(),
+            lib.dim()
+        ));
+    }
     if let Some(n) = get("--bench-evals") {
         // Kernel-only timing from Rust: logp+grad at x = 0.1 repeated n times.
         let n: usize = n.parse()?;
@@ -84,7 +114,7 @@ fn main() -> Result<()> {
     for i in 0..repeat {
         let mut settings = nutpie_like_settings(chains, tune, draws, seed + i as u64);
         settings.adapt_options.step_size_settings.target_accept = target_accept;
-        let r = run(lib.clone(), settings, cores)?;
+        let r = run_with_init(lib.clone(), settings, cores, init.clone())?;
         times.push(r.sample_seconds);
         if i == 0 {
             out = Some(r);

@@ -165,15 +165,16 @@ def _post_from_tree(tree) -> dict:
     return M.stan_names({k: np.asarray(p[k].values) for k in p.data_vars})
 
 
-def sample_mojo(model, sym, chains, tune, draws, seed, reps):
+def sample_mojo(model, sym, chains, tune, draws, seed, reps, init="jitter+adapt_diag"):
     """pytensor_mojo.sample once for the posterior, plus ``reps - 1`` timing-only runs."""
     from pytensor_mojo.sample import sample
     t = time.perf_counter()
-    dt = sample(model, chains=chains, tune=tune, draws=draws, seed=seed, name=sym)
+    dt = sample(model, chains=chains, tune=tune, draws=draws, seed=seed, name=sym, init=init)
     wall = time.perf_counter() - t
     secs = [float(dt.attrs["sampling_time"])]
     for k in range(1, reps):
-        raw = sample(model, chains=chains, tune=tune, draws=draws, seed=seed + k, name=sym, return_raw=True)
+        raw = sample(model, chains=chains, tune=tune, draws=draws, seed=seed + k, name=sym, init=init,
+                     return_raw=True)
         secs.append(float(raw["sample_seconds"]))
     div = int(np.asarray(dt["sample_stats"]["diverging"].values).sum())
     return _post_from_tree(dt), dict(sampler_s=float(np.median(secs)), sampler_s_runs=secs, wall_s=wall,
@@ -241,7 +242,7 @@ def run_one(name, do_sample=True, chains=4, tune=1000, draws=1000, seed=1, reps=
     ref = M.load_reference(name)
     ref_summ = _summ(ref)
     try:
-        post, st = sample_mojo(model, sym, chains, tune, draws, seed, reps)
+        post, st = sample_mojo(model, sym, chains, tune, draws, seed, reps, init=port.init)
         st.update(compare_reference(post, ref_summ))
         res["mojo"] = st
     except Exception as e:

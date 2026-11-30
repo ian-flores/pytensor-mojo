@@ -20,11 +20,11 @@
 | eight_schools-eight_schools_noncentered | hierarchical | 10 | matches-reference | - | 1.71 / 2.06 | 1.002 | 2296 | 7 / 8 | 0.05 / 0.90 | 0.019 | 0.015 | 0.83x |
 | low_dim_gauss_mix-low_dim_gauss_mix | mixture | 5 | matches-PyMC (means match reference, R-hat >= 1.05) | - | 1.35 / 1.54 | 1.581 | 7 | 135 / 0 | 10.30 / 19.54 | 0.130 | 0.193 | 1.48x |
 | arK-arK | time series (AR(5)) | 7 | matches-reference | - | 2.46 / 2.12 | 1.003 | 1790 | 0 / 0 | 1.20 / 2.33 | 0.069 | 0.079 | 1.14x |
-| arma-arma11 | time series (ARMA(1,1)) | 4 | matches-PyMC | - | 6.29 / 0.71 | inf | 4 | 4000 / 0 | 3.44 / 42.81 | 0.049 | 0.346 | 7.11x |
+| arma-arma11 | time series (ARMA(1,1)) | 4 | matches-reference | - | 1.53 / 0.71 | 1.004 | 4984 | 0 / 0 | 3.33 / 42.73 | 0.046 | 0.326 | 7.03x |
 | garch-garch11 | time series (GARCH(1,1)) | 4 | matches-reference | - | 0.46 / 0.58 | 1.002 | 1509 | 0 / 0 | 5.26 / 59.43 | 0.106 | 0.915 | 8.67x |
 | hmm_example-hmm_example | hidden Markov model | 4 | matches-reference | - | 1.37 / 1.61 | 1.003 | 1323 | 0 / 0 | 14.26 / 75.20 | 0.200 | 0.932 | 4.67x |
 | mcycle_gp-accel_gp | Gaussian process (basis-function approx.) | 66 | matches-reference | - | 2.05 / 5.02 | 1.011 | 670 | 235 / 3087 | 10.97 / 5.88 | 9.971 | 4.398 | 0.44x |
 | gp_pois_regr-gp_regr | Gaussian process (exact) | 3 | matches-reference | - | 1.44 / 1.91 | 1.002 | 5210 | 0 / 0 | 6.94 / 8.94 | 0.065 | 0.047 | 0.73x |
 | gp_pois_regr-gp_pois_regr | Gaussian process (latent, Poisson) | 13 | matches-reference | - | 1.78 / 1.38 | 1.006 | 741 | 29 / 38 | 1.90 / 8.40 | 0.533 | 1.336 | 2.51x |
-| hudson_lynx_hare-lotka_volterra | ODE (Lotka-Volterra) | 8 | matches-PyMC (means match reference, R-hat >= 1.05) | - | 2.01 / 1.32 | 2.713 | 5 | 450 / 146 | 36.03 / 382.79 | 60.142 | 16.011 | 0.27x |
+| hudson_lynx_hare-lotka_volterra | ODE (Lotka-Volterra) | 8 | matches-reference | - | 1.28 / 1.14 | 1.006 | 532 | 0 / 1 | 34.18 / 372.43 | 1.189 | 16.604 | 13.97x |
 | one_comp_mm_elim_abs-one_comp_mm_elim_abs | ODE (pharmacokinetic) | 4 | matches-PyMC | - | 12.95 / 12.60 | 1.020 | 506 | 16 / 4 | 20.22 / 263.47 | 0.372 | 3.236 | 8.71x |

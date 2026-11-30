@@ -52,6 +52,7 @@ from . import mojo_math as mm
 from pytensor.tensor.basic import Alloc, Join, MakeVector, ScalarFromTensor, TensorFromScalar
 from pytensor.tensor.elemwise import CAReduce, DimShuffle, Elemwise
 from pytensor.tensor.math import Dot, Sum
+from pytensor.tensor.shape import Reshape
 from pytensor.tensor import subtensor as _st
 from pytensor.tensor.subtensor import AdvancedIncSubtensor, AdvancedSubtensor, Subtensor
 
@@ -90,6 +91,46 @@ def _static_int(e):
         return int(eval(e, {"__builtins__": {}, "max": max}))  # noqa: S307  (literals and operators only)
     except Exception:  # noqa: BLE001
         return None
+
+
+def _real_strides(shape):
+    """Row-major strides of ``shape`` (extent-1 dims keep their true stride)."""
+    st, acc = [], "1"
+    for d in reversed(shape):
+        st.append(acc)
+        acc = _mul(acc, d)
+    return list(reversed(st))
+
+
+def _c_contiguous(b) -> bool:
+    """True when ``b`` is laid out row-major without gaps (extent-1 dims are ignored)."""
+    for n, st, want in zip(b.shape, b.strides, _real_strides(b.shape)):
+        if str(n) == "1" or _static_int(n) == 1:
+            continue
+        if st == want:
+            continue
+        a, w = _static_int(st), _static_int(want)
+        if a is None or w is None or a != w:
+            return False
+    return True
+
+
+def reshape_target(node):
+    """Static output shape of a Reshape node as a list of ints, or None when not static."""
+    o, sh = node.outputs[0], node.inputs[1]
+    if all(d is not None for d in o.type.shape):
+        return [int(d) for d in o.type.shape]
+    if not isinstance(sh, Constant):
+        return None
+    want = [int(v) for v in np.asarray(sh.data).ravel()]
+    xs = node.inputs[0].type.shape
+    if any(d is None for d in xs):
+        return None
+    total = int(np.prod(xs)) if xs else 1
+    if want.count(-1) == 1:
+        rest = int(np.prod([v for v in want if v != -1])) if len(want) > 1 else 1
+        want[want.index(-1)] = total // rest if rest else 0
+    return want if int(np.prod(want)) == total else None
 
 
 def _prod(xs):
@@ -470,6 +511,12 @@ class Codegen:
             return f"{e}.ne(Float64(0))" if val.mask else e
         raise RuntimeError(f"cannot read {val}")
 
+    def raw_of(self, val, idx_exprs=None):
+        """Like scalar_of, but packed bool masks read as their float64 0/1 (for sums)."""
+        if isinstance(val, Buf) and val.mask:
+            return f"{val.ptr}[unsafe_offset={val.index(idx_exprs or ['0'] * val.ndim)}]"
+        return self.scalar_of(val, idx_exprs)
+
     # ------------------------------------------------------------ planning
     def plan(self):
         fg = self.fg
@@ -721,6 +768,8 @@ class Codegen:
             return self.scatter(node)
         if isinstance(op, Join):
             return self.join(node)
+        if isinstance(op, Reshape):
+            return self.reshape(node)
         if isinstance(op, Alloc):
             return self.alloc_op(node)
         if _is_all(op):
@@ -1061,7 +1110,10 @@ class Codegen:
                 self.emit(f"{ptr}.unsafe_offset({i}).unsafe_store({v})" if w != "1"
                           else f"{ptr}[unsafe_offset={i}] = {v}")
             for k, a in accs.items():
-                self.emit(f"{a} += {res[k]}" if w != "1" else f"{a}_t += {res[k]}")
+                v = res[k]
+                if node.outputs[k].type.dtype == "bool":     # sum of a bool (e.g. counting zeros)
+                    v = f"{v}.select(SIMD[DType.float64, {w}](1), SIMD[DType.float64, {w}](0))"
+                self.emit(f"{a} += {v}" if w != "1" else f"{a}_t += {v}")
             for k, a in aaccs.items():
                 self.emit(f"{a} = {a} & {res[k]}" if w != "1" else f"{a}_t = {a}_t and Bool({res[k]})")
             for (k, sq), (AT, names) in colacc.items():
@@ -1223,7 +1275,7 @@ class Codegen:
             for ix, n in zip(idx, val.shape):
                 self.emit(f"for {ix} in range({n}):")
                 self.ind += 1
-            self.emit(f"{s} += {self.scalar_of(val, idx)}")
+            self.emit(f"{s} += {self.raw_of(val, idx)}")
             self.ind -= nd
             self.vals[o] = Scal(s, "float64")
             return
@@ -1241,7 +1293,7 @@ class Codegen:
         for ix, n in zip(idx, val.shape):
             self.emit(f"for {ix} in range({n}):")
             self.ind += 1
-        self.emit(f"{ptr}[unsafe_offset={ob.index([idx[d] for d in keep])}] += {self.scalar_of(val, idx)}")
+        self.emit(f"{ptr}[unsafe_offset={ob.index([idx[d] for d in keep])}] += {self.raw_of(val, idx)}")
         self.ind -= nd
         self.vals[o] = ob
 
@@ -1429,6 +1481,37 @@ class Codegen:
             off = _add(off, _mul(f"({L})", real[ax]))
         self.vals[o] = Buf(ptr, "float64", shape, st)
 
+    def reshape(self, node):
+        """Reshape to a static shape: a zero-copy view of a C-contiguous buffer, else a copy."""
+        x, o = node.inputs[0], node.outputs[0]
+        shape = reshape_target(node)
+        if shape is None:
+            raise NotImplementedError("MojoND: unsupported op Reshape[symbolic shape]")
+        val = self.vals[x]
+        if isinstance(val, Scal):          # one element: 0-d or all-1 shape
+            self.vals[o] = val if not shape else Bcast(val, len(shape))
+            return
+        if isinstance(val, Bcast):         # every element equal, any shape
+            self.vals[o] = val.scal if not shape else Bcast(val.scal, len(shape))
+            return
+        if not isinstance(val, Buf):
+            raise NotImplementedError(f"MojoND: Reshape of a fused value {val}")
+        new = [str(d) for d in shape]
+        if not new:
+            sname = self.fresh("s")
+            self.emit(f"var {sname} = {self.scalar_of(val)}")
+            self.vals[o] = Scal(sname, val.dtype)
+            return
+        if not _c_contiguous(val):
+            if val.dtype != "float64":
+                raise NotImplementedError("MojoND: Reshape of a non-contiguous integer array")
+            src_shape = list(val.shape)
+            ptr = self.alloc("float64", src_shape)
+            dst = Buf(ptr, "float64", src_shape, _real_strides(src_shape), mask=val.mask)
+            self.copy_into(dst, val, src_shape)
+            val = dst
+        self.vals[o] = Buf(val.ptr, val.dtype, new, self.c_strides(new), val.offset, mask=val.mask)
+
     def alloc_op(self, node):
         v, *dims = node.inputs
         shape = []
@@ -1577,7 +1660,7 @@ def pack_data(consts):
 # ---------------------------------------------------------------- static op census
 _TENSOR_OK = (Elemwise, DimShuffle, Subtensor, CheckAndRaise, ScalarFromTensor, TensorFromScalar, MakeVector,
               Dot, AdvancedSubtensor, AdvancedSubtensor1, AdvancedIncSubtensor, AdvancedIncSubtensor1,
-              Join, Alloc)
+              Join, Alloc, Reshape)
 
 
 def _scalar_ops_of(sop, acc):
@@ -1605,13 +1688,30 @@ def missing_ops(fgraph):
             continue
         if _ext.claims(node):
             continue
+        if isinstance(op, CAReduce) and isinstance(op.scalar_op, ps.AND) and op.axis is not None \
+                and len(op.axis) < node.inputs[0].type.ndim:
+            miss_t.add("CAReduce[AND] over some axes")      # only full reductions are emitted
+            continue
         if isinstance(op, Sum) or (isinstance(op, CAReduce) and isinstance(op.scalar_op, (ps.Add, ps.AND))):
+            continue
+        # the core gather / scatter handle a 1-D source with one 1-D index array; the extension
+        # module (checked above) claims its own N-d subset
+        if isinstance(op, (AdvancedSubtensor, AdvancedSubtensor1)) and not (
+                len(node.inputs) == 2 and node.inputs[0].type.ndim == 1 and node.inputs[1].type.ndim == 1):
+            miss_t.add("AdvancedSubtensor[N-d source or several index arrays]")
+            continue
+        if isinstance(op, (AdvancedIncSubtensor, AdvancedIncSubtensor1)) and not (
+                len(node.inputs) == 3 and node.inputs[0].type.ndim == 1 and node.inputs[2].type.ndim == 1):
+            miss_t.add("AdvancedIncSubtensor[N-d target or several index arrays]")
             continue
         if isinstance(op, CAReduce):
             miss_t.add(f"CAReduce[{type(op.scalar_op).__name__}]")
             continue
         if not isinstance(op, _TENSOR_OK):
             miss_t.add(type(op).__name__)
+            continue
+        if isinstance(op, Reshape) and reshape_target(node) is None:
+            miss_t.add("Reshape[symbolic shape]")
             continue
         if isinstance(op, Elemwise):
             acc = set()

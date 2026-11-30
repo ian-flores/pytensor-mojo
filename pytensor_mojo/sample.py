@@ -19,7 +19,9 @@ import numpy as np
 
 from .ndlinker import compile_model_capi
 
-__all__ = ["sample", "find_sampler", "raw_to_datatree"]
+__all__ = ["sample", "find_sampler", "raw_to_datatree", "initial_point"]
+
+INITS = ("jitter+adapt_diag", "adapt_diag", "uniform")
 
 _REPO = pathlib.Path(__file__).resolve().parents[1]
 
@@ -47,9 +49,19 @@ def _symbol(model) -> str:
     return f"pm_{base}"
 
 
+def initial_point(model) -> np.ndarray:
+    """PyMC's initial point (support points, transformed) as the flat unconstrained vector.
+
+    Same ordering as the generated kernel's input (``model.value_vars``, each raveled).
+    """
+    from pymc.blocking import DictToArrayBijection
+    ip = model.initial_point()
+    return DictToArrayBijection.map({v.name: ip[v.name] for v in model.value_vars}).data.astype("<f8")
+
+
 def sample(model, *, chains: int = 4, tune: int = 1000, draws: int = 1000, seed: int = 1,
            cores: int | None = None, target_accept: float = 0.8, name: str | None = None,
-           return_raw: bool = False):
+           init: str = "jitter+adapt_diag", return_raw: bool = False):
     """Compile ``model`` with ``ndcodegen`` and sample it with ``mojo-nuts``.
 
     Parameters
@@ -71,6 +83,12 @@ def sample(model, *, chains: int = 4, tune: int = 1000, draws: int = 1000, seed:
         Target acceptance rate for step-size adaptation (default 0.8, as in nutpie).
     name : str, optional
         Symbol prefix for the generated library (default derived from the model name).
+    init : {"jitter+adapt_diag", "adapt_diag", "uniform"}
+        Starting points, in the unconstrained space. ``"jitter+adapt_diag"`` (default, as in
+        ``pm.sample``): PyMC's initial point plus uniform(-1, 1) jitter per chain, redrawn up
+        to 10 times while logp is not finite. ``"adapt_diag"``: PyMC's initial point without
+        jitter. ``"uniform"``: every coordinate uniform in (-2, 2), the behaviour before rev 0.2.
+        The mass matrix is adapted (diagonal) in every case.
     return_raw : bool
         Return the decoded JSON result of ``mojo-nuts`` (unconstrained draws) instead.
 
@@ -81,6 +99,8 @@ def sample(model, *, chains: int = 4, tune: int = 1000, draws: int = 1000, seed:
         ``sample_stats`` (``diverging``, ``n_steps``) groups, plus the sampling time in the
         ``sampling_time`` attribute.
     """
+    if init not in INITS:
+        raise ValueError(f"init must be one of {INITS}, got {init!r}")
     sym = name or _symbol(model)
     so, data, dim, _ = compile_model_capi(model, sym)
     with tempfile.TemporaryDirectory() as d:
@@ -91,6 +111,13 @@ def sample(model, *, chains: int = 4, tune: int = 1000, draws: int = 1000, seed:
                "--chains", str(chains), "--tune", str(tune), "--draws", str(draws),
                "--seed", str(seed), "--cores", str(cores or chains), "--out", str(out),
                "--target-accept", repr(float(target_accept))]
+        if init != "uniform":
+            ip = pathlib.Path(d) / "init.f64"
+            x0 = initial_point(model)
+            if x0.size != dim:
+                raise ValueError(f"initial point has {x0.size} values, kernel dim is {dim}")
+            x0.tofile(ip)
+            cmd += ["--init", str(ip), "--init-jitter", "1" if init == "jitter+adapt_diag" else "0"]
         subprocess.run(cmd, check=True, capture_output=True, text=True)
         raw = json.loads(out.read_text())
     if return_raw:

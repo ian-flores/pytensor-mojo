@@ -199,6 +199,7 @@ TENSOR_NOTES = {
     "AdvancedIncSubtensor": "1-D scatter-add inc_subtensor(a[idx], v); fused as a run-length register accumulator",
     "AdvancedIncSubtensor1": "alias of AdvancedIncSubtensor in PyTensor 3",
     "Join": "any constant axis, N-d inputs (copies into strided views)",
+    "Reshape": "static target shape (constant or -1); zero-copy view of C-contiguous input, else one copy; lifted through elementwise chains before fusion",
     "Alloc": "broadcast fill",
     "Sum": "all axes or given axes; fused as a SIMD accumulator when it consumes a 1-D loop",
     "All": "CAReduce AND; fused as a SIMD bool accumulator",

@@ -10,6 +10,7 @@
 | `Elemwise` | N-d broadcasting; 1-D loops fused with producers/consumers and emitted as SIMD (W=8) + scalar tail |
 | `Join` | any constant axis, N-d inputs (copies into strided views) |
 | `MakeVector` | bool vectors folded into All; float vectors materialized |
+| `Reshape` | static target shape (constant or -1); zero-copy view of C-contiguous input, else one copy; lifted through elementwise chains before fusion |
 | `ScalarFromTensor` | view |
 | `Subtensor` | view, constant integer index or slice (step 1; other constant steps when the dim length is known at codegen) |
 | `Sum` | all axes or given axes; fused as a SIMD accumulator when it consumes a 1-D loop |
@@ -19,6 +20,7 @@
 | `AllocDiag` | zero matrix with a 1-D diagonal, any offset (`ndcodegen_ext`) |
 | `AllocEmpty` | zero-filled workspace (`ndcodegen_ext`) |
 | `CAReduce[Maximum/Minimum]` | max / min over all or some axes (`ndcodegen_ext`) |
+| `CAReduce[Mul/MulWithoutZeros]` | prod over all or some axes; the zero-skipping product of Prod's gradient (`ndcodegen_ext`) |
 | `CAReduce[OR]` | any() over all axes (`ndcodegen_scan`) |
 | `Cholesky` | unblocked left-looking Cholesky, lower or upper; NaN factor when not positive definite, as PyTensor (`ndcodegen_ext`) |
 | `CumOp` | cumsum / cumprod along one axis or flattened (`ndcodegen_ext`) |
