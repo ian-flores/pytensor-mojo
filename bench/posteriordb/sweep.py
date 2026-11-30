@@ -84,7 +84,7 @@ def optimized_graph(model):
     return _Capture.sink[-1], dim
 
 
-def check_vs_pymc(model, so, sym, data, dim, n_points=20, seed=42, rtol=RTOL):
+def check_vs_pymc(model, so, sym, data, dim, n_points=20, seed=42, rtol=RTOL, ref_mode=None):
     """Generated logp / dlogp vs PyMC's compile_logp / compile_dlogp on ``n_points`` points.
 
     Points are drawn around the initial point in the unconstrained space at four scales.
@@ -94,7 +94,8 @@ def check_vs_pymc(model, so, sym, data, dim, n_points=20, seed=42, rtol=RTOL):
     from pymc.blocking import DictToArrayBijection, RaveledVars
     from pytensor_mojo.ndlinker import CapiModel
     cm = CapiModel(so, sym, data)
-    lpf, dlf = model.compile_logp(), model.compile_dlogp()
+    kw = {} if ref_mode is None else dict(mode=ref_mode)
+    lpf, dlf = model.compile_logp(**kw), model.compile_dlogp(**kw)
     ip = model.initial_point()
     rv = DictToArrayBijection.map({v.name: ip[v.name] for v in model.value_vars})
     rng = np.random.default_rng(seed)
@@ -228,7 +229,7 @@ def run_one(name, do_sample=True, chains=4, tune=1000, draws=1000, seed=1, reps=
         res["compile_error"] = f"{type(e).__name__}: {e}"[:400]
         return res
     res["compiles"] = True
-    res["pymc_check"] = check_vs_pymc(model, so, sym, data, dim2, rtol=port.rtol)
+    res["pymc_check"] = check_vs_pymc(model, so, sym, data, dim2, rtol=port.rtol, ref_mode=port.ref_mode)
     res["matches_pymc"] = res["pymc_check"]["match"]
     if not (do_sample and res["matches_pymc"]):
         return res

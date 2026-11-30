@@ -1444,6 +1444,138 @@ with the minimums within 4%.
 ---
 
 
+# Phase 11: Scan
+
+The five posteriordb models still blocked after Phase 9 all need `Scan`: ARMA(1,1),
+GARCH(1,1), a 2-state HMM and two ODE ports (fixed-step RK4 in a scan).
+
+## 1. What the models produce
+
+Dumping the optimized graphs gives two patterns and nothing else:
+
+- **Forward scans:** constant `n_steps` (20 to 199), one sit-sot state with tap -1, 0 to 17
+  sequences and 1 to 4 non-sequences. They have no while-loops, nit-sot or nested scans.
+- **Gradient scans** (`grad_of_scan_fn`): one mit-mot with input taps (0, 1) and output tap
+  1, plus 1 to 4 sit-sot gradient accumulators. PyTensor sometimes merges the forward and
+  gradient scans into one node, which then has a nit-sot output.
+
+Every inner op is already supported, including 192 `IncSubtensor` nodes in the Lotka-Volterra
+gradient body. Outside the scans, ARMA and GARCH need `Split`, and the HMM needs `Split`,
+`CAReduce[OR]` and an axis-1 `Join` of matrices.
+
+## 2. Implementation (`pytensor_mojo/ndcodegen_scan.py`)
+
+The scan becomes a Mojo `for` loop. Its body is the inner FunctionGraph, emitted by the same
+`Codegen` instance, so every op, the Phase 9 linear algebra and the extension ops all work
+inside it. Inner inputs are bound to views: sequences at `[i]`, taps at their slot, and
+non-sequences pass through. Arena slots are assigned at codegen time, so the body reuses the
+same workspace on every iteration.
+
+Buffers, cursors and rotation follow `Scan.perform` exactly:
+
+- each traced output buffer starts as a copy of its outer input;
+- the cursor starts at `(-min_tap) mod store`;
+- mit-mot outputs are written to `buf[pos + tap]`, sit-sot, mit-sot and nit-sot outputs to
+  `buf[pos]`;
+- after the loop, a ring buffer (`store < n_steps - min_tap`, which PyTensor's memory
+  rewrite produces when only the last states are used) is rotated into order, and an
+  oversized buffer has its tail zeroed.
+
+Inner outputs that are still views into a tap buffer are copied before any write.
+
+The following variants raise `NotImplementedError`, and `missing_ops()` names each one, with
+the Scan's inner graph checked as well:
+
+- `Scan[while]`
+- `Scan[dynamic n_steps]`
+- `Scan[untraced_sit_sot]`
+- `Scan[<dtype> state]`
+- `Scan[nit_sot with runtime inner shape]`
+
+Other additions:
+
+- `Split` with constant sizes, as views.
+- `CAReduce[OR]` over all axes.
+- `Join` along any constant axis of N-d inputs (previously axis 0 of 1-D only).
+- Stepped `Subtensor` on dims whose length is literal arithmetic at codegen time; Scan outputs
+  are typed `(?,)` but sized by the generator.
+
+**Found along the way: quadratic arena offsets.** Each slot offset was the sum of all earlier
+slot sizes written out as text. The Lotka-Volterra gradient body allocates hundreds of slots,
+so the generated source was 2.8 MB and took 16 minutes to compile. The literal part of the
+offset is now folded into one integer. The source is 235 KB, and the whole check (codegen,
+compile, 20 points) takes 30 s.
+
+## 3. Tests
+
+`tests/test_scan.py` checks values and gradients against the C backend at rtol 1e-12:
+
+- a cumulative recurrence;
+- AR(2) as a mit-sot with taps (-2, -1);
+- a GARCH-like recursion with non-sequence parameters;
+- an HMM-like vector state through a 2x2 matrix with logsumexp;
+- a ring-buffer case (only the last state used, a 2-slot buffer with rotation);
+- `missing_ops` reporting `Scan[dynamic n_steps]`;
+- `Split` / `any`;
+- N-d `Join` along axes 0, 1, 2 and -1.
+
+## 4. posteriordb
+
+All five models match PyMC at rtol 1e-10 on 20 points. Worst relative errors:
+
+| posterior | logp | dlogp |
+|---|---:|---:|
+| `arma11` | 5.1e-16 | 2.2e-15 |
+| `garch11` | 4.5e-16 | 1.2e-13 |
+| `hmm_example` | 2.4e-16 | 3.3e-14 |
+| `lotka_volterra` | 6.0e-16 | 7.7e-14 |
+| `one_comp_mm_elim_abs` | 4.1e-16 | 1.1e-14 |
+
+For the two ODE ports, the PyMC reference is compiled with mode `FAST_COMPILE` (Python
+linker, same results; new per-port field `ref_mode` in `bench/posteriordb/models.py`). In
+PyMC's default C mode, `compile_dlogp` did not finish within 400 s, while `FAST_COMPILE` took
+28 s.
+
+Sampling (`sweep.py --models ... --reps 1 --merge`, single timing runs on a shared machine,
+not benchmarks):
+
+| posterior | status | max z vs ref (Mojo / nutpie) | div. (Mojo / nutpie) | kernel us, Mojo / numba | speedup |
+|---|---|---|---:|---:|---:|
+| `arma11` | matches PyMC, sampling fails | 6.29 / 0.71 | 4000 / 0 | 3.4 / 42.8 | 7.1x |
+| `garch11` | matches reference | 0.46 / 0.58 | 0 / 0 | 5.3 / 59.4 | 8.7x |
+| `hmm_example` | matches reference | 1.37 / 1.61 | 0 / 0 | 14.3 / 75.2 | 4.7x |
+| `lotka_volterra` | matches PyMC, not the reference | 2.01 / 1.32 | 450 / 146 | 36.0 / 382.8 | 0.27x |
+| `one_comp_mm_elim_abs` | matches PyMC, not the reference | 12.95 / 12.60 | 16 / 4 | 20.2 / 263.5 | 8.7x |
+
+**arma11 sampling fails because of initialization, not because of the kernel.** The kernel
+matches PyMC at every point checked, up to logp -6e159 at 2-sigma jitter. It also gives the
+same result on repeated calls. `mojo-nuts` draws its initial point uniformly from (-2, 2) in
+unconstrained space. For ARMA(1,1), `|phi|` or `|theta|` near 2 is explosive (logp around
+-1e159), and the chains never leave that region: every draw diverges. nutpie starts from
+PyMC's initial point. The fix is an init option in the sampler (PyMC's initial point plus
+jitter), which is not part of this phase.
+
+**The ODE ports miss the reference under both samplers.** nutpie samples the same PyMC model
+and is equally far off on `one_comp_mm_elim_abs` (max z 12.6 against 13.0). The gap therefore
+comes from the port, which uses fixed-step RK4 where Stan uses adaptive rk45 / bdf, and not
+from the backend. On `lotka_volterra` the Mojo chains also mix badly (R-hat 2.71 against 1.08
+for nutpie, 450 divergences). That is most likely the same initialization problem, with some
+chains starting in regions of parameter space where the dynamics are stiff.
+
+**28 posteriors: 28 compile, 28 match PyMC, 23 match the reference.** Every posteriordb
+port now compiles. The kernels are 7-13x faster than numba on all five Scan models.
+
+## NOT done in Phase 11
+
+- `mojo-nuts` initialization from PyMC's initial point, so arma11 can sample (see above).
+- While-loops, dynamic `n_steps`, untraced sit-sot and non-float64 states: these are reported
+  by `missing_ops` and not emitted. Scans with a runtime-shaped nit-sot output.
+- Nested scans: none appeared. The code path recurses, but no test covers it.
+- Compile time for large scan bodies is still about a minute for the ODE gradients.
+- No multi-rep sampling benchmark of the Scan models.
+
+---
+
 # Caveats across all phases
 
 - Phase 3 samples generated code for two models only (eight schools, HLR); see the Phase 3

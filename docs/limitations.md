@@ -10,7 +10,7 @@
 | Indexing | Fused gather and scatter are 1-D (`a[idx]`). N-d advanced indexing takes 1-D integer arrays on consecutive dims with full slices elsewhere (`M[i, j]`, `M[i]`, `T[:, i, i]`), unfused. `set_subtensor` / `inc_subtensor` with basic indices need constant indices and slices. |
 | Special functions | No trigamma or polygamma, incomplete gamma or beta, or Bessel functions. |
 | Transcendentals | exp, log, log1p, expm1, lgamma (x > 0), psi, erf, erfc and erfcx are vectorized. pow and trig functions are still per-lane calls, as is lgamma for x <= 0. |
-| Control flow | No `Scan`, no `IfElse`. |
+| Control flow | `Scan` needs a static `n_steps` and float64 states; no while-loops or untraced sit-sot. Large scan bodies (ODE gradients) take about a minute to compile. No `IfElse`. |
 | Data types | Computation is float64. Integer and bool data are packed as float64, which is exact for these values. |
 | Python path | `MOJO_ND` through `pytensor.function` pays PyTensor's per-call overhead. Sampling should go through the C ABI. |
 | Coverage | 27 single-distribution census models, four linear-algebra models (MvNormal, LKJ, two GPs), five benchmarked models and a 28-posterior posteriordb sweep ([results](benchmarks/posteriordb.md)). |
@@ -30,7 +30,8 @@
 3. **Linear algebra, first pass done.** Cholesky, triangular solves and diagonal ops: MvNormal,
    LKJCholeskyCov and exact GPs compile. Next: a blocked or SIMD Cholesky and `Dot` for larger N,
    `Solve`, `Det` / `SlogDet`, and `Blockwise` batch dims.
-4. **Scan.** Time-series and recurrent models.
+4. **Scan, first pass done.** Static-length scans and their gradients (ARMA, GARCH, HMM and
+   ODE posteriors). Next: dynamic `n_steps`, while-loops, and faster compiles for large bodies.
 5. **Apple GPU many-chain sampler.** float32 batched logp + gradient across many chains. A first
    check gave about 1e-7 typical error, so the GPU suits massively parallel chains rather than
    single-chain NUTS.

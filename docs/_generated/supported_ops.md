@@ -8,10 +8,10 @@
 | `DimShuffle` | view (transpose, expand, squeeze); no copy |
 | `Dot` | 2-D/1-D combinations; mat-vec fused into loops (row dot inlined, X^T w accumulated, also through broadcast-dim views); otherwise SIMD dot / axpy loops, no BLAS |
 | `Elemwise` | N-d broadcasting; 1-D loops fused with producers/consumers and emitted as SIMD (W=8) + scalar tail |
-| `Join` | axis 0 of 1-D inputs |
+| `Join` | any constant axis, N-d inputs (copies into strided views) |
 | `MakeVector` | bool vectors folded into All; float vectors materialized |
 | `ScalarFromTensor` | view |
-| `Subtensor` | view, constant integer index or slice (step 1) |
+| `Subtensor` | view, constant integer index or slice (step 1; other constant steps when the dim length is known at codegen) |
 | `Sum` | all axes or given axes; fused as a SIMD accumulator when it consumes a 1-D loop |
 | `TensorFromScalar` | view |
 | `AdvancedSubtensor / AdvancedIncSubtensor (N-d)` | 1-D int index arrays on consecutive dims, full slices elsewhere; get, set and inc (`ndcodegen_ext`) |
@@ -19,14 +19,17 @@
 | `AllocDiag` | zero matrix with a 1-D diagonal, any offset (`ndcodegen_ext`) |
 | `AllocEmpty` | zero-filled workspace (`ndcodegen_ext`) |
 | `CAReduce[Maximum/Minimum]` | max / min over all or some axes (`ndcodegen_ext`) |
+| `CAReduce[OR]` | any() over all axes (`ndcodegen_scan`) |
 | `Cholesky` | unblocked left-looking Cholesky, lower or upper; NaN factor when not positive definite, as PyTensor (`ndcodegen_ext`) |
 | `CumOp` | cumsum / cumprod along one axis or flattened (`ndcodegen_ext`) |
 | `DeepCopyOp` | view (`ndcodegen_ext`) |
 | `ExtractDiag` | strided view, any offset and axis pair (`ndcodegen_ext`) |
 | `IncSubtensor` | set/inc into a copy of the base, constant int indices and constant slices (`ndcodegen_ext`) |
 | `OpFromGraph` | inlined when every inner op is supported (`ndcodegen_ext`) |
+| `Scan` | static n_steps, float64 states: sequences, sit-sot, mit-sot, mit-mot (gradient scans), nit-sot, non-sequences; inner graph emitted as the loop body (`ndcodegen_scan`) |
 | `SolveTriangular` | forward / back substitution, lower or upper, unit diagonal, 1 or 2-D `b`; NaN on a zero pivot (`ndcodegen_ext`) |
 | `SpecifyShape` | no-op view (`ndcodegen_ext`) |
+| `Split` | constant split sizes, as views along the axis (`ndcodegen_scan`) |
 | `Subtensor (stepped)` | non-unit constant step on static dims, as a strided view (`ndcodegen_ext`) |
 
 | Scalar op | Implementation |

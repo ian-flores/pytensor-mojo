@@ -42,6 +42,17 @@ FAST = [
     "gp_pois_regr-gp_pois_regr",                 # latent GP, jitter 1e-10: checked at the port's rtol 1e-6
 ]
 FULL = os.environ.get("PYTENSOR_MOJO_POSTERIORDB_FULL", "0") == "1"
+# Scan posteriors (Phase 11): forward scans and their reverse-scan gradients
+SCAN = [
+    "arma-arma11",
+    "garch-garch11",
+    "hmm_example-hmm_example",                   # also Split, CAReduce[OR], N-d Join
+]
+# ODE ports (fixed-step RK4 in a Scan): the unrolled gradient body takes minutes to compile
+SCAN_SLOW = [
+    "hudson_lynx_hare-lotka_volterra",
+    "one_comp_mm_elim_abs-one_comp_mm_elim_abs",
+]
 
 
 def _need(name):
@@ -58,6 +69,12 @@ def test_fast_subset_matches_pymc(name):
     chk = r["pymc_check"]
     assert chk["n_points"] == 20 and chk["n_finite"] == 20, chk
     assert chk["match"], chk
+
+
+@pytest.mark.parametrize("name", SCAN + [pytest.param(n, marks=pytest.mark.skipif(
+    not FULL, reason="slow compile; set PYTENSOR_MOJO_POSTERIORDB_FULL=1")) for n in SCAN_SLOW])
+def test_scan_posteriors_match_pymc(name):
+    test_fast_subset_matches_pymc(name)
 
 
 @pytest.mark.skipif(not FULL, reason="set PYTENSOR_MOJO_POSTERIORDB_FULL=1 for the full sweep")

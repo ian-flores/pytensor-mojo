@@ -1365,21 +1365,63 @@
    ],
    "symbol": "pdb_arma11",
    "dim": 4,
-   "missing_tensor": [
-    "Scan",
-    "Split"
-   ],
+   "missing_tensor": [],
    "missing_scalar": [],
    "baseline_missing": [
     "AllocEmpty",
-    "IncSubtensor",
-    "Scan",
-    "Split"
+    "IncSubtensor"
    ],
-   "compiles": false,
-   "matches_pymc": false,
-   "matches_reference": null,
-   "sweep_s": 0.15183337504277006
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": false,
+   "build_s": 0.1446512080146931,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 5.131780249689126e-16,
+    "max_rel_err_grad": 2.1962494133592082e-15
+   },
+   "kernel_us": {
+    "mojo": 3.4436040830000003,
+    "numba": 42.81255749985576
+   },
+   "mojo": {
+    "sampler_s": 0.048752417,
+    "sampler_s_runs": [
+     0.048752417
+    ],
+    "wall_s": 0.49623350001638755,
+    "divergences": 4000,
+    "n_params": 4,
+    "missing_params": [],
+    "max_z": 6.288346045409515,
+    "worst_param": "sigma",
+    "max_rhat": Infinity,
+    "min_ess_bulk": 4.032258064516129,
+    "means_match": false,
+    "match": false
+   },
+   "nutpie": {
+    "sampler_s": 0.3464167920174077,
+    "sampler_s_runs": [
+     0.3464167920174077
+    ],
+    "wall_s": 0.41594033397268504,
+    "compile_s": 2.719003333011642,
+    "divergences": 0,
+    "n_params": 4,
+    "missing_params": [],
+    "max_z": 0.7074931830870004,
+    "worst_param": "sigma",
+    "max_rhat": 1.002333326985351,
+    "min_ess_bulk": 4559.978865152132,
+    "means_match": true,
+    "match": true
+   },
+   "speedup": 7.105633183630828,
+   "sweep_s": 59.56123795802705
   },
   {
    "posterior": "garch-garch11",
@@ -1391,22 +1433,64 @@
    ],
    "symbol": "pdb_garch11",
    "dim": 4,
-   "missing_tensor": [
-    "Scan",
-    "Split"
-   ],
+   "missing_tensor": [],
    "missing_scalar": [],
    "baseline_missing": [
     "AllocEmpty",
     "IncSubtensor",
-    "Scan",
-    "SpecifyShape",
-    "Split"
+    "SpecifyShape"
    ],
-   "compiles": false,
-   "matches_pymc": false,
-   "matches_reference": null,
-   "sweep_s": 0.2895532500115223
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": true,
+   "build_s": 0.3983863330213353,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 4.526535622738116e-16,
+    "max_rel_err_grad": 1.1701102087410402e-13
+   },
+   "kernel_us": {
+    "mojo": 5.2554945205,
+    "numba": 59.429004789853934
+   },
+   "mojo": {
+    "sampler_s": 0.105533375,
+    "sampler_s_runs": [
+     0.105533375
+    ],
+    "wall_s": 0.6631527920253575,
+    "divergences": 0,
+    "n_params": 4,
+    "missing_params": [],
+    "max_z": 0.4633842870099863,
+    "worst_param": "beta1",
+    "max_rhat": 1.002304564949861,
+    "min_ess_bulk": 1509.0006125674572,
+    "means_match": true,
+    "match": true
+   },
+   "nutpie": {
+    "sampler_s": 0.9145720829837956,
+    "sampler_s_runs": [
+     0.9145720829837956
+    ],
+    "wall_s": 0.9636121250223368,
+    "compile_s": 2.41651179199107,
+    "divergences": 0,
+    "n_params": 4,
+    "missing_params": [],
+    "max_z": 0.5770837230417097,
+    "worst_param": "mu",
+    "max_rhat": 1.001626472453601,
+    "min_ess_bulk": 1282.6001532453508,
+    "means_match": true,
+    "match": true
+   },
+   "speedup": 8.666188141749428,
+   "sweep_s": 78.42652583302697
   },
   {
    "posterior": "hmm_example-hmm_example",
@@ -1418,26 +1502,66 @@
    ],
    "symbol": "pdb_hmmexample",
    "dim": 4,
-   "missing_tensor": [
-    "CAReduce[OR]",
-    "Scan",
-    "Split"
-   ],
+   "missing_tensor": [],
    "missing_scalar": [],
    "baseline_missing": [
     "AllocEmpty",
     "CAReduce[Maximum]",
-    "CAReduce[OR]",
     "CumOp",
     "IncSubtensor",
-    "Scan",
-    "Split",
     "Second"
    ],
-   "compiles": false,
-   "matches_pymc": false,
-   "matches_reference": null,
-   "sweep_s": 0.32008879096247256
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": true,
+   "build_s": 0.31766699999570847,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 2.4159469168086645e-16,
+    "max_rel_err_grad": 3.316682581591041e-14
+   },
+   "kernel_us": {
+    "mojo": 14.2603598125,
+    "numba": 75.20210583024891
+   },
+   "mojo": {
+    "sampler_s": 0.19953275,
+    "sampler_s_runs": [
+     0.19953275
+    ],
+    "wall_s": 0.8645653339917772,
+    "divergences": 0,
+    "n_params": 6,
+    "missing_params": [],
+    "max_z": 1.3712277247360094,
+    "worst_param": "mu[1]",
+    "max_rhat": 1.002504614281185,
+    "min_ess_bulk": 1323.023003459956,
+    "means_match": true,
+    "match": true
+   },
+   "nutpie": {
+    "sampler_s": 0.9323349999613129,
+    "sampler_s_runs": [
+     0.9323349999613129
+    ],
+    "wall_s": 0.9557206250028685,
+    "compile_s": 4.3861435409635305,
+    "divergences": 0,
+    "n_params": 6,
+    "missing_params": [],
+    "max_z": 1.6135228200906349,
+    "worst_param": "theta2[1]",
+    "max_rhat": 1.0009104195833691,
+    "min_ess_bulk": 1474.4456105299898,
+    "means_match": true,
+    "match": true
+   },
+   "speedup": 4.672591341327741,
+   "sweep_s": 119.60785724996822
   },
   {
    "posterior": "mcycle_gp-accel_gp",
@@ -1649,46 +1773,136 @@
    "family": "ODE (Lotka-Volterra)",
    "notes": [
     "integrate_ode_rk45 (adaptive, rtol 1e-5) replaced by fixed-step RK4, 8 steps per year, in pytensor.scan.",
-    "theta <lower=0> with normal priors: Normal(..., transform=log) (Stan's truncation constant omitted)."
+    "theta <lower=0> with normal priors: Normal(..., transform=log) (Stan's truncation constant omitted).",
+    "PyMC reference logp / dlogp compiled with mode FAST_COMPILE: the C backend does not finish compiling the Scan gradient within 400 s."
    ],
    "symbol": "pdb_lotkavolterra",
    "dim": 8,
-   "missing_tensor": [
-    "Scan"
-   ],
+   "missing_tensor": [],
    "missing_scalar": [],
    "baseline_missing": [
     "AllocEmpty",
-    "IncSubtensor",
-    "Scan"
+    "IncSubtensor"
    ],
-   "compiles": false,
-   "matches_pymc": false,
-   "matches_reference": null,
-   "sweep_s": 4.402669458009768
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": false,
+   "build_s": 3.585156583983917,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 5.99524006064971e-16,
+    "max_rel_err_grad": 7.705695004242098e-14
+   },
+   "kernel_us": {
+    "mojo": 36.030855521,
+    "numba": 382.78861916507594
+   },
+   "mojo": {
+    "sampler_s": 60.141559417,
+    "sampler_s_runs": [
+     60.141559417
+    ],
+    "wall_s": 64.30469383299351,
+    "divergences": 450,
+    "n_params": 8,
+    "missing_params": [],
+    "max_z": 2.0066929488897123,
+    "worst_param": "z_init[2]",
+    "max_rhat": 2.7133282598938036,
+    "min_ess_bulk": 4.6965884464277545,
+    "means_match": true,
+    "match": false
+   },
+   "nutpie": {
+    "sampler_s": 16.011227374954615,
+    "sampler_s_runs": [
+     16.011227374954615
+    ],
+    "wall_s": 14.182141542027239,
+    "compile_s": 13.096167374984361,
+    "divergences": 146,
+    "n_params": 8,
+    "missing_params": [],
+    "max_z": 1.324438179013047,
+    "worst_param": "z_init[2]",
+    "max_rhat": 1.0779786359295658,
+    "min_ess_bulk": 41.79741668821988,
+    "means_match": true,
+    "match": false
+   },
+   "speedup": 0.2662256770553372,
+   "sweep_s": 602.0510425830144
   },
   {
    "posterior": "one_comp_mm_elim_abs-one_comp_mm_elim_abs",
    "family": "ODE (pharmacokinetic)",
    "notes": [
     "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant).",
-    "integrate_ode_bdf replaced by fixed-step RK4, 8 steps per 0.5-day interval, in pytensor.scan."
+    "integrate_ode_bdf replaced by fixed-step RK4, 8 steps per 0.5-day interval, in pytensor.scan.",
+    "PyMC reference logp / dlogp compiled with mode FAST_COMPILE: the C backend does not finish compiling the Scan gradient within 400 s."
    ],
    "symbol": "pdb_onecompmmelimabs",
    "dim": 4,
-   "missing_tensor": [
-    "Scan"
-   ],
+   "missing_tensor": [],
    "missing_scalar": [],
    "baseline_missing": [
     "AllocEmpty",
-    "IncSubtensor",
-    "Scan"
+    "IncSubtensor"
    ],
-   "compiles": false,
-   "matches_pymc": false,
-   "matches_reference": null,
-   "sweep_s": 30.768436250044033
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": false,
+   "build_s": 30.18262345797848,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 4.10165009409989e-16,
+    "max_rel_err_grad": 1.0951637421106679e-14
+   },
+   "kernel_us": {
+    "mojo": 20.224160400000002,
+    "numba": 263.4686762499041
+   },
+   "mojo": {
+    "sampler_s": 0.37157025,
+    "sampler_s_runs": [
+     0.37157025
+    ],
+    "wall_s": 47.42085675004637,
+    "divergences": 16,
+    "n_params": 4,
+    "missing_params": [],
+    "max_z": 12.95261395732698,
+    "worst_param": "k_a",
+    "max_rhat": 1.0196325000684061,
+    "min_ess_bulk": 506.41285315794414,
+    "means_match": false,
+    "match": false
+   },
+   "nutpie": {
+    "sampler_s": 3.235768291982822,
+    "sampler_s_runs": [
+     3.235768291982822
+    ],
+    "wall_s": 3.4061215419787914,
+    "compile_s": 81.22910879197298,
+    "divergences": 4,
+    "n_params": 4,
+    "missing_params": [],
+    "max_z": 12.603726215947924,
+    "worst_param": "k_a",
+    "max_rhat": 1.0022301546231465,
+    "min_ess_bulk": 1162.1274047156176,
+    "means_match": false,
+    "match": false
+   },
+   "speedup": 8.708362125285387,
+   "sweep_s": 601.4796578750247
   }
  ]
 }

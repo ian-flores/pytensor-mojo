@@ -80,6 +80,18 @@ def _flit(v) -> str:
     return repr(v)
 
 
+def _static_int(e):
+    """Value of a shape expression made only of integer literals, + - * // ( ) and max, else None."""
+    import re
+    e = str(e)
+    if not re.fullmatch(r"(?:[0-9+\-*() ,]|//|max)+", e):
+        return None
+    try:
+        return int(eval(e, {"__builtins__": {}, "max": max}))  # noqa: S307  (literals and operators only)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _prod(xs):
     xs = [x for x in xs if x != "1"]
     return " * ".join(f"({x})" for x in xs) if xs else "1"
@@ -427,7 +439,13 @@ class Codegen:
         p = self.fresh("w")
         off = " + ".join(self.arena_sizes) if self.arena_sizes else "0"
         self.emit(f"var {p} = arena.unsafe_offset({off})")
-        self.arena_sizes.append(f"((max({_prod(shape)}, 1) + 7) // 8 * 8)")
+        size = f"((max({_prod(shape)}, 1) + 7) // 8 * 8)"
+        # fold the literal part of the running offset, so offsets stay short in big graphs
+        # (a Scan gradient body allocates hundreds of slots)
+        lit = [t for t in self.arena_sizes + [size] if _static_int(t) is not None]
+        dyn = [t for t in self.arena_sizes + [size] if _static_int(t) is None]
+        n = sum(_static_int(t) for t in lit)
+        self.arena_sizes = dyn + ([str(n)] if lit else [])
         return p
 
     @staticmethod
@@ -561,12 +579,14 @@ class Codegen:
         # tab layout: inputs, array constants, outputs
         consts = []
         seen = set()
-        for node in fg.toposort():
-            for x in node.inputs:
-                if isinstance(x, Constant) and x.type.ndim > 0 and x not in seen \
-                        and not (x.owner is None and node in self.skip and False):
-                    seen.add(x)
-                    consts.append(x)
+        const_fg = {}   # constant -> the graph whose clients decide its packing
+        for g in [fg] + _scan.inner_graphs(fg):   # Scan inner graphs bind their constants too
+            for node in g.toposort():
+                for x in node.inputs:
+                    if isinstance(x, Constant) and x.type.ndim > 0 and x not in seen:
+                        seen.add(x)
+                        consts.append(x)
+                        const_fg[x] = g
         self.consts = consts
         nin, nc = len(fg.inputs), len(consts)
         self.emit("var status = Int32(0)")
@@ -589,7 +609,7 @@ class Codegen:
             index_only = all(
                 (isinstance(cl.op, (AdvancedSubtensor, AdvancedSubtensor1)) and i >= 1) or
                 (isinstance(cl.op, (AdvancedIncSubtensor, AdvancedIncSubtensor1)) and i >= 2)
-                for cl, i in fg.clients[c] if not isinstance(cl, str))
+                for cl, i in const_fg[c].clients[c] if not isinstance(cl, str))
             self.const_dtype[c] = "int64" if kind in "iu" and index_only else ("bool" if kind == "b" else "float64")
         for j, c in enumerate(consts):
             dt = self.const_dtype[c]
@@ -676,6 +696,8 @@ class Codegen:
         for x in node.inputs:
             if x not in inl:
                 self.ensure(x)
+        if _scan.claims(node):  # Scan, Split, CAReduce[OR] (ndcodegen_scan)
+            return _scan.emit(self, node)
         if _ext.claims(node):   # extension ops (ndcodegen_ext), checked first
             return _ext.emit(self, node)
         if isinstance(op, Elemwise):
@@ -760,7 +782,18 @@ class Codegen:
                 start, stop, step = (self.const_int(v) for v in (it.start, it.stop, it.step))
                 n = val.shape[d]
                 if step not in (None, 1):
-                    raise NotImplementedError("Subtensor step")
+                    # constant step on a dim whose length is literal arithmetic (e.g. Scan buffers,
+                    # typed (?,) but sized by the codegen): exact Python slice normalization
+                    nl = _static_int(n)
+                    if nl is None:
+                        raise NotImplementedError("Subtensor step on a runtime-length dim")
+                    a, b_, c = slice(start, stop, step).indices(nl)
+                    ln = len(range(a, b_, c))
+                    off = _add(off, _mul(str(a), val.strides[d]))
+                    shape.append(str(ln))
+                    st.append(_mul(str(c), val.strides[d]))
+                    d += 1
+                    continue
                 s0 = "0" if start is None else (str(start) if start >= 0 else f"({n} - {-start})")
                 s1 = n if stop is None else (str(stop) if stop >= 0 else f"({n} - {-stop})")
                 off = _add(off, _mul(s0, val.strides[d]))
@@ -1369,18 +1402,32 @@ class Codegen:
             ax, parts = int(node.op.axis), node.inputs      # PyTensor 3: Join{axis=k}
         else:
             ax, parts = self.const_int(node.inputs[0]), node.inputs[1:]
-        if ax != 0 or any(p.type.ndim != 1 for p in parts):
-            raise NotImplementedError("Join only along axis 0 of 1-D")
-        lens = [self.shape_of(p)[0] for p in parts]
-        total = " + ".join(f"({x})" for x in lens)
-        ptr = self.alloc("float64", [total])
-        off = "0"
-        for p, L in zip(parts, lens):
-            self.copy_into(Buf(ptr, "float64", [L], ["1"], off), self.vals[p], [L])
-            off = _add(off, f"({L})")
         o = node.outputs[0]
-        shape = [str(o.type.shape[0]) if o.type.shape[0] is not None else total]
-        self.vals[o] = Buf(ptr, "float64", shape, ["1"])
+        nd_ = o.type.ndim
+        if ax is None:
+            raise NotImplementedError("Join with a symbolic axis")
+        ax %= nd_
+        shapes = [self.shape_of(p) for p in parts]
+        lens = [sh[ax] for sh in shapes]
+        total = " + ".join(f"({x})" for x in lens)
+        shape = [str(o.type.shape[d]) if o.type.shape[d] is not None else
+                 (total if d == ax else shapes[0][d]) for d in range(nd_)]
+        ptr = self.alloc("float64", shape)
+        st = self.c_strides(shape)
+        # strides of the destination views must be the real row strides (c_strides gives
+        # extent-1 dims stride 0, which is only right for reading)
+        real, acc = [], "1"
+        for d in reversed(shape):
+            real.append(acc)
+            acc = _mul(acc, d)
+        real = list(reversed(real))
+        off = "0"
+        for p, sh, L in zip(parts, shapes, lens):
+            psh = list(shape)
+            psh[ax] = L
+            self.copy_into(Buf(ptr, "float64", psh, real, off), self.vals[p], psh)
+            off = _add(off, _mul(f"({L})", real[ax]))
+        self.vals[o] = Buf(ptr, "float64", shape, st)
 
     def alloc_op(self, node):
         v, *dims = node.inputs
@@ -1551,6 +1598,11 @@ def missing_ops(fgraph):
     miss_t, miss_s = set(), set()
     for node in fgraph.apply_nodes:
         op = node.op
+        if _scan.claims(node):
+            t, sc = _scan.missing(node)
+            miss_t |= t
+            miss_s |= sc
+            continue
         if _ext.claims(node):
             continue
         if isinstance(op, Sum) or (isinstance(op, CAReduce) and isinstance(op.scalar_op, (ps.Add, ps.AND))):
@@ -1569,3 +1621,4 @@ def missing_ops(fgraph):
 
 
 from . import ndcodegen_ext as _ext  # noqa: E402  (extension ops; imported last, it uses this module)
+from . import ndcodegen_scan as _scan  # noqa: E402  (Scan / Split / CAReduce[OR])
