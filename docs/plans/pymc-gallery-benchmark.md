@@ -5,8 +5,8 @@ Status: draft, 2026-11-29. Owner: pytensor-mojo maintainers.
 ## 1. Goal
 
 Run every example in the [PyMC example gallery](https://www.pymc.io/projects/examples/en/latest/gallery.html)
-(150 notebooks in 16 sections) through pytensor-mojo and four baselines, on Apple Silicon
-Macs and on a Linux cluster. For every model, record whether it runs, whether it is correct,
+(150 notebooks in 16 sections) through pytensor-mojo and four baselines, on one machine: an
+Apple M1 Pro (8 performance + 2 efficiency cores, 16 GB). For every model, record whether it runs, whether it is correct,
 and how fast it is.
 
 The deliverable is a regenerated, test-checked coverage and benchmark report in the docs, in
@@ -19,7 +19,7 @@ the same style as the posteriordb page. Behind it is a harness that anyone can r
 2. **Correctness.** Every model that our backend runs passes the correctness gates in
    section 5 before any of its timings is published.
 3. **Benchmarks.** Every timing in the report follows the protocol in section 6 and can be
-   reproduced from one command per machine class.
+   reproduced from one command.
 4. **Roadmap.** The missing ops are ranked by how many gallery models each one would
    unblock, and that ranking feeds the roadmap.
 
@@ -29,7 +29,7 @@ the same style as the posteriordb page. Behind it is a harness that anyone can r
 |---|---|---|
 | PyMC default NUTS | `pm.sample()`, C backend | What gallery users actually experience |
 | nutpie (numba) | `nutpie.sample(compile_pymc_model(...))` | The same nuts-rs sampler as ours, so it isolates the logp/gradient code |
-| NumPyro / BlackJAX | `pm.sample(nuts_sampler="numpyro" / "blackjax")` | The JAX alternative; on CPU on Macs, and on GPU on Linux GPU nodes |
+| NumPyro / BlackJAX | `pm.sample(nuts_sampler="numpyro" / "blackjax")` | The JAX alternative, on CPU (JAX's Apple GPU support is experimental, so there is no JAX GPU column) |
 | Published notebook outputs | Parsed from the stored notebook outputs | Whether we reproduce what each example reports |
 
 The comparisons differ in what they hold constant, and the report says so for each one.
@@ -38,9 +38,9 @@ The comparisons differ in what they hold constant, and the report says so for ea
   the headline number.
 - **Against PyMC default and NumPyro/BlackJAX**, the samplers, adaptation and defaults all
   differ, so we compare ESS per second and wall time, not raw draws.
-- **NumPyro/BlackJAX on GPU against our CPU backend** is not apples to apples. It is reported
-  separately until pytensor-mojo has a GPU path. See "Apple GPU many-chain sampler" on the
-  roadmap.
+- **GPU.** The only GPU is the M1 Pro's. A GPU column is added only when pytensor-mojo's
+  Apple GPU many-chain sampler (on the roadmap) exists, and it is reported separately from the
+  CPU comparisons.
 
 ## 3. Inventory and classification
 
@@ -95,7 +95,7 @@ for 28 posteriordb models but does not scale, and it drifts from the source.
 3. **Plotting and runtime control.** A headless matplotlib backend is used. A per-notebook
    wall-clock budget turns "takes 3 hours" into a recorded timeout instead of a stuck job.
 4. **Data.** Notebooks load data with `pm.get_data` or URLs. A caching shim fetches each file
-   once into a content-addressed cache (sha256), and cluster jobs read only from the cache.
+   once into a content-addressed cache (sha256), and benchmark runs read only from the cache.
    The cache is git-ignored and stores provenance (URL, hash, date) per file. Data licences
    are checked before anything is redistributed.
 5. **Outputs.** There is one record per (notebook, model call, backend, rep). It holds:
@@ -140,43 +140,25 @@ For each model our backend runs:
 - **Speed metric.** ESS-bulk per second is the speed metric. Raw wall time is shown
   alongside it.
 - **Environment.**
-  - Machines are dedicated: one job per node, no co-scheduled work.
+  - One job at a time on a quiet machine, with no other heavy work running.
   - Load average is recorded before and after each run.
-  - Mac runs check for thermal throttling (`pmset -g therm`) and are rerun if throttled.
+  - Runs check for thermal throttling (`pmset -g therm`) and are rerun if throttled.
 - **Variance.** Before the full run, a pilot measures run-to-run spread. Any reported
   speedup inside that spread is labelled "parity".
 
 ## 7. Infrastructure
 
-### Apple Silicon Macs (development and first results)
+Everything runs on one Apple M1 Pro under pixi, exactly as in CI today. There is no cluster.
 
-The harness runs locally under pixi exactly as it does in CI today. For more than one Mac, a
-small job queue spreads jobs across them: a GitHub Actions self-hosted runner pool, or a
-plain SSH queue.
-
-### Linux cluster (scale)
-
-A Linux build is a prerequisite. It does not exist today: `pixi.toml` targets only
-`osx-arm64`, and `build.sh` emits `.dylib`. The Linux port (Phase 3) covers:
-
-- adding `linux-64` (and `linux-aarch64` if the nodes need it) to pixi, and making builds
-  emit `.so`;
-- checking libm differences. glibc's `exp`, `lgamma` and `erf` are not Apple's, so the
-  correctly rounded fallback paths and the rtol 1e-10 tests have to be re-validated on
-  Linux;
-- adding a Linux CI job, so every PR is checked on both platforms.
-
-Then the cluster runner:
-
-- **Image.** One container image with the pinned pixi env, the pymc-examples checkout and
-  the data cache.
-- **Jobs.** One job per (notebook, backend, rep), as a Kubernetes Job array or a Slurm
-  array, depending on the cluster. Each job has its own CPU set and memory limit. No
-  hyperthreading siblings are shared between benchmark jobs.
-- **Results.** JSON lines go to shared storage or an object store, and an aggregator job
-  builds the Parquet file and the report.
-- **GPU nodes,** if any: NumPyro/BlackJAX run on GPU as a separate baseline column. Our
-  backend runs on the same node's CPU until a GPU path exists.
+- **Runs.** The full benchmark runs as one long job, overnight, on a quiet machine: no other
+  heavy processes, with load average and thermal state recorded. Jobs run one at a time,
+  never concurrently.
+- **Resumability.** Each (notebook, backend, rep) record is written as it finishes, so a run
+  can stop and resume without redoing finished work.
+- **Budget.** The cost is machine-hours on this Mac. Phase 1 measures each notebook's baseline
+  runtime, and the budget and any per-notebook caps are set from that.
+- **Linux.** A Linux build is still useful for users and CI, but it is not needed for this
+  benchmark, so it is off the critical path. It stays on the general roadmap.
 
 ## 8. Phases and milestones
 
@@ -185,39 +167,33 @@ checked.
 
 | Phase | Scope | Done when |
 |---|---|---|
-| 0. Pilot | Harness plus interception on one Mac, 10 notebooks (one per major section) | All 10 run end to end on all baselines and on ours where tier A, with records and a draft table |
-| 1. Census | All 150 notebooks, baselines only, no timings | Measured tier for every notebook; X list; missing-op ranking for tier B |
+| 0. Pilot | Harness plus interception, 10 notebooks (one per major section) | All 10 run end to end on all baselines and on ours where tier A, with records and a draft table |
+| 1. Census | All 150 notebooks, baselines only, single run | Measured tier for every notebook; X list; missing-op ranking for tier B; per-notebook runtimes and a total time budget |
 | 2. Correctness | Our backend on all tier A models | Every tier A model passes section 5, or has a filed issue and reason |
-| 3. Linux port | pixi linux platforms, `.so` builds, Linux CI | CI green on macOS and Linux; full suite plus posteriordb fast subset on Linux |
-| 4. Cluster runner | Container, job arrays, aggregator | A one-command full run on the cluster reproduces Phase 2 results within noise |
-| 5. Full benchmark | Section 6 protocol on Mac and Linux | Report published in the docs, regenerated from Parquet, with a drift test |
-| 6. Gap-closing loop | Implement top-ranked missing ops (Scan, CDFs, sparse CAR, HSGP pieces) | Each op PR re-runs the affected notebooks and updates the report |
-
-Phases 3 and 4 can run in parallel with 1 and 2, because they don't depend on each other.
+| 3. Full benchmark | Section 6 protocol, overnight runs on a quiet machine | Per-notebook results published in the docs, regenerated from Parquet, with a drift test |
+| 4. Gap-closing loop | Implement top-ranked missing ops (Scan, CDFs, sparse CAR, HSGP pieces) | Each op PR re-runs the affected notebooks and updates the report |
 
 ## 9. Risks
 
 - **Notebook rot.** Many notebooks target older PyMC versions. The X tier and the pinned
   commit contain this. We don't patch upstream notebooks, except for minimal, recorded
   compatibility shims.
-- **Runtime.** Some notebooks take hours, multiplied by 5 backends and 5 reps. Mitigations:
-  per-notebook budgets, a separate timing-only rerun of the sampling call, and the cluster.
+- **Runtime.** Some notebooks take hours, multiplied by 5 backends and 5 reps, all on one
+  machine. Mitigations: per-notebook budgets, a separate timing-only rerun of the sampling
+  call, resumable runs, and fewer reps for the slowest notebooks, where that is labelled.
 - **Fairness.** Differing samplers and adaptation make cross-sampler comparisons noisy, so
   the headline stays the like-for-like nutpie comparison.
 - **Data access.** Some datasets are downloaded at runtime and may vanish or carry
   licences. The cache provides provenance, and we redistribute nothing without checking.
 - **Small models.** Many gallery models are small. As posteriordb showed, sampler overhead
   dominates there, so expect parity rather than speedups, and say so.
-- **Platform numerics.** The Linux libm can shift results at the ulp level, so the
-  tolerances are re-validated rather than assumed.
+- **One machine.** Results describe an M1 Pro only. Other chips may differ, and the report
+  says so.
 
-## 10. Open questions
+## 10. Decisions
 
-1. **Cluster details:** scheduler (Kubernetes or Slurm), node CPU types (x86 or ARM), core
-   counts, and whether GPU nodes are available. This decides the Linux build targets and the
-   JAX GPU column.
-2. **Mac fleet:** which chips and how many. Each machine class gets its own column; results
-   are never mixed across chips.
-3. **Budget:** cluster hours for Phase 5. A rough estimate is possible after the Phase 1
-   census measures per-notebook baseline runtimes.
-4. **Publishing:** whether per-notebook results go in the public docs, or only aggregates.
+1. **Hardware:** one Apple M1 Pro, with no cluster and no Linux runs for this benchmark.
+2. **GPU:** no JAX GPU column. A pytensor-mojo Apple GPU column comes only once that sampler
+   exists.
+3. **Budget:** set after Phase 1 measures the per-notebook runtimes.
+4. **Publishing:** per-notebook results go in the public docs.
