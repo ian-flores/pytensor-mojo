@@ -29,7 +29,8 @@ Phase 10 adds psi, erf, erfc and erfcx:
 * erf / erfc: fdlibm s_erf's five pieces, all evaluated and selected. erfc carries the
   rational of the [1/4, 1.25) pieces and the final sums in double-double, and its tail folds
   ``-z^2 - 0.5625`` and ``(z - x)(z + x) + R/S`` into one exp with one scaling at the end.
-* erfcx: ``exp(x^2) erfc(x)`` with x^2 split by FMA below 1.25; ``exp(R/S - 0.5625) / x`` on
+* erfcx: ``exp(x^2) erfc(x)`` with x^2 split by FMA below 0.25; a degree-18 polynomial fitted in
+  40-digit Decimal on [0.25, 1.25] (bench/fit_erfcx.py); ``exp(R/S - 0.5625) / x`` on
   [1.25, 28) (the x^2 terms of fdlibm's erfc tail cancel exactly); asymptotic series above.
 
 ``PYTENSOR_MOJO_LIBM=1`` switches all of these back to per-lane libm calls (psi to the
@@ -46,6 +47,8 @@ LIBM = os.environ.get("PYTENSOR_MOJO_LIBM", "0") == "1"
 from ._lgamma_cheb import CHEB_A, CHEB_B, CHEB_COEFS  # noqa: E402
 # Chebyshev coefficients of the digamma kernel on [0, 1] (bench/fit_psi.py).
 from ._psi_cheb import PSI_C0, PSI_COEFS, PSI_T0  # noqa: E402
+# erfcx on [0.25, 1.25] as a polynomial (bench/fit_erfcx.py).
+from ._erfcx_poly import ERFCX_A, ERFCX_B, ERFCX_C0_LO, ERFCX_COEFS, ERFCX_MID  # noqa: E402
 
 PRELUDE = r'''
 # ---- Phase 7: vectorized transcendentals (pytensor_mojo/mojo_math.py) -------------------
@@ -632,12 +635,21 @@ def serfc[w: Int](x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
     return _isnan[w](x).select(x, r[0] + r[1])
 
 
+comptime _ERFCX_A = __ERFCX_A__
+comptime _ERFCX_B = __ERFCX_B__
+comptime _ERFCX_MID = __ERFCX_MID__
+comptime _ERFCX_N = __ERFCX_N__
+comptime _ERFCX_C0_LO = __ERFCX_C0_LO__
+comptime _ERFCX_POLY = [__ERFCX_COEFS__]
+
+
 @always_inline
 def serfcx[w: Int](x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
     # exp(x^2) erfc(x). Pieces are selected per lane; a piece no lane needs is skipped.
     comptime F = SIMD[DType.float64, w]
-    var in_s = x.lt(F(1.25))
-    var in_m = x.ge(F(1.25)) & x.lt(F(28))
+    var in_s = x.lt(F(_ERFCX_A))
+    var in_p = x.ge(F(_ERFCX_A)) & x.lt(F(_ERFCX_B))
+    var in_m = x.ge(F(_ERFCX_B)) & x.lt(F(28))
     var in_g = x.ge(F(28))
     var res = F(0)
     # x >= 28: asymptotic series 1/(x sqrt(pi)) sum (-1)^k (2k-1)!! / (2x^2)^k
@@ -654,7 +666,18 @@ def serfcx[w: Int](x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
         var a = _two_sum[w](_erfc_rs[w](xm, inv), F(-0.5625))
         var em = _exp_core[w](a[0], a[1])
         res = in_m.select(_over_x[w](em[0], xm, inv) * _pow2i[w](em[1]), res)
-    # x < 1.25: exp(x^2) erfc(x): x^2 = p + pl exact (FMA), pl folded into the exp, erfc as hi + lo,
+    # 0.25 <= x < 1.25: fitted polynomial (Horner in x - 0.75; the constant term carries its
+    # rounding in C0_LO, so only the last addition rounds)
+    if in_p.reduce_or():
+        var v = in_p.select(x, F(_ERFCX_MID)) - F(_ERFCX_MID)
+        comptime cn = _ERFCX_POLY[_ERFCX_N - 1]
+        var acc = F(cn)
+        comptime for j in range(_ERFCX_N - 2, 0, -1):
+            comptime cj = _ERFCX_POLY[j]
+            acc = v.fma(acc, F(cj))
+        comptime c0 = _ERFCX_POLY[0]
+        res = in_p.select(v.fma(acc, F(_ERFCX_C0_LO)) + F(c0), res)
+    # x < 0.25: exp(x^2) erfc(x): x^2 = p + pl exact (FMA), pl folded into the exp, erfc as hi + lo,
     # one rounding for (1 - d)(hi + lo)
     if in_s.reduce_or():
         var xs = in_s.select(x, F(0))
@@ -694,7 +717,10 @@ def prelude() -> str:
             .replace("__CHEB_COEFS__", ", ".join(repr(float(c)) for c in CHEB_COEFS))
             .replace("__PSI_T0__", repr(PSI_T0)).replace("__PSI_C0__", repr(PSI_C0))
             .replace("__PSI_N__", str(len(PSI_COEFS)))
-            .replace("__PSI_COEFS__", ", ".join(repr(float(c)) for c in PSI_COEFS)))
+            .replace("__PSI_COEFS__", ", ".join(repr(float(c)) for c in PSI_COEFS))
+            .replace("__ERFCX_A__", repr(ERFCX_A)).replace("__ERFCX_B__", repr(ERFCX_B))
+            .replace("__ERFCX_MID__", repr(ERFCX_MID)).replace("__ERFCX_C0_LO__", repr(ERFCX_C0_LO)).replace("__ERFCX_N__", str(len(ERFCX_COEFS)))
+            .replace("__ERFCX_COEFS__", ", ".join(repr(float(c)) for c in ERFCX_COEFS)))
 
 
 # scalar-op name -> (SIMD implementation, libm per-lane fallback). Templates take (w, arg).

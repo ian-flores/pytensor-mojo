@@ -1,0 +1,26 @@
+{
+ "beta_binomial_G200": {
+  "before_us": 2.6301375,
+  "after_us": 2.64409375,
+  "speedup": 0.9947217264894636,
+  "baseline": "previous release (--before-root)",
+  "before_median_us": 2.71048545,
+  "after_median_us": 2.7515708500000002
+ },
+ "probit_N5000": {
+  "before_us": 63.0731646,
+  "after_us": 64.82306455,
+  "speedup": 0.9730049795987314,
+  "baseline": "previous release (--before-root)",
+  "before_median_us": 66.99065625,
+  "after_median_us": 67.3248104
+ },
+ "censored_normal_N5000": {
+  "before_us": 435.7396333,
+  "after_us": 256.30369165,
+  "speedup": 1.7000911321052365,
+  "baseline": "this tree, PYTENSOR_MOJO_LIBM=1",
+  "before_median_us": 446.24932085,
+  "after_median_us": 264.91864165
+ }
+}

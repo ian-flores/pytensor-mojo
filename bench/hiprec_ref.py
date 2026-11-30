@@ -218,7 +218,10 @@ _PI_75 = Decimal("3.141592653589793238462643383279502884197169399375105820974944
 
 
 def erfc_D(x: float) -> Decimal:
-    d = Decimal(x)
+    return _erfc_any_D(Decimal(x))
+
+
+def _erfc_any_D(d: Decimal) -> Decimal:
     if d >= 3:
         return _erfc_cf_D(d)
     if d <= -3:

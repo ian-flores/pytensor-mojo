@@ -2,7 +2,7 @@
 
 Faster subset of bench/phase10_accuracy.py (which runs 10M points per function), against the
 40-digit Decimal reference. Limits for x > 0 (psi) and all x (erf, erfc, erfcx): erf <= 1 ulp,
-erfc <= 2 ulp including subnormal results in the deep tail, psi <= 4 ulp, erfcx <= 3 ulp.
+erfc <= 2 ulp including subnormal results in the deep tail, psi <= 4 ulp, erfcx <= 2 ulp including large x.
 psi at negative x is checked in relative terms by tests/test_special.py (<= 2e-13 at least
 1e-3 from the poles), the bound of the per-lane implementation it replaces.
 """
@@ -19,7 +19,7 @@ import phase10_kernels as k10  # noqa: E402
 from pytensor_mojo.ndlinker import MOJO_ND, CapiModel, compile_model_capi  # noqa: E402
 from pymc.blocking import DictToArrayBijection, RaveledVars  # noqa: E402
 
-LIMIT = {"erf": 1.0, "erfc": 2.0, "psi": 4.0, "erfcx": 3.0}
+LIMIT = {"erf": 1.0, "erfc": 2.0, "psi": 4.0, "erfcx": 2.0}
 
 
 @pytest.mark.parametrize("name", list(LIMIT))
