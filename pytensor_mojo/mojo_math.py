@@ -337,46 +337,52 @@ def _psi_g[w: Int](t: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
 
 @always_inline
 def _psi_pos[w: Int](x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
-    # digamma for finite x > 0 (other lanes give garbage that the caller replaces)
+    # digamma for finite x > 0 (other lanes give garbage that the caller replaces). Pieces are
+    # selected per lane; a piece or recurrence step no lane needs is skipped.
     comptime F = SIMD[DType.float64, w]
     var small = x.lt(F(1))
     var big = x.ge(F(10))
-    # (a) 1 <= x < 10: psi(x) = psi(y) + sum_k 1/(x - k), y = x - n in [1, 2). x - k is exact;
-    # the sum is kept in double-double (TwoSum plus the exact FMA residual of each reciprocal).
-    var y = (small | big).select(F(1.5), x)
-    var s_hi = F(0)
-    var s_lo = F(0)
-    comptime for _ in range(8):
-        var step = y.ge(F(2))
-        y = step.select(y - F(1), y)
-        var r = F(1) / y
-        var r_lo = (-r).fma(y, F(1)) / y
-        var ts = _two_sum[w](s_hi, step.select(r, F(0)))
-        s_hi = ts[0]
-        s_lo = s_lo + (ts[1] + step.select(r_lo, F(0)))
-    # (b) 0 < x < 1: psi(x) = psi(1 + x) - 1/x, with psi(1 + x) taken at t = x (1 + x is not rounded)
-    var xs = small.select(x, F(0.5))
-    var q = F(1) / xs
-    var q_lo = (-q).fma(xs, F(1)) / xs
-    s_hi = small.select(-q, s_hi)
-    s_lo = small.select(-q_lo, s_lo)
-    # psi(1 + t) = (t - T0) g(t) + C0; t - T0 is exact near the root
-    var t = small.select(xs, y - F(1))
-    # (h_lo keeps the rounding of the product: above x = 2, psi(x) can be smaller than |h|)
-    var d = t - F(_PSI_T0)
-    var gt = _psi_g[w](t)
-    var h = d.fma(gt, F(_PSI_C0))
-    var h_lo = d.fma(gt, -h) + F(_PSI_C0)
-    var hs = _two_sum[w](h, s_hi)
-    var res = hs[0] + (hs[1] + (s_lo + h_lo))
-    # (c) x >= 10: log(x) - 1/(2x) - sum B_2k / (2k x^2k), through B_14
-    var xl = big.select(x, F(10))
-    var R = F(1) / xl
-    var R2 = R * R
-    var ser = R2 * (F(1.0 / 12.0) - R2 * (F(1.0 / 120.0) - R2 * (F(1.0 / 252.0) - R2 * (F(1.0 / 240.0)
-        - R2 * (F(1.0 / 132.0) - R2 * (F(691.0 / 32760.0) - R2 * F(1.0 / 12.0)))))))
-    var asym = slog[w](xl) - (F(0.5) * R + ser)
-    return big.select(asym, res)
+    var res = F(0)
+    if (~big).reduce_or():
+        # (a) 1 <= x < 10: psi(x) = psi(y) + sum_k 1/(x - k), y = x - n in [1, 2). x - k is
+        # exact; the sum is kept in double-double (TwoSum plus the FMA residual of each 1/y).
+        var y = (small | big).select(F(1.5), x)
+        var s_hi = F(0)
+        var s_lo = F(0)
+        comptime for _ in range(8):
+            var step = y.ge(F(2))
+            if step.reduce_or():
+                y = step.select(y - F(1), y)
+                var r = F(1) / y
+                var r_lo = (-r).fma(y, F(1)) * r
+                var ts = _two_sum[w](s_hi, step.select(r, F(0)))
+                s_hi = ts[0]
+                s_lo = s_lo + (ts[1] + step.select(r_lo, F(0)))
+        # (b) 0 < x < 1: psi(x) = psi(1 + x) - 1/x, psi(1 + x) taken at t = x (1 + x not rounded)
+        var xs = small.select(x, F(0.5))
+        if small.reduce_or():
+            var q = F(1) / xs
+            var q_lo = (-q).fma(xs, F(1)) * q
+            s_hi = small.select(-q, s_hi)
+            s_lo = small.select(-q_lo, s_lo)
+        # psi(1 + t) = (t - T0) g(t) + C0; t - T0 is exact near the root. h_lo keeps the rounding
+        # of the product: above x = 2, psi(x) can be smaller than |h|.
+        var t = small.select(xs, y - F(1))
+        var d = t - F(_PSI_T0)
+        var gt = _psi_g[w](t)
+        var h = d.fma(gt, F(_PSI_C0))
+        var h_lo = d.fma(gt, -h) + F(_PSI_C0)
+        var hs = _two_sum[w](h, s_hi)
+        res = hs[0] + (hs[1] + (s_lo + h_lo))
+    if big.reduce_or():
+        # (c) x >= 10: log(x) - 1/(2x) - sum B_2k / (2k x^2k), through B_14
+        var xl = big.select(x, F(10))
+        var R = F(1) / xl
+        var R2 = R * R
+        var ser = R2 * (F(1.0 / 12.0) - R2 * (F(1.0 / 120.0) - R2 * (F(1.0 / 252.0) - R2 * (F(1.0 / 240.0)
+            - R2 * (F(1.0 / 132.0) - R2 * (F(691.0 / 32760.0) - R2 * F(1.0 / 12.0)))))))
+        res = big.select(slog[w](xl) - (F(0.5) * R + ser), res)
+    return res
 
 
 @always_inline
@@ -485,14 +491,14 @@ comptime _INV_SQRTPI = 0.56418958354775628694807945156077259
 @always_inline
 def _ratio_1p[w: Int](p: SIMD[DType.float64, w], v: SIMD[DType.float64, w],
                       u: SIMD[DType.float64, w]) -> Tuple[SIMD[DType.float64, w], SIMD[DType.float64, w]]:
-    # p / (1 + v u) as hi + lo: the denominator's rounding (FMA remainder, 1 - q exact) and the
-    # division's rounding (exact FMA remainder) are both carried in lo. The hi part is the plain
-    # quotient, so callers that need only hi pay nothing extra.
+    # p / (1 + v u) as hi + lo with one division: hi = p * (1/q), and lo carries the exact FMA
+    # remainder p - hi q and the denominator's own rounding (FMA remainder, 1 - q exact)
     comptime F = SIMD[DType.float64, w]
     var q = v.fma(u, F(1))
     var q_lo = v.fma(u, F(1) - q)
-    var hi = p / q
-    return (hi, ((-hi).fma(q, p) - hi * q_lo) / q)
+    var iq = F(1) / q
+    var hi = p * iq
+    return (hi, ((-hi).fma(q, p) - hi * q_lo) * iq)
 
 
 @always_inline
@@ -514,10 +520,11 @@ def _erf_mid[w: Int](ax: SIMD[DType.float64, w]) -> Tuple[SIMD[DType.float64, w]
 
 
 @always_inline
-def _erfc_rs[w: Int](ax: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
-    # R/S(1/x^2) = log(x erfc(x)) + x^2 + 0.5625 for 1.25 <= x < 28 (coefficient set per lane)
+def _erfc_rs[w: Int](ax: SIMD[DType.float64, w], inv: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
+    # R/S(1/x^2) = log(x erfc(x)) + x^2 + 0.5625 for 1.25 <= x < 28 (coefficient set per lane);
+    # inv = 1/x
     comptime F = SIMD[DType.float64, w]
-    var s = F(1) / (ax * ax)
+    var s = inv * inv
     var lo = ax.lt(F(_ERF_TAIL_SPLIT))
     comptime ra7 = _RA[7]
     comptime sa7 = _SA[7]
@@ -534,93 +541,129 @@ def _erfc_rs[w: Int](ax: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
 
 
 @always_inline
+def _over_x[w: Int](d: SIMD[DType.float64, w], x: SIMD[DType.float64, w],
+                    inv: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
+    # (1 - d) / x = 1/x - d/x with 1/x carried as hi + lo (exact FMA residual): one rounding
+    comptime F = SIMD[DType.float64, w]
+    var inv_lo = (-inv).fma(x, F(1)) * inv
+    return (-d).fma(inv, inv_lo * (F(1) - d)) + inv
+
+
+@always_inline
 def _erfc_tail[w: Int](ax: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
     # erfc(x) = exp(-x^2 - 0.5625 + R/S) / x for 1.25 <= x < 28. With z = x cut to 21 bits,
     # -z^2 - 0.5625 is exact and -x^2 = -z^2 + (z - x)(z + x); the two parts go into one exp
-    # (TwoSum, low part folded into the reduced argument), scaled once at the end. The division
-    # by x is (1 - d) / x = 1/x - d/x with 1/x carried as hi + lo, so it adds one rounding.
+    # (TwoSum, low part folded into the reduced argument), scaled once at the end.
     comptime F = SIMD[DType.float64, w]
     comptime I = SIMD[DType.int64, w]
-    var z = _bitcast[DType.float64, w](_bitcast[DType.int64, w](ax) & I(-4294967296))
-    var a = _two_sum[w](-z * z - F(0.5625), (z - ax) * (z + ax) + _erfc_rs[w](ax))
-    var e = _exp_core[w](a[0], a[1])
     var inv = F(1) / ax
-    var inv_lo = (-inv).fma(ax, F(1)) / ax
-    var m = (-e[0]).fma(inv, inv_lo * (F(1) - e[0])) + inv
-    return _scalbn[w](m, e[1])
+    var z = _bitcast[DType.float64, w](_bitcast[DType.int64, w](ax) & I(-4294967296))
+    var a = _two_sum[w](-z * z - F(0.5625), (z - ax) * (z + ax) + _erfc_rs[w](ax, inv))
+    var e = _exp_core[w](a[0], a[1])
+    return _scalbn[w](_over_x[w](e[0], ax, inv), e[1])
 
 
 @always_inline
 def serf[w: Int](x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
-    # fdlibm s_erf, all pieces evaluated and selected
+    # fdlibm s_erf. Pieces are selected per lane; a piece no lane needs is skipped.
     comptime F = SIMD[DType.float64, w]
     var ax = abs(x)
     var neg = x.lt(F(0))
-    var xa = ax.lt(F(0.84375)).select(x, F(0))
-    var ra = xa + xa * _erf_small[w](xa)[0]
-    ra = ax.lt(F(3.725290298461914e-09)).select(F(0.125) * (F(8) * x + F(_EFX8) * x), ra)   # |x| < 2^-28
-    var xb = (ax.ge(F(0.84375)) & ax.lt(F(1.25))).select(ax, F(1))
-    var rb = F(_ERX) + _erf_mid[w](xb)[0]
-    var xc = (ax.ge(F(1.25)) & ax.lt(F(6))).select(ax, F(2))
-    var rc = F(1) - _erfc_tail[w](xc)
-    var mag = ax.lt(F(1.25)).select(rb, ax.lt(F(6)).select(rc, F(1)))
-    var res = ax.lt(F(0.84375)).select(ra, neg.select(-mag, mag))
+    var in_a = ax.lt(F(0.84375))
+    var in_b = ax.ge(F(0.84375)) & ax.lt(F(1.25))
+    var in_c = ax.ge(F(1.25)) & ax.lt(F(6))
+    var mag = F(1)                                         # |x| >= 6 (and inf, NaN)
+    if in_b.reduce_or():
+        var pq = _erf_mid[w](in_b.select(ax, F(1)))
+        mag = in_b.select(F(_ERX) + (pq[0] + pq[1]), mag)
+    if in_c.reduce_or():
+        mag = in_c.select(F(1) - _erfc_tail[w](in_c.select(ax, F(2))), mag)
+    var res = neg.select(-mag, mag)
+    if in_a.reduce_or():
+        var xa = in_a.select(x, F(0))
+        var ya = _erf_small[w](xa)
+        var ra = xa + xa * (ya[0] + ya[1])
+        ra = ax.lt(F(3.725290298461914e-09)).select(F(0.125) * (F(8) * x + F(_EFX8) * x), ra)   # |x| < 2^-28
+        res = in_a.select(ra, res)
     return _isnan[w](x).select(x, res)
+
+
+@always_inline
+def _erfc_dd[w: Int](x: SIMD[DType.float64, w]) -> Tuple[SIMD[DType.float64, w], SIMD[DType.float64, w]]:
+    # fdlibm s_erfc as hi + lo. The [-0.84375, 1.25) pieces keep their rational, products and
+    # sums in double-double (only the caller's final hi + lo rounds); the tail is single.
+    # Pieces are selected per lane; a piece no lane needs is skipped.
+    comptime F = SIMD[DType.float64, w]
+    var ax = abs(x)
+    var neg = x.lt(F(0))
+    var in_a = ax.lt(F(0.84375))
+    var in_b = ax.ge(F(0.84375)) & ax.lt(F(1.25))
+    var in_c = ax.ge(F(1.25)) & ax.lt(F(28))
+    var hi = neg.select(F(2), F(0))                       # |x| >= 28 (and inf)
+    var lo = F(0)
+    if in_c.reduce_or():
+        var tail = _erfc_tail[w](in_c.select(ax, F(2)))
+        hi = in_c.select(neg.select(F(2) - tail, tail), hi)
+    if in_b.reduce_or():
+        var pq = _erf_mid[w](in_b.select(ax, F(1)))
+        var tb = _two_sum[w](F(1) - F(_ERX), -pq[0])      # 1 - ERX is exact (ERX has 24 bits)
+        var tn = _two_sum[w](F(1), F(_ERX) + pq[0])
+        hi = in_b.select(neg.select(tn[0], tb[0]), hi)
+        lo = in_b.select(neg.select(tn[1] + pq[1], tb[1] - pq[1]), lo)
+    if in_a.reduce_or():
+        var xa = in_a.select(x, F(0))
+        var ya = _erf_small[w](xa)
+        var xy = xa * ya[0]
+        var xy_lo = xa.fma(ya[0], -xy) + xa * ya[1]
+        # x < 1/4: 1 - (x + x R); [1/4, 0.84375): 0.5 - ((x - 0.5) + x R), 0.5 - t exact (Sterbenz)
+        var s1 = _two_sum[w](xa, xy)
+        var t1 = _two_sum[w](F(1), -s1[0])
+        var s2 = _two_sum[w](xa - F(0.5), xy)
+        var lt = x.lt(F(0.25))
+        hi = in_a.select(lt.select(t1[0], F(0.5) - s2[0]), hi)
+        lo = in_a.select(lt.select(t1[1] - (s1[1] + xy_lo), -(s2[1] + xy_lo)), lo)
+    return (hi, lo)
 
 
 @always_inline
 def serfc[w: Int](x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
-    # fdlibm s_erfc, all pieces evaluated and selected
     comptime F = SIMD[DType.float64, w]
-    var ax = abs(x)
-    var neg = x.lt(F(0))
-    var xa = ax.lt(F(0.84375)).select(x, F(0))
-    var ya = _erf_small[w](xa)
-    var xy = xa * ya[0]
-    # [1/4, 0.84375): 0.5 - ((x - 0.5) + x R) with R, the product (FMA) and the sum (TwoSum)
-    # carried in double-double; 0.5 - t is exact (Sterbenz), so only the last subtraction rounds
-    var ts = _two_sum[w](xa - F(0.5), xy)
-    var r_mid = (F(0.5) - ts[0]) - (ts[1] + (xa.fma(ya[0], -xy) + xa * ya[1]))
-    var ra = x.lt(F(0.25)).select(F(1) - (xa + xy), r_mid)
-    var xb = (ax.ge(F(0.84375)) & ax.lt(F(1.25))).select(ax, F(1))
-    var pq = _erf_mid[w](xb)
-    var tb = _two_sum[w](F(1) - F(_ERX), -pq[0])          # 1 - ERX is exact (ERX has 24 bits)
-    var rb = neg.select(F(1) + (F(_ERX) + pq[0]), tb[0] + (tb[1] - pq[1]))
-    var xc = (ax.ge(F(1.25)) & ax.lt(F(28))).select(ax, F(2))
-    var tail = _erfc_tail[w](xc)
-    var rc = neg.select(F(2) - tail, tail)
-    var res = ax.lt(F(28)).select(rc, neg.select(F(2), F(0)))
-    res = ax.lt(F(1.25)).select(rb, res)
-    res = ax.lt(F(0.84375)).select(ra, res)
-    return _isnan[w](x).select(x, res)
+    var r = _erfc_dd[w](x)
+    return _isnan[w](x).select(x, r[0] + r[1])
 
 
 @always_inline
 def serfcx[w: Int](x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
-    # exp(x^2) erfc(x)
+    # exp(x^2) erfc(x). Pieces are selected per lane; a piece no lane needs is skipped.
     comptime F = SIMD[DType.float64, w]
-    # x < 1.25: exp(x^2) erfc(x), with x^2 = p + pl exact (FMA) and pl folded into the exp
-    var xs = x.lt(F(1.25)).select(x, F(0))
-    var p = xs * xs
-    var pl = xs.fma(xs, -p)
-    var e = _exp_core[w](min(p, F(720)), pl)
-    var ec = serfc[w](xs)
-    var r_small = _scalbn[w]((-e[0]).fma(ec, ec), e[1])
-    r_small = p.gt(F(720)).select(F(POS_INF), r_small)
-    # 1.25 <= x < 28: exp(R/S - 0.5625) / x (the x^2 terms of fdlibm's erfc cancel)
-    var xm = (x.ge(F(1.25)) & x.lt(F(28))).select(x, F(2))
-    var a = _two_sum[w](_erfc_rs[w](xm), F(-0.5625))
-    var em = _exp_core[w](a[0], a[1])
-    var inv = F(1) / xm
-    var inv_lo = (-inv).fma(xm, F(1)) / xm
-    var r_mid = ((-em[0]).fma(inv, inv_lo * (F(1) - em[0])) + inv) * _pow2i[w](em[1])
+    var in_s = x.lt(F(1.25))
+    var in_m = x.ge(F(1.25)) & x.lt(F(28))
+    var in_g = x.ge(F(28))
+    var res = F(0)
     # x >= 28: asymptotic series 1/(x sqrt(pi)) sum (-1)^k (2k-1)!! / (2x^2)^k
-    var xg = x.ge(F(28)).select(x, F(28))
-    var s = F(0.5) / (xg * xg)
-    var poly = F(1) - s * (F(1) - F(3) * s * (F(1) - F(5) * s * (F(1) - F(7) * s * (F(1) - F(9) * s
-        * (F(1) - F(11) * s * (F(1) - F(13) * s * (F(1) - F(15) * s)))))))
-    var r_big = (F(_INV_SQRTPI) / xg) * poly
-    var res = x.lt(F(1.25)).select(r_small, x.lt(F(28)).select(r_mid, r_big))
+    if in_g.reduce_or():
+        var xg = in_g.select(x, F(28))
+        var s = F(0.5) / (xg * xg)
+        var poly = F(1) - s * (F(1) - F(3) * s * (F(1) - F(5) * s * (F(1) - F(7) * s * (F(1) - F(9) * s
+            * (F(1) - F(11) * s * (F(1) - F(13) * s * (F(1) - F(15) * s)))))))
+        res = in_g.select((F(_INV_SQRTPI) / xg) * poly, res)
+    # 1.25 <= x < 28: exp(R/S - 0.5625) / x (the x^2 terms of fdlibm's erfc tail cancel)
+    if in_m.reduce_or():
+        var xm = in_m.select(x, F(2))
+        var inv = F(1) / xm
+        var a = _two_sum[w](_erfc_rs[w](xm, inv), F(-0.5625))
+        var em = _exp_core[w](a[0], a[1])
+        res = in_m.select(_over_x[w](em[0], xm, inv) * _pow2i[w](em[1]), res)
+    # x < 1.25: exp(x^2) erfc(x): x^2 = p + pl exact (FMA), pl folded into the exp, erfc as hi + lo,
+    # one rounding for (1 - d)(hi + lo)
+    if in_s.reduce_or():
+        var xs = in_s.select(x, F(0))
+        var p = xs * xs
+        var pl = xs.fma(xs, -p)
+        var e = _exp_core[w](min(p, F(720)), pl)
+        var ec = _erfc_dd[w](xs)
+        var m = (-e[0]).fma(ec[0], ec[1] - e[0] * ec[1]) + ec[0]
+        res = in_s.select(p.gt(F(720)).select(F(POS_INF), _scalbn[w](m, e[1])), res)
     return _isnan[w](x).select(x, res)
 
 
