@@ -97,6 +97,7 @@ nav:
       - posteriordb sweep: benchmarks/posteriordb.md
   - Project:
       - Limitations and roadmap: limitations.md
+      - "Plan: PyMC gallery benchmark": plans/pymc-gallery-benchmark.md
       - Upstream issues: upstream-issues.md
       - Contributing: contributing.md
       - Revision history: changelog.md
