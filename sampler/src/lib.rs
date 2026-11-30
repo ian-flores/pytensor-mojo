@@ -137,8 +137,25 @@ impl CpuLogpFunc for MojoLogp {
     }
 }
 
+/// How chains choose their starting point (unconstrained space).
+#[derive(Clone, Debug)]
+pub enum Init {
+    /// Every coordinate uniform in (-2, 2), the original behaviour.
+    Uniform,
+    /// `point` plus uniform(-jitter, jitter) per coordinate, redrawn up to `max_retries`
+    /// times while logp is not finite. With `point` = PyMC's initial point and jitter 1 this
+    /// is pm.sample's default `jitter+adapt_diag` start.
+    Jitter {
+        point: Vec<f64>,
+        jitter: f64,
+        max_retries: usize,
+    },
+}
+
 struct MojoModel {
     math: CpuMath<MojoLogp>,
+    lib: Arc<MojoLib>,
+    init: Init,
 }
 
 impl Model for MojoModel {
@@ -152,8 +169,39 @@ impl Model for MojoModel {
     }
 
     fn init_position<R: Rng + ?Sized>(&self, rng: &mut R, position: &mut [f64]) -> Result<()> {
-        for p in position.iter_mut() {
-            *p = rng.random_range(-2.0..2.0);
+        match &self.init {
+            Init::Uniform => {
+                for p in position.iter_mut() {
+                    *p = rng.random_range(-2.0..2.0);
+                }
+            }
+            Init::Jitter {
+                point,
+                jitter,
+                max_retries,
+            } => {
+                if point.len() != position.len() {
+                    return Err(anyhow!(
+                        "init point has {} values, model dim is {}",
+                        point.len(),
+                        position.len()
+                    ));
+                }
+                let mut grad = vec![0.0; position.len()];
+                for _ in 0..=*max_retries {
+                    for (p, &c) in position.iter_mut().zip(point) {
+                        *p = if *jitter > 0.0 {
+                            c + rng.random_range(-*jitter..*jitter)
+                        } else {
+                            c
+                        };
+                    }
+                    let (rc, lp) = self.lib.eval(position, &mut grad);
+                    if rc == 0 && lp.is_finite() && grad.iter().all(|g| g.is_finite()) {
+                        break;
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -227,9 +275,21 @@ fn get_f64(batch: &RecordBatch, k: &str) -> Result<Vec<f64>> {
 
 /// Run NUTS with `cores` worker threads and return draws plus summary stats.
 pub fn run(lib: Arc<MojoLib>, settings: DiagNutsSettings, cores: usize) -> Result<RunOut> {
+    run_with_init(lib, settings, cores, Init::Uniform)
+}
+
+/// [`run`] with an explicit starting-point strategy.
+pub fn run_with_init(
+    lib: Arc<MojoLib>,
+    settings: DiagNutsSettings,
+    cores: usize,
+    init: Init,
+) -> Result<RunOut> {
     let dim = lib.dim;
     let model = MojoModel {
-        math: CpuMath::new(MojoLogp { lib }),
+        math: CpuMath::new(MojoLogp { lib: lib.clone() }),
+        lib,
+        init,
     };
     let settings_json = serde_json::to_value(settings)?;
     let start = Instant::now();

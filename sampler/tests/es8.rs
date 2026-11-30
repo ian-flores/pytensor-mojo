@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use mojo_nuts::{MojoLib, nutpie_like_settings, run};
+use mojo_nuts::{Init, MojoLib, nutpie_like_settings, run, run_with_init};
 
 fn lib_path() -> Option<String> {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../mojo_capi/libes8.dylib");
@@ -45,4 +45,29 @@ fn es8_short_run_produces_draws() {
         assert!(c.draws.iter().all(|v| v.is_finite()));
     }
     assert!(out.grad_evals > 0);
+}
+
+#[test]
+fn es8_jitter_init_runs_and_checks_dim() {
+    let Some(path) = lib_path() else { return };
+    let lib = Arc::new(MojoLib::load(&path, "es8", Vec::new()).expect("load"));
+    let init = Init::Jitter {
+        point: vec![0.0; lib.dim()],
+        jitter: 1.0,
+        max_retries: 10,
+    };
+    let out =
+        run_with_init(lib.clone(), nutpie_like_settings(2, 200, 100, 5), 2, init).expect("run");
+    assert_eq!(out.chains.len(), 2);
+    assert!(
+        out.chains
+            .iter()
+            .all(|c| c.draws.iter().all(|v| v.is_finite()))
+    );
+    let bad = Init::Jitter {
+        point: vec![0.0; lib.dim() + 1],
+        jitter: 1.0,
+        max_retries: 10,
+    };
+    assert!(run_with_init(lib, nutpie_like_settings(1, 10, 10, 5), 1, bad).is_err());
 }

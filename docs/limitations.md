@@ -13,6 +13,7 @@
 | Control flow | `Scan` needs a static `n_steps` and float64 states; no while-loops or untraced sit-sot. Large scan bodies (ODE gradients) take about a minute to compile. No `IfElse`. |
 | Data types | Computation is float64. Integer and bool data are packed as float64, which is exact for these values. |
 | Python path | `MOJO_ND` through `pytensor.function` pays PyTensor's per-call overhead. Sampling should go through the C ABI. |
+| Shapes (reshape) | `Reshape` needs a static target shape. |
 | Coverage | 27 single-distribution census models, four linear-algebra models (MvNormal, LKJ, two GPs), five benchmarked models and a 28-posterior posteriordb sweep ([results](benchmarks/posteriordb.md)). |
 
 ## Roadmap

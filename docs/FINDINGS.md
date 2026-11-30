@@ -1562,6 +1562,10 @@ from the backend. On `lotka_volterra` the Mojo chains also mix badly (R-hat 2.71
 for nutpie, 450 divergences). That is most likely the same initialization problem, with some
 chains starting in regions of parameter space where the dynamics are stiff.
 
+*Corrected in Phase 12:* `lotka_volterra` was an initialization problem, not a port problem.
+With PyMC's start both samplers match the reference. Only `one_comp_mm_elim_abs` still differs
+under both, which is consistent with the RK4 port.
+
 **28 posteriors: 28 compile, 28 match PyMC, 23 match the reference.** Every posteriordb
 port now compiles. The kernels are 7-13x faster than numba on all five Scan models.
 
@@ -1573,6 +1577,153 @@ port now compiles. The kernels are 7-13x faster than numba on all five Scan mode
 - Nested scans: none appeared. The code path recurses, but no test covers it.
 - Compile time for large scan bodies is still about a minute for the ODE gradients.
 - No multi-rep sampling benchmark of the Scan models.
+
+---
+
+# Phase 12: PyMC initialization and Reshape
+
+## 1. Sampler initialization
+
+`mojo-nuts` started every chain uniformly in (-2, 2) per unconstrained coordinate. For ARMA(1,1)
+that puts `phi` or `theta` near 2, where the recursion explodes (logp around -1e159), and the
+chains never recover. `pm.sample` instead starts from PyMC's initial point (support points,
+transformed) plus uniform(-1, 1) jitter per coordinate, redrawing up to 10 times while logp is
+not finite (`jitter+adapt_diag`).
+
+The driver now does the same:
+
+- `mojo-nuts --init FILE.f64 [--init-jitter J]` reads the point.
+- Each chain draws its jitter from its own seeded RNG, so runs are reproducible, and is
+  checked with the kernel itself (finite logp and gradient, at most 10 redraws).
+- `pytensor_mojo.sample(init=...)` takes `"jitter+adapt_diag"` (the new default),
+  `"adapt_diag"` (no jitter) or `"uniform"` (the old behaviour, also what the CLI does without
+  `--init`).
+- `pytensor_mojo.sample.initial_point(model)` gives the flat vector, in the kernel's input
+  order.
+
+Before and after, `sweep.py --models ... --reps 1 --merge` (single runs on a shared machine):
+
+| posterior | init | max z vs ref | max R-hat | min bulk ESS | div. | matches ref |
+|---|---|---:|---:|---:|---:|---|
+| `arma11` | uniform(-2, 2) | 6.29 | inf | 4 | 4000 | no |
+| `arma11` | PyMC + jitter | 1.53 | 1.004 | 4984 | 0 | yes |
+| `arma11` | nutpie | 0.71 | 1.002 | 4560 | 0 | yes |
+| `lotka_volterra` | uniform(-2, 2) | 2.01 | 2.71 | 5 | 450 | no |
+| `lotka_volterra` | PyMC + jitter | 1.28 | 1.006 | 532 | 0 | yes |
+| `lotka_volterra` | nutpie | 1.14 | 1.005 | 528 | 1 | yes |
+
+On `lotka_volterra` the sampler time falls from 60 s to 1.2 s (nutpie 16.6 s), because the
+chains no longer spend warmup in stiff regions. nutpie's own run of this model varies with
+its starting point: R-hat was 1.08 in the Phase 11 run and is 1.005 here.
+
+**The start that fixes arma11 breaks accel_gp.** The full posteriordb test run
+(`PYTENSOR_MOJO_POSTERIORDB_FULL=1`) found `mcycle_gp-accel_gp` failing with the new default.
+On three seeds each:
+
+| start | match ref | max R-hat | min bulk ESS | div. |
+|---|---|---:|---:|---:|
+| uniform(-2, 2) | 3 / 3 | 1.006-1.008 | 606-656 | 242-281 |
+| PyMC + jitter | 0 / 3 | 1.53-3.99 | 4-7 | 1165-3068 |
+
+nutpie also starts from PyMC's initial point, and it fails here the same way (stored run: R-hat
+4.1, 3087 divergences). So no one start serves every posterior: the explosive ARMA region
+needs a start near the support point, and the GP's length-scale/amplitude funnel needs the
+wide one. The default follows `pm.sample`. The port carries `init="uniform"` with these numbers
+in its notes, and the sweep passes it through. `one_comp_mm_elim_abs` gets a `ref_mismatch`
+reason (the RK4 port; nutpie misses the reference by as much), so its full-sweep test is an
+expected failure instead of a failure.
+
+**28 posteriors: 28 compile, 28 match PyMC, 25 match the reference.** The other 26 entries in
+`bench/posteriordb_results.json` still come from runs with the old start. The full posteriordb
+test run sampled all of them with the new default (see section 3).
+
+## 2. Reshape
+
+`Reshape` with a static target shape (from the output type, or a constant shape with at most
+one -1) is now emitted:
+
+- A C-contiguous buffer becomes a zero-copy view with the new shape. Extent-1 dims are
+  ignored in the contiguity check.
+- Anything else (a transpose, a stepped slice, a stride-0 broadcast such as `alloc(a, 3, 4)`)
+  is copied once into the arena first.
+- Scalars and broadcast scalars pass through.
+- A symbolic target shape raises, and `missing_ops()` reports it as `Reshape[symbolic shape]`.
+- The gradient of a Reshape is a Reshape, so the gradient path needs nothing else.
+
+Reshape would otherwise end a fused loop. `fusion_rewrites.lift_reshape` handles this the way
+`sink_broadcast_dims` handles DimShuffle: `Reshape(Elemwise(x...))` becomes
+`Elemwise(Reshape(x)...)` when every input has the full static shape (or is a scalar
+broadcast) and the Elemwise output has no other client. The reshapes end up on graph inputs
+and constants, where they are views, and PyTensor's fusion pass then re-joins the elementwise
+chain.
+
+## 3. Gallery notebooks that the census listed as blocked by Reshape
+
+Each model was rebuilt by running the notebook's code cells (from the pinned pymc-examples
+checkout, read-only) up to its `pm.sample` call, then freezing dims and data as the harness
+does. None of this went through the census harness or touched its records.
+
+| notebook (call) | dim | Reshape nodes | now |
+|---|---:|---:|---|
+| `factor_analysis` (0) | 521 | 4 | compiles, matches PyMC (logp 3.4e-15, dlogp 3.6e-15) |
+| `probabilistic_matrix_factorization` (0) | 26250 | 4 | compiles in 3 s, matches PyMC (logp 3.9e-15, dlogp 1.4e-13) |
+| `occupancy` (0) | 6 | 2 | blocked: `CAReduce[AND] over some axes` |
+| `MOGP-Coregion-Hadamard` (0) | 18 | 2 | blocked: `AdvancedSubtensor` / `AdvancedIncSubtensor` with several index arrays |
+| `CFA_SEM` (0) | 587 | 2 | blocked: as MOGP |
+| `GLM-discrete-choice_models` (3) | 551 | 3 | blocked: as MOGP |
+| `factor_analysis` (1) | 520 | 2 | blocked: `OpFromGraph{inline=False}` |
+
+All the Reshapes have constant target shapes, and all of them are emitted. Kernel time, single
+measurements under load average 15-29: `factor_analysis` 9.4 us (numba 9.9 us); PMF 3.6 ms
+(numba 3.0 ms), where the row gathers and scatters are scalar loops.
+
+**`missing_ops` was hiding three of these blockers.** For occupancy, MOGP, CFA_SEM and
+GLM-discrete-choice it returned nothing, and code generation then raised. It now mirrors what
+the code generator can emit:
+
+- `CAReduce[AND]` over some axes;
+- core gather / scatter only with a 1-D source and one 1-D index array, after the extension
+  module's own N-d claims.
+
+The 26 non-ODE posteriordb models still report nothing missing.
+
+**Also added: `prod`.** `CAReduce[Mul]` and `CAReduce[MulWithoutZeros]`, the zero-skipping
+product in `Prod`'s gradient, now go through the extension reduction loop. 2-D HSGP needs
+them. Adding them exposed a bug: a sum of bool values (`Prod`'s gradient counts zeros with
+`sum(eq(x, 0))`) was added uncast to a float64 accumulator, in both the fused and the axis
+paths, and the Mojo build failed. Both paths now add 0/1.
+
+## 4. Tests
+
+- `tests/test_reshape.py` checks values and gradients against the C backend at rtol 1e-12:
+  - contiguous views;
+  - flatten and -1;
+  - transposed and stepped-slice inputs (copied);
+  - a 3-D round trip and a broadcast input;
+  - the lift rewrite (no Reshape left on an Elemwise output);
+  - `missing_ops` reporting;
+  - `prod` with and without zero entries;
+  - the three gallery blocker patterns, which `missing_ops` must now report.
+- `sampler/tests/es8.rs` checks a jittered start and the dim check on a wrong-length point.
+- The full suite with `PYTENSOR_MOJO_POSTERIORDB_FULL=1` (all 28 posteriors sampled with the
+  new default) first failed on three tests:
+  - accel_gp, the start sensitivity above;
+  - one_comp, now an expected failure;
+  - a stale generated doc.
+
+  After the fixes, those three pass or xfail: "5 passed, 1 xfailed".
+
+## NOT done in Phase 12
+
+- A full 28-posterior re-sweep with the new start. Only arma11 and lotka_volterra were
+  re-sampled and merged into the results file.
+- Reshape with a symbolic target shape. Lifting Reshape through partially broadcast
+  Elemwise inputs, or through nodes with other clients (it would duplicate work).
+- Advanced indexing with several index arrays (MOGP, CFA_SEM, GLM-discrete-choice),
+  `CAReduce[AND]` over some axes (occupancy) and non-inline `OpFromGraph` (factor_analysis
+  call 1). These are now named by `missing_ops`, not implemented.
+- No sampling run of the unblocked gallery models (logp / dlogp checks only).
+- No multi-rep sampling benchmarks.
 
 ---
 
