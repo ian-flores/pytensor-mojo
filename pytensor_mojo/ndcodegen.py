@@ -190,9 +190,10 @@ def _sop_table(w):
         ps.Switch: lambda c, a, b: f"{c}.select({a}, {b})",
         # Phase 4 special functions
         psm.GammaLn: lambda a: mm.call("gammaln", w, a),
-        psm.Psi: lambda a: f"vpsi[{w}]({a})",
-        psm.Erf: lambda a: f'vlibm1["erf", {w}]({a})',
-        psm.Erfc: lambda a: f'vlibm1["erfc", {w}]({a})',
+        psm.Psi: lambda a: mm.call("psi", w, a),
+        psm.Erf: lambda a: mm.call("erf", w, a),
+        psm.Erfc: lambda a: mm.call("erfc", w, a),
+        psm.Erfcx: lambda a: mm.call("erfcx", w, a),
         ps.Expm1: lambda a: mm.call("expm1", w, a),
         psm.Log1mexp: lambda a: f"vlog1mexp[{w}]({a})",
         ps.Pow: lambda a, b: f"vpow[{w}]({a}, {b})",

@@ -17,6 +17,7 @@ Contents:
 - Phase 7: SIMD transcendentals (vectorized exp, log, log1p, expm1, lgamma)
 - Phase 8: fusion planner sees through broadcast dims; SIMD generic Dot
 - Phase 9: linear algebra (Cholesky, triangular solves, diagonal ops, N-d advanced indexing)
+- Phase 10: vectorized psi, erf, erfc and erfcx
 - Caveats across all phases
 - Test record
 
@@ -1331,6 +1332,114 @@ LAPACK, and the pre-Phase-8 scalar `Dot` was about 10x slower than BLAS and domi
 - `AllocDiag` of N-d input; advanced indexing with non-consecutive index arrays, partial slices
   or bool masks.
 - No multi-rep sampling benchmark of the GP or LKJ models.
+
+---
+
+# Phase 10: vectorized psi/erf
+
+Phase 7 left psi (in the gradients of models with gammaln, such as Beta-Binomial), erf and
+erfc as one call per SIMD lane. The normal CDF terms of `pm.Censored` normal models and of
+normal `logcdf` also need `erfcx`, which the backend could not compile at all; the gallery
+pilot listed it as the blocker of GLM-truncated-censored-regression. Phase 10 adds
+vectorized versions of all four and makes them the default.
+
+## Census: what PyMC emits
+
+Through the backend's rewrite pipeline:
+
+| model | special scalar ops in logp + gradient | missing before Phase 10 |
+|---|---|---|
+| `pm.Censored(pm.Normal.dist(mu, sigma), lower, upper)` | Erfc 2, Erfcx 2, Log 3, Log1p 2 | Erfcx |
+| `pm.logcdf(pm.Normal.dist(mu, 1), y)` | Erfc 1, Erfcx 1, Log, Log1p | Erfcx |
+| probit via `logcdf` | Erfc 2, Erfcx 2 | Erfcx |
+| probit via `pm.math.invprobit` | Erfc 1 | - |
+| Beta-Binomial (Beta prior + Binomial, or `pm.BetaBinomial`) | GammaLn 3-6, Psi 3-6 | - |
+
+PyMC's normal logcdf is `switch(z < -1, log(erfcx(-z / sqrt 2) / 2) - z^2 / 2,
+log1p(-erfc(z / sqrt 2) / 2))`, so there is no separate log_ndtr op: `Erfcx` was the only gap.
+
+## Implementation (`pytensor_mojo/mojo_math.py`)
+
+Hooks in `ndcodegen.py`: the Psi, Erf and Erfc op-table entries now route through
+`mojo_math.call()`, and one entry is added for Erfcx (so `missing_ops` knows it).
+
+| Function | Algorithm |
+|---|---|
+| psi, x > 0 | `psi(1 + t) = (t - T0) g(t) + C0` for t in [0, 1], where T0 + 1 is the double nearest the positive root and C0 = psi(T0 + 1); g is a degree-24 polynomial (Chebyshev interpolant fitted in 40-digit Decimal by `bench/fit_psi.py`, written in the power basis of t - 1/2). Below 1: `psi(1 + x) - 1/x` with the kernel taken at t = x, so 1 + x is never rounded. [2, 10): downward recurrence to [1, 2) with the sum of 1/(x - k) in double-double (TwoSum plus the FMA residual of each reciprocal), and the rounding of `(t - T0) g` kept too. From 10: the asymptotic series through B14. |
+| psi, x <= 0 | Reflection `psi(1 - x) - pi cot(pi x)`. `cot(pi x)` reduces x - round(x) exactly, folds to [0, 1/4], carries pi b as z + y (FMA plus pi's low part) and uses fdlibm's sin and cos kernels with their tail argument. Poles and -inf give NaN, psi(+0) = -inf, psi(-0) = +inf. |
+| erf | fdlibm s_erf: x + x R(x^2) below 0.84375, a rational about 1 up to 1.25, `1 - erfc` from the tail rationals up to 6, then 1. A piece is computed only when some lane needs it, and selected per lane. |
+| erfc | The same pieces, with double-double where erfc is small next to its terms: on [1/4, 0.84375), 0.5 - ((x - 0.5) + x R) with R, the product and the sum exact; on [0.84375, 1.25), 1 - ERX is exact and the rational keeps its remainder; in the tail, `-z^2 - 0.5625` (z = x cut to 21 bits, exact) and `(z - x)(z + x) + R/S` go into one exp through TwoSum, the division by x carries 1/x as hi + lo, and the result is scaled once, so subnormal results round once. |
+| erfcx | `exp(x^2) erfc(x)` below 0.25 (x^2 split by FMA, erfc as hi + lo, one rounding for the product); a degree-18 polynomial on [0.25, 1.25] fitted in Decimal (`bench/fit_erfcx.py`, constant term in two parts); `exp(R/S - 0.5625) / x` on [1.25, 28), because the x^2 terms of fdlibm's erfc tail cancel exactly; the asymptotic series `sum (-1)^k (2k-1)!! / (2x^2)^k / (x sqrt pi)` from 28. |
+
+Every rational uses one division: `hi = p (1/q)`, with the exact FMA remainder and the
+denominator's own rounding carried in a low part.
+
+`PYTENSOR_MOJO_LIBM=1` restores per-lane libm `erf` and `erfc`, the previous per-lane psi, and
+a per-lane erfcx (libm `exp(x^2) erfc(x)`, the asymptotic series from 26).
+
+## Accuracy (10M points per function)
+
+`bench/phase10_accuracy.py`, same method as Phase 7: generated SIMD code against 40-digit
+Decimal references (`bench/hiprec_ref.py`: erf by its Taylor series below 3 and the Laplace
+continued fraction above, at 62 digits; psi by recurrence, asymptotic series and reflection).
+
+| Function | Points | Max ulp | Target |
+|---|---|---|---|
+| erf | 10,000,000 | 0.812 | <= 1 |
+| erfc, incl. the deep tail to 27.3 (subnormal results) | 10,000,000 | 1.700 | <= 2 |
+| psi, x > 0 | 8,002,000 | 1.920 | <= 4 |
+| erfcx, incl. log-uniform (28, 1e300) | 10,000,000 | 1.486 | <= 2 |
+| psi, negative x at least 1e-3 from poles | 2,000,000 | max rel 1.24e-10 (mean 2.96 ulp) | per-lane version: max rel 1.38e-10 (mean 3.98 ulp) |
+
+- **Before the compensations**, a direct port of fdlibm's erfc measured 2.18 ulp (worst in the
+  [1/4, 0.84375) and [1, 1.25) pieces and in the tail), and erfcx as `exp(x^2) erfc(x)` on
+  [0.25, 1.25) measured 2.35-2.49 ulp, which is why that interval got its own polynomial. The
+  first psi (Clenshaw in 2t - 1, no low part for the kernel's product) measured 2.9 ulp just
+  above x = 2, where |psi(x)| is smaller than |psi(1 + t)|.
+- **psi at negative x** cannot be bounded in ulp: near the zeros between the poles the result
+  is a difference of terms of size about 1/distance-to-pole, and the rounding of `1 - x` alone
+  sets the floor. Both implementations have their worst point at x = -15.73. Carrying pi x in
+  double-double took the vectorized max from 2.19e-10 to 1.24e-10, below the per-lane
+  version's 1.38e-10 (`bench/phase10_psi_negative_libm.json`). On the Phase 4 grid (at least
+  1e-3 from the poles, test limit 2e-13) it is 1.1e-14; the per-lane version gave 2.1e-14.
+- **Phase 4 grids** (`pixi run accuracy`) now give psi at most 1 ulp for x > 0 (was 15) and
+  erfc at most 1 ulp (macOS libm: 5).
+
+## Kernel timings
+
+`bench/phase10_kernels.py`: logp + gradient per evaluation from Rust, before and after builds
+alternated, 7 rounds, min. "Before" is `origin/main` exported with `git archive`, except for
+the censored normal, which main cannot compile; its baseline is this branch with
+`PYTENSOR_MOJO_LIBM=1`. Load average 10-37 during the runs (shared machine); medians agree
+with the minimums within 4%.
+
+| Model | Before (us) | After (us) | Speedup |
+|---|---|---|---|
+| Beta-Binomial, G=200 (psi, lgamma) | 2.634 | 2.621 | 1.00x |
+| probit regression, N=5k, `invprobit` (erfc) | 62.47 | 63.08 | 0.99x |
+| censored normal, N=5k (erfc, erfcx), vs `PYTENSOR_MOJO_LIBM=1` | 432.2 | 258.2 | 1.67x |
+
+- **No kernel speedup from psi or erf/erfc on these models.** A microbenchmark (1M points,
+  normal(0, 1) inputs) gives vectorized erf 8.6 and erfc 11.4 ns per element, against libm's
+  11.7 and 12.1. libm's erfc branches to one rational per call; the SIMD version must evaluate
+  every piece that some lane in the vector needs, and with mixed inputs that is all of them
+  (three rationals, an exp and two divisions). M1's float64 NEON is two lanes wide, so the
+  branch-free form gains little. Skipping the pieces no lane needs and using one division per
+  rational took erf from 9.5 to 8.6 ns and the probit kernel from 0.65x (first version) to
+  parity.
+- **psi** is a small share of the Beta-Binomial kernel, and the old per-lane form was already
+  fast for x >= 10, where most of that model's arguments are. The vectorized psi is 13-21 ns
+  per element against 12-33 ns per lane, depending on how mixed the lanes are.
+- **The censored normal kernel is slow either way** (52 ns per row): its logp is a switch over
+  three branches (logcdf, logccdf, logpdf) that all run on every row, each with erfc or erfcx,
+  logs and their gradients.
+
+## Not done in Phase 10
+
+- Multi-rep sampling benchmarks (to be run separately).
+- trigamma, so `grad(psi)` still raises.
+- A cheaper erf/erfc for mixed lanes (for example a single approximation over [0, 6)).
+- lgamma for x <= 0 is still per lane.
 
 ---
 

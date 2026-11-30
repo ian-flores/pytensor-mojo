@@ -1,6 +1,8 @@
 """Phase 4: accuracy and gradients of generated special functions.
 
 Accuracy thresholds (max over each grid; measured values are in docs/FINDINGS.md):
+  * erf, erfc and psi are vectorized now (Phase 10, tighter limits in test_special_simd.py);
+    these grid limits also hold for PYTENSOR_MOJO_LIBM=1.
   * libm-backed ops (gammaln x>0, erf, expm1, pow, log1mexp pieces): <= 4 ulp (erfc: <= 6,
     macOS libm measured 5 ulp at x in (5, 26.5); scipy is ~90x worse there) vs a
     high-precision or correctly rounded reference. These are libm's documented sub-ulp to

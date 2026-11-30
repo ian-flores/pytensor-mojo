@@ -5,7 +5,7 @@ also change the cache key.
 
 | Flag | Default | Effect |
 |---|---|---|
-| `PYTENSOR_MOJO_LIBM=1` | off | `exp`, `log`, `log1p`, `expm1` and `gammaln` call libm one SIMD lane at a time, instead of the vectorized implementations in `pytensor_mojo.mojo_math` |
+| `PYTENSOR_MOJO_LIBM=1` | off | `exp`, `log`, `log1p`, `expm1`, `gammaln`, `erf` and `erfc` call libm one SIMD lane at a time, `psi` uses the previous per-lane implementation and `erfcx` a per-lane libm form, instead of the vectorized implementations in `pytensor_mojo.mojo_math` |
 | `PYTENSOR_MOJO_RECIP=1` | off | Inside SIMD loops, `x / s` with a loop-invariant scalar `s` becomes `x * (1 / s)` |
 | `PYTENSOR_MOJO_SIMD=N` | 8 | SIMD width of the main loops (float64 lanes) |
 | `PYTENSOR_MOJO_CACHE=DIR` | `pytensor_mojo/__mojocache__` | Location of generated sources and libraries |
@@ -31,6 +31,21 @@ Accuracy: the vectorized functions are within 0.91 ulp (exp, log, log1p, expm1) 
 [Special-function accuracy](../accuracy.md). libm is within about 1 ulp. Models with no
 transcendentals in their per-row work (the regression, eight schools) are unaffected or a few
 nanoseconds slower per evaluation, which does not show in sampling time.
+
+### Vectorized psi, erf, erfc, erfcx (Phase 10)
+
+<div class="ds-spec" markdown>
+
+--8<-- "kernels10_spec.md"
+
+</div>
+
+"Before" is the previous main branch, except for the censored normal: it needs `erfcx`, which
+earlier revisions could not compile, so its baseline is `PYTENSOR_MOJO_LIBM=1` (per-lane libm
+erf, erfc and erfcx, plus per-lane exp, log and log1p). On M1 the branch-free erf/erfc, which
+evaluates every piece that some lane needs, costs about the same as per-lane libm, so the
+probit and Beta-Binomial kernels are unchanged; the gain of this phase is accuracy (erf within
+1 ulp, erfc within 2, psi within 2 where it was within 15) and `erfcx`.
 
 ### `PYTENSOR_MOJO_RECIP`
 
