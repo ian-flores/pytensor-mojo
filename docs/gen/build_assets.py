@@ -188,7 +188,7 @@ def accuracy_spec():
 TENSOR_NOTES = {
     "Elemwise": "N-d broadcasting; 1-D loops fused with producers/consumers and emitted as SIMD (W=8) + scalar tail",
     "DimShuffle": "view (transpose, expand, squeeze); no copy",
-    "Subtensor": "view, constant integer index or slice (step 1)",
+    "Subtensor": "view, constant integer index or slice (step 1; other constant steps when the dim length is known at codegen)",
     "CheckAndRaise": "CheckParameterValue: failed condition returns status 1",
     "ScalarFromTensor": "view",
     "TensorFromScalar": "view",
@@ -198,7 +198,7 @@ TENSOR_NOTES = {
     "AdvancedSubtensor1": "alias of AdvancedSubtensor in PyTensor 3",
     "AdvancedIncSubtensor": "1-D scatter-add inc_subtensor(a[idx], v); fused as a run-length register accumulator",
     "AdvancedIncSubtensor1": "alias of AdvancedIncSubtensor in PyTensor 3",
-    "Join": "axis 0 of 1-D inputs",
+    "Join": "any constant axis, N-d inputs (copies into strided views)",
     "Alloc": "broadcast fill",
     "Sum": "all axes or given axes; fused as a SIMD accumulator when it consumes a 1-D loop",
     "All": "CAReduce AND; fused as a SIMD bool accumulator",
@@ -241,6 +241,7 @@ def supported_ops():
     sys.path.insert(0, str(ROOT))
     from pytensor_mojo import ndcodegen as nd
     from pytensor_mojo import ndcodegen_ext as ext
+    from pytensor_mojo import ndcodegen_scan as scan
     tbl = {**nd._sop_table("1"), **ext.scalar_table("1")}
     rows = []
     for cls, fn in tbl.items():
@@ -254,7 +255,7 @@ def supported_ops():
     if missing:
         raise SystemExit(f"add TENSOR_NOTES for: {missing}")
     out = ["| Tensor op | Notes |", "|---|---|"] + [f"| `{t}` | {TENSOR_NOTES[t]} |" for t in tensor]
-    out += [f"| `{t}` | {n} |" for t, n in sorted(ext.TENSOR_NOTES.items())]
+    out += [f"| `{t}` | {n} |" for t, n in sorted({**ext.TENSOR_NOTES, **scan.TENSOR_NOTES}.items())]
     out += ["", "| Scalar op | Implementation |", "|---|---|"] + [f"| `{n}` | {i} |" for n, i in rows]
     return "\n".join(out) + "\n"
 

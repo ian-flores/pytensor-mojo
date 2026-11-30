@@ -520,9 +520,15 @@ class Port:
     notes: list = field(default_factory=list)
     # logp / dlogp tolerance against PyMC; looser than 1e-10 only with a note on why
     rtol: float = 1e-10
+    # PyTensor mode for the PyMC reference logp / dlogp; None is PyMC's default (C backend).
+    # FAST_COMPILE (Python linker, same results) where the C backend cannot compile the graph
+    # in reasonable time.
+    ref_mode: str | None = None
 
 
 _HALF = "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant)."
+_REF_FC = ("PyMC reference logp / dlogp compiled with mode FAST_COMPILE: the C backend does not finish "
+           "compiling the Scan gradient within 400 s.")
 _FLAT = "No prior in Stan: pm.Flat / pm.HalfFlat (improper uniform)."
 
 MODELS: dict[str, Port] = {
@@ -574,7 +580,9 @@ MODELS: dict[str, Port] = {
                                       rtol=1e-6),
     "hudson_lynx_hare-lotka_volterra": Port("ODE (Lotka-Volterra)", lotka_volterra,
                                             ["integrate_ode_rk45 (adaptive, rtol 1e-5) replaced by fixed-step RK4, 8 steps per year, in pytensor.scan.",
-                                             "theta <lower=0> with normal priors: Normal(..., transform=log) (Stan's truncation constant omitted)."]),
+                                             "theta <lower=0> with normal priors: Normal(..., transform=log) (Stan's truncation constant omitted).",
+                                             _REF_FC], ref_mode="FAST_COMPILE"),
     "one_comp_mm_elim_abs-one_comp_mm_elim_abs": Port("ODE (pharmacokinetic)", one_comp_mm_elim_abs,
-                                                      [_HALF, "integrate_ode_bdf replaced by fixed-step RK4, 8 steps per 0.5-day interval, in pytensor.scan."]),
+                                                      [_HALF, "integrate_ode_bdf replaced by fixed-step RK4, 8 steps per 0.5-day interval, in pytensor.scan.",
+                                                       _REF_FC], ref_mode="FAST_COMPILE"),
 }

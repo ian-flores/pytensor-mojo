@@ -6,6 +6,18 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Added
 
+- `Scan` in generated code (`pytensor_mojo/ndcodegen_scan.py`). The inner graph is emitted as
+  the body of a Mojo loop by the same code generator, so every supported op works inside it.
+  It supports static `n_steps` with float64 states and covers sequences, sit-sot, mit-sot,
+  mit-mot (the reverse scans of gradients), nit-sot and non-sequences. Ring-buffer storage
+  follows `Scan.perform`. While-loops, dynamic `n_steps`, untraced sit-sot and non-float64
+  states raise, and `missing_ops()` reports each one by name, e.g. `Scan[dynamic n_steps]`.
+  `missing_ops()` also looks inside the inner graphs.
+- `Split` (constant sizes, as views) and `CAReduce[OR]` (`any` over all axes).
+- `Join` along any constant axis of N-d inputs; it was previously limited to axis 0 of 1-D.
+- Stepped `Subtensor` on dims whose length is known at codegen time but not in the type, such
+  as Scan outputs.
+
 - PyMC example gallery harness (`bench/gallery/`, `pixi run -e gallery gallery-pilot`): runs
   pinned pymc-examples notebooks headless with nbclient, intercepts `pm.sample` (and records
   `pm.sample_smc`, `pm.fit`, `nutpie.sample`), re-runs each NUTS call on PyMC, Mojo, nutpie,
