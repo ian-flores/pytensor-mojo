@@ -97,7 +97,7 @@ def main():
             prev = build(pathlib.Path(a.before_root).resolve(), False, "before", scratch, MODELS)
             for k, v in prev.items():
                 if v is not None:
-                    before[k], baseline[k] = v, "previous release (--before-root)"
+                    before[k], baseline[k] = v, "main before Phase 10 (--before-root)"
         t = {k: {"before": [], "after": []} for k in MODELS}
         for _ in range(a.rounds):
             for k in MODELS:

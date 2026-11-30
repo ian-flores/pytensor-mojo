@@ -38,8 +38,9 @@
 | `Clip` | inline SIMD |
 | `Cos` | libm `cos` per lane |
 | `EQ` | inline SIMD |
-| `Erf` | libm `erf` per lane |
-| `Erfc` | libm `erfc` per lane |
+| `Erf` | vectorized fdlibm erf, pieces selected per lane (`mojo_math`) |
+| `Erfc` | vectorized fdlibm erfc, pieces selected per lane, double-double where erfc is small (`mojo_math`) |
+| `Erfcx` | vectorized erfcx: exp(x^2) erfc(x) below 0.25, fitted polynomial to 1.25, fdlibm erfc rationals with the x^2 terms cancelled, asymptotic series (`mojo_math`) |
 | `Exp` | vectorized fdlibm-style exp (`mojo_math`, <= 1 ulp) |
 | `Expm1` | vectorized fdlibm-style expm1 (`mojo_math`, <= 1 ulp) |
 | `Floor` | libm `floor` per lane |
@@ -64,7 +65,7 @@
 | `Neg` | inline SIMD |
 | `OR` | inline SIMD |
 | `Pow` | libm `pow` per lane |
-| `Psi` | own implementation (reflection, root Taylor series, compensated recurrence + asymptotic) |
+| `Psi` | vectorized psi: Horner kernel on [1, 2), compensated recurrence, asymptotic series; vectorized reflection for x <= 0 (`mojo_math`) |
 | `Reciprocal` | inline SIMD |
 | `Second` | inline SIMD |
 | `Sigmoid` | vectorized fdlibm-style exp (`mojo_math`, <= 1 ulp) (inside formula) |

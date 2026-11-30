@@ -32,6 +32,21 @@ Accuracy: the vectorized functions are within 0.91 ulp (exp, log, log1p, expm1) 
 transcendentals in their per-row work (the regression, eight schools) are unaffected or a few
 nanoseconds slower per evaluation, which does not show in sampling time.
 
+### Vectorized psi, erf, erfc, erfcx (Phase 10)
+
+<div class="ds-spec" markdown>
+
+--8<-- "kernels10_spec.md"
+
+</div>
+
+"Before" is the previous main branch, except for the censored normal: it needs `erfcx`, which
+earlier revisions could not compile, so its baseline is `PYTENSOR_MOJO_LIBM=1` (per-lane libm
+erf, erfc and erfcx, plus per-lane exp, log and log1p). On M1 the branch-free erf/erfc, which
+evaluates every piece that some lane needs, costs about the same as per-lane libm, so the
+probit and Beta-Binomial kernels are unchanged; the gain of this phase is accuracy (erf within
+1 ulp, erfc within 2, psi within 2 where it was within 15) and `erfcx`.
+
 ### `PYTENSOR_MOJO_RECIP`
 
 | Parameter | Conditions | Default | Flag on | Unit |

@@ -214,9 +214,9 @@ def _impl_of(fn, arity):
             return f"vectorized fdlibm-style {nm} (`mojo_math`, <= 1 ulp)" + (" (inside formula)" if not e.startswith(k) else "")
     for k, nm in (("spsi", "psi: Horner kernel on [1, 2), compensated recurrence, asymptotic series; "
                              "vectorized reflection for x <= 0"),
-                  ("serfcx", "erfcx: fdlibm erfc rationals, x^2 terms cancelled analytically; asymptotic series"),
-                  ("serfc", "fdlibm erfc, all pieces selected; compensated tail"),
-                  ("serf", "fdlibm erf, all pieces selected")):
+                  ("serfcx", "erfcx: exp(x^2) erfc(x) below 0.25, fitted polynomial to 1.25, fdlibm erfc rationals with the x^2 terms cancelled, asymptotic series"),
+                  ("serfc", "fdlibm erfc, pieces selected per lane, double-double where erfc is small"),
+                  ("serf", "fdlibm erf, pieces selected per lane")):
         if k + "[" in e:
             return f"vectorized {nm} (`mojo_math`)"
     if "vpsi" in e:

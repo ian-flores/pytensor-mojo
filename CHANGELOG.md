@@ -29,11 +29,14 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 - Vectorized `psi`, `erf`, `erfc` and the new op `erfcx` in generated code
   (`pytensor_mojo/mojo_math.py`): fdlibm's erf/erfc pieces with a compensated erfc, a degree-24
   digamma kernel fitted in 40-digit Decimal (`bench/fit_psi.py`) with a double-double
-  recurrence, and erfcx from fdlibm's erfc rationals. Measured over 10M points each against
-  40-digit references (`bench/phase10_accuracy.py`): erf 0.94 ulp, erfc 1.64 ulp including
-  subnormal results, psi 1.92 ulp for x > 0, erfcx 2.49 ulp; psi at negative x is within the
-  previous implementation's relative bound. `erfcx` makes `pm.Censored` normal likelihoods and
-  normal `logcdf` compile. `PYTENSOR_MOJO_LIBM=1` restores the per-lane versions.
+  recurrence, and erfcx from a fitted polynomial on [0.25, 1.25] (`bench/fit_erfcx.py`) plus
+  fdlibm's erfc rationals and an asymptotic series. Measured over 10M points each against
+  40-digit references (`bench/phase10_accuracy.py`): erf 0.81 ulp, erfc 1.70 ulp including
+  subnormal results, psi 1.92 ulp for x > 0 (was up to 15), erfcx 1.49 ulp; psi at negative x
+  has max relative error 1.2e-10 on its set, against 1.4e-10 for the per-lane version. Kernel
+  time is unchanged for Beta-Binomial and probit models (1.00x, 0.99x); `erfcx` makes
+  `pm.Censored` normal likelihoods and normal `logcdf` compile (1.67x against per-lane libm).
+  `PYTENSOR_MOJO_LIBM=1` restores the per-lane versions.
 - Special functions in generated code:
   - gammaln (libm `lgamma_r`) and psi / digamma (own implementation);
   - erf, erfc, expm1, log1mexp, pow, sign, isinf, isnan, floor, ceil, log2, log10, tanh, sin,

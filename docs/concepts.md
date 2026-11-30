@@ -79,7 +79,7 @@ to 23.0 us.
 | `sqrt` | Mojo `std.math`, vectorized | Within 1 ulp |
 | `psi` (digamma) | vectorized, `mojo_math`: Horner kernel of `(psi(1 + t) - psi(r)) / (t - (r - 1))` on t in [0, 1], compensated recurrence below 10, asymptotic series above; reflection with a vectorized `cot(pi x)` for x <= 0 | <= 4 ulp for x > 0 (measured below 2) |
 | `erf`, `erfc` | vectorized, `mojo_math` (fdlibm s_erf pieces, all evaluated and selected; compensated erfc) | erf <= 1 ulp, erfc <= 2 ulp including the subnormal tail |
-| `erfcx` | vectorized, `mojo_math` (fdlibm's erfc rationals with the x^2 terms cancelled, asymptotic series above 28) | <= 3 ulp |
+| `erfcx` | vectorized, `mojo_math` (`exp(x^2) erfc(x)` below 0.25, a fitted polynomial on [0.25, 1.25], fdlibm's erfc rationals with the x^2 terms cancelled up to 28, asymptotic series above) | <= 2 ulp |
 | `pow`, trig | libm, per lane | Within a few ulp |
 
 The vectorized functions port the fdlibm algorithms to Mojo `SIMD` with no branches:

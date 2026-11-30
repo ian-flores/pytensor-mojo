@@ -45,6 +45,30 @@ points that are correctly rounded. The edge-case sets are:
 - the boundaries 0.75, 3 and 12 between lgamma's pieces.
 </div>
 
+## Vectorized psi, erf, erfc, erfcx
+
+Also the defaults in generated code (`pytensor_mojo.mojo_math`). Same method: 10M points per
+function through the generated SIMD code, against 40-digit `Decimal` references
+(`bench/hiprec_ref.py`: erf by its Taylor series below 3 and the Laplace continued fraction
+above; psi by recurrence, the asymptotic series and reflection). Command:
+`pixi run python bench/phase10_accuracy.py`; raw data in `bench/phase10_accuracy.json`.
+
+<div class="ds-spec" markdown>
+
+--8<-- "accuracy10_spec.md"
+
+</div>
+
+<div class="ds-conditions" markdown>
+- **erfc's deep tail** includes subnormal results (x up to 27.3); there ulp means the subnormal
+  spacing, and the relative error is not meaningful.
+- **psi at negative x** is bounded in relative terms only. Near the zeros of psi between the
+  poles the result is a difference of terms of size 1/distance-to-pole, and the rounding of
+  `1 - x` alone limits it; the per-lane implementation this replaces has its worst case at the
+  same points, with max relative error 1.4e-10 on this set against 1.2e-10 here
+  (`bench/phase10_psi_negative_libm.json`).
+</div>
+
 ## All special functions
 
 <div class="ds-spec" markdown>
@@ -60,8 +84,11 @@ points that are correctly rounded. The edge-case sets are:
 | exp, log, log1p, expm1 (vectorized) | 1 ulp | fdlibm algorithms, documented below 1 ulp; measured max 0.91 ulp over 10M points |
 | lgamma, x > 0 (vectorized) | 4 ulp | Measured max 3.71 ulp over 10M points; the worst case is below x = 1, where x - 2 is not exact |
 | libm-backed functions | 4 ulp | Documented libm accuracy |
-| erfc | 6 ulp | Measured 5 ulp in the tail, (5, 26.5) |
-| psi, x > 0 | 20 ulp | Near x = 1.75 the result is `log(y) - sum(1/k)` with \|result\| about 0.1 \|log y\|, so the rounding of `log(y)` alone costs about 8 ulp |
+| erfc, `PYTENSOR_MOJO_LIBM=1` | 6 ulp | macOS libm measured 5 ulp in the tail, (5, 26.5) |
+| erf (vectorized) | 1 ulp | fdlibm s_erf pieces |
+| erfc (vectorized) | 2 ulp | fdlibm pieces with the [-0.84, 1.25) rationals and the tail's exp and division compensated |
+| psi, x > 0 (vectorized) | 4 ulp (Phase 10 subset); 20 ulp in the older Phase 4 grid test | Measured below 2 ulp over 10M points |
+| erfcx (vectorized) | 2 ulp | Including large x |
 | Negative arguments | 2e-13 relative | Condition number grows near the poles; grids stay at least 1e-3 from them |
 
 ## Notes
