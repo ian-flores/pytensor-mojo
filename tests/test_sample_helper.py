@@ -37,3 +37,17 @@ def test_sample_returns_datatree_with_constrained_values():
     assert idata.attrs["sampling_time"] > 0
     import arviz_stats as azs
     assert float(azs.rhat(post["quick::mu"].values)) < 1.02
+
+
+@pytest.mark.skipif(not HAVE, reason="build sampler: pixi run build-sampler")
+def test_target_accept_is_passed_to_the_sampler():
+    y = np.random.default_rng(1).normal(0.0, 1.0, size=50)
+    with pm.Model(name="ta") as m:
+        mu = pm.Normal("mu", np.float64(0), np.float64(10))
+        pm.Normal("y", mu, np.float64(1), observed=y)
+    lo = sample(m, chains=1, tune=300, draws=50, seed=1, target_accept=0.6, return_raw=True)
+    hi = sample(m, chains=1, tune=300, draws=50, seed=1, target_accept=0.99, return_raw=True)
+    get = lambda r: r["settings"]["adapt_options"]["step_size_settings"]["target_accept"]  # noqa: E731
+    assert (get(lo), get(hi)) == (0.6, 0.99)
+    # a higher target gives a smaller adapted step, so more leapfrog steps per draw
+    assert sum(hi["chains"][0]["n_steps"]) > sum(lo["chains"][0]["n_steps"])

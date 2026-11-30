@@ -6,6 +6,12 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Added
 
+- PyMC example gallery harness (`bench/gallery/`, `pixi run -e gallery gallery-pilot`): runs
+  pinned pymc-examples notebooks headless with nbclient, intercepts `pm.sample` (and records
+  `pm.sample_smc`, `pm.fit`, `nutpie.sample`), re-runs each NUTS call on PyMC, Mojo, nutpie,
+  NumPyro and BlackJAX with the notebook's settings, checks logp/dlogp and posteriors, and
+  writes JSON-lines records. Separate `gallery` pixi environment for the notebooks' packages.
+- `pytensor_mojo.sample(..., target_accept=)` and `mojo-nuts --target-accept`.
 - Fusion through broadcast dims (`pytensor_mojo/fusion_rewrites.py`). Elemwise nodes on
   `(n, 1)` operands, which PyTensor produces after an ExpandDims, are rewritten to 1-D and
   re-fused, so `X^T ((y - mu) / sigma^2)` and `X @ (sqrt(spd) * z)` join the data loop. Kernel

@@ -1,6 +1,6 @@
 //! CLI: mojo-nuts --lib PATH --model NAME [--data FILE.f64] [--chains 4] [--tune 1000]
 //!                [--draws 1000] [--seed 1] [--cores N] [--out out.json] [--repeat 1]
-//!                [--bench-evals N]
+//!                [--target-accept 0.8] [--bench-evals N]
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
@@ -22,6 +22,7 @@ options:
   --seed N           base random seed (default 1)
   --cores N          worker threads (default: chains)
   --out FILE         write the JSON result here (default: stdout)
+  --target-accept X  step-size adaptation target (default 0.8)
   --repeat N         sample N times in-process (seeds seed..seed+N-1), report all timings
   --bench-evals N    time N logp+grad evaluations at x = 0.1 and exit
   --help             show this message
@@ -45,6 +46,10 @@ fn main() -> Result<()> {
     let draws: u64 = get("--draws").map_or(Ok(1000), |v| v.parse())?;
     let seed: u64 = get("--seed").map_or(Ok(1), |v| v.parse())?;
     let cores: usize = get("--cores").map_or(Ok(chains), |v| v.parse())?;
+    let target_accept: f64 = get("--target-accept").map_or(Ok(0.8), |v| v.parse())?;
+    if !(target_accept > 0.0 && target_accept < 1.0) {
+        return Err(anyhow!("--target-accept must be in (0, 1)"));
+    }
     let data = match get("--data") {
         Some(p) => std::fs::read(p)?
             .as_chunks::<8>()
@@ -77,7 +82,8 @@ fn main() -> Result<()> {
     let mut times = Vec::new();
     let mut out = None;
     for i in 0..repeat {
-        let settings = nutpie_like_settings(chains, tune, draws, seed + i as u64);
+        let mut settings = nutpie_like_settings(chains, tune, draws, seed + i as u64);
+        settings.adapt_options.step_size_settings.target_accept = target_accept;
         let r = run(lib.clone(), settings, cores)?;
         times.push(r.sample_seconds);
         if i == 0 {
