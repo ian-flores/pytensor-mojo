@@ -107,23 +107,3 @@ def _missing(ins, out):
     _Capture.sink.clear()
     pytensor.function(ins, out, mode=Mode(_Capture(), QUERY))
     return missing_ops(_Capture.sink[-1])[0]
-
-
-@pytest.mark.parametrize("case", ["all_some_axes", "outer_index", "vector_and_scalar_index"])
-def test_missing_ops_names_gallery_blockers(case):
-    """Patterns from gallery notebooks that codegen cannot emit must be reported, not hidden:
-    occupancy (All over axes 1, 2), MOGP (W[i[:, None], i[None, :]]), CFA_SEM (x[idx, k])."""
-    if case == "all_some_axes":
-        x = pt.dtensor3("x", shape=(2, 5, 3))
-        out = pt.switch(pt.all(x > 0, axis=(1, 2)), 1.0, 0.0).sum()
-        assert "CAReduce[AND] over some axes" in _missing([x], out)
-    elif case == "outer_index":
-        W = pt.dmatrix("W", shape=(5, 5))
-        i = np.array([0, 2, 4, 1], dtype="int32")
-        out = W[i[:, None], i[None, :]].sum()
-        assert "AdvancedSubtensor[N-d source or several index arrays]" in _missing([W], out)
-    else:
-        x = pt.dmatrix("x", shape=(6, 2))
-        k = pt.lscalar("k")
-        out = x[np.array([0, 3, 5, 5]), k].sum()
-        assert "AdvancedSubtensor[N-d source or several index arrays]" in _missing([x, k], out)

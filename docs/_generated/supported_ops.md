@@ -15,10 +15,11 @@
 | `Subtensor` | view, constant integer index or slice (step 1; other constant steps when the dim length is known at codegen) |
 | `Sum` | all axes or given axes; fused as a SIMD accumulator when it consumes a 1-D loop |
 | `TensorFromScalar` | view |
-| `AdvancedSubtensor / AdvancedIncSubtensor (N-d)` | 1-D int index arrays on consecutive dims, full slices elsewhere; get, set and inc (`ndcodegen_ext`) |
+| `AdvancedSubtensor / AdvancedIncSubtensor (N-d)` | int index arrays of any rank (0-d included) broadcast together, consecutive or separated by full slices (NumPy placement); get, set and inc, duplicates accumulate (`ndcodegen_ext`) |
 | `All (N-d)` | AND over a materialized bool array of ndim >= 2 (`ndcodegen_ext`) |
 | `AllocDiag` | zero matrix with a 1-D diagonal, any offset (`ndcodegen_ext`) |
 | `AllocEmpty` | zero-filled workspace (`ndcodegen_ext`) |
+| `CAReduce[AND] (some axes)` | all() over some axes, as a packed 0/1 buffer (`ndcodegen_ext`) |
 | `CAReduce[Maximum/Minimum]` | max / min over all or some axes (`ndcodegen_ext`) |
 | `CAReduce[Mul/MulWithoutZeros]` | prod over all or some axes; the zero-skipping product of Prod's gradient (`ndcodegen_ext`) |
 | `CAReduce[OR]` | any() over all axes (`ndcodegen_scan`) |
