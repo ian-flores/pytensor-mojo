@@ -95,6 +95,7 @@ nav:
       - Sampling performance: benchmarks.md
       - Special-function accuracy: accuracy.md
       - posteriordb sweep: benchmarks/posteriordb.md
+      - PyMC gallery census: benchmarks/gallery-census.md
   - Project:
       - Limitations and roadmap: limitations.md
       - "Plan: PyMC gallery benchmark": plans/pymc-gallery-benchmark.md

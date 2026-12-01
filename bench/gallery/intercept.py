@@ -215,9 +215,38 @@ def frozen(model):
     return freeze_dims_and_data(model)
 
 
-def _symbol(call_id):
+def _symbol(call_id=None):
+    """One symbol prefix per notebook, not per call.
+
+    ``build_library`` caches each library by a sha256 of its generated source, and the
+    symbol is part of that source. With a per-notebook symbol, calls whose models have the
+    same structure (a notebook looping over priors or data subsets) generate the same source
+    and reuse one library; their data goes in the separate data buffer.
+    """
     nb = re.sub(r"[^a-z0-9]", "", (STATE.get("notebook") or "nb").lower())[:20]
-    return f"gal_{nb}_{call_id}"
+    return f"gal_{nb}"
+
+
+def _libs(sym):
+    from pytensor_mojo.ndcodegen import CACHE
+    return set(CACHE.glob(f"lib{sym}_*.dylib")) | set(CACHE.glob(f"lib{sym}_*.so"))
+
+
+def codegen_reason(e) -> str:
+    """A short, path-free label for a codegen failure, so the ranking can group them.
+
+    For a failed ``mojo build`` it is the first compiler ``error:`` line; otherwise the
+    exception type and the start of its message.
+    """
+    msg = str(e)
+    if "mojo build failed" in msg:
+        for ln in msg.splitlines():
+            if "error:" in ln:
+                txt = ln.split("error:", 1)[1].strip()
+                return "mojo build: " + re.sub(r"'[^']*'", "'*'", txt)[:80]
+        return "mojo build"
+    first = msg.splitlines()[0] if msg else ""
+    return f"{type(e).__name__} {first}"[:80].strip()
 
 
 def classify_and_compile(model, call_id) -> dict:
@@ -247,11 +276,13 @@ def classify_and_compile(model, call_id) -> dict:
         return res
     sym = _symbol(call_id)
     try:
+        before = _libs(sym)
         t = time.perf_counter()
         so, data, dim2, _ = compile_model_capi(fm, sym)
         res["compile_s"] = time.perf_counter() - t
+        res["lib_cache_hit"] = so in before
     except Exception as e:
-        res.update(tier="B", missing_ops=["codegen-error"], **_err(e))
+        res.update(tier="B", missing_ops=[f"codegen-error: {codegen_reason(e)}"], **_err(e))
         return res
     res.update(tier="A", compiled=True, symbol=sym)
     try:
@@ -491,7 +522,8 @@ def _intercept_sample(args, kwargs):
     cls = classify_and_compile(model, base["call"])
     fm = cls.pop("_frozen", None)
     base.update(tier=cls["tier"], missing_ops=cls["missing_ops"], dim=cls.get("dim"),
-                logp_check=cls.get("logp_check"), mojo_compile_s=cls.get("compile_s"))
+                logp_check=cls.get("logp_check"), mojo_compile_s=cls.get("compile_s"),
+                lib_cache_hit=cls.get("lib_cache_hit"))
     if "error" in cls:
         base["classify_error"] = cls["error"]
     free = [v.name for v in model.free_RVs]

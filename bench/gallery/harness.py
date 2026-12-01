@@ -1,4 +1,4 @@
-"""PyMC example gallery harness (plan: Phase 0 pilot).
+"""PyMC example gallery harness (plan: Phase 0 pilot, Phase 1 census).
 
 Runs the pymc-examples notebooks themselves, headless, with ``intercept`` patching the
 samplers in the kernel, and writes JSON-lines records per (notebook, model call, backend,
@@ -6,8 +6,9 @@ rep).
 
 Usage (inside ``pixi run -e gallery``)::
 
-    python bench/gallery/harness.py --fetch                    # pinned shallow clone into .cache/pymc-examples
+    python bench/gallery/harness.py --fetch                    # pinned clones: pymc-examples, PyMC core notebooks
     python bench/gallery/harness.py --pilot                    # the 10 pilot notebooks, 1 rep
+    python bench/gallery/harness.py --census --skip-done       # Phase 1: every notebook, baselines only
     python bench/gallery/harness.py --notebooks AR,BEST        # by id (file stem) or path
     python bench/gallery/harness.py --table-only               # redraw the table from the records
 
@@ -37,47 +38,68 @@ import published  # noqa: E402
 
 CACHE = ROOT / ".cache"
 EXAMPLES = CACHE / "pymc-examples"
+PYMC_DOCS = CACHE / "pymc-docs"
 WORK = CACHE / "gallery"
 FULL_JSONL = WORK / "records.jsonl"
 SLIM_JSONL = ROOT / "bench" / "gallery_pilot.jsonl"
 TABLE_MD = HERE / "pilot_table.md"
 DEFAULT_BUDGET = 2400          # seconds per notebook
 BACKENDS = ["pymc", "mojo", "nutpie", "numpyro", "blackjax"]
+# Phase 1 census: baselines only; ours is classified and logp-checked but not sampled
+CENSUS_BACKENDS = ["pymc", "nutpie", "numpyro"]
+CENSUS_BUDGET = 1200
+CENSUS_JSONL = WORK / "census.jsonl"
+CENSUS_SLIM = ROOT / "bench" / "gallery_census.jsonl"
 
 
 # ====================================================================== fetch
-def fetch(dest: pathlib.Path = EXAMPLES, sha: str = NB.PINNED_SHA):
-    """Shallow, sparse, blob-less clone of pymc-examples at ``sha`` (notebooks and data only)."""
+def fetch(dest: pathlib.Path = EXAMPLES, sha: str = NB.PINNED_SHA, repo: str = NB.REPO, sparse=NB.SPARSE,
+          label: str = "pymc-examples"):
+    """Shallow, sparse, blob-less clone of ``repo`` at ``sha`` (only the ``sparse`` patterns)."""
     dest = dest.resolve()
     if not (dest / ".git").exists():
-        subprocess.run(["git", "clone", "--depth", "1", "--filter=blob:none", "--no-checkout", NB.REPO, str(dest)],
+        subprocess.run(["git", "clone", "--depth", "1", "--filter=blob:none", "--no-checkout", repo, str(dest)],
                        check=True)
     git = ["git", "-C", str(dest)]
     have = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     if have != sha:
         subprocess.run(git + ["fetch", "--depth", "1", "origin", sha], check=True)
-    subprocess.run(git + ["sparse-checkout", "set", "--no-cone", *NB.SPARSE], check=True)
+    subprocess.run(git + ["sparse-checkout", "set", "--no-cone", *sparse], check=True)
     subprocess.run(git + ["checkout", "--detach", sha], check=True)
     head = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     assert head == sha, (head, sha)
-    (dest.parent / "pymc-examples.sha").write_text(head + "\n")
-    print(f"pymc-examples at {head}")
+    (dest.parent / f"{label}.sha").write_text(head + "\n")
+    print(f"{label} at {head}")
+
+
+def fetch_all():
+    fetch()
+    fetch(PYMC_DOCS, NB.PYMC_SHA, NB.PYMC_REPO, NB.PYMC_SPARSE, "pymc-docs")
 
 
 def available() -> bool:
     return (EXAMPLES / "examples").is_dir()
 
 
+def root_of(nbd: NB.Notebook) -> pathlib.Path:
+    return PYMC_DOCS if nbd.repo == "pymc-docs" else EXAMPLES
+
+
+def path_of(nbd: NB.Notebook) -> pathlib.Path:
+    return root_of(nbd) / nbd.path
+
+
+def census_list() -> list[NB.Notebook]:
+    return NB.census(EXAMPLES, PYMC_DOCS)
+
+
 def resolve(name: str) -> NB.Notebook:
     if name in NB.BY_ID:
         return NB.BY_ID[name]
-    p = name if name.startswith("examples/") else None
-    if p is None:
-        hits = sorted((EXAMPLES / "examples").rglob(f"{name}.ipynb"))
-        if not hits:
-            raise SystemExit(f"notebook {name!r} not found under {EXAMPLES}")
-        p = str(hits[0].relative_to(EXAMPLES))
-    return NB.Notebook(p, p.split("/")[1], "?")
+    for nb in census_list():
+        if name in (nb.id, nb.path):
+            return nb
+    raise SystemExit(f"notebook {name!r} not found under {EXAMPLES} or {PYMC_DOCS}")
 
 
 # ====================================================================== notebook preparation
@@ -195,7 +217,7 @@ def run_one(nbid: str, out: pathlib.Path, budget: float, backends: list[str], re
             plain: bool = False):
     import nbformat
     nbd = resolve(nbid)
-    path = EXAMPLES / nbd.path
+    path = path_of(nbd)
     # a plain run (no sampler interception) writes its own records elsewhere; only its
     # notebook record goes to ``out``
     rec_out = WORK / "plain" / f"{nbd.id}.jsonl" if plain else out
@@ -214,8 +236,6 @@ def run_one(nbid: str, out: pathlib.Path, budget: float, backends: list[str], re
                status="ok" if err is None else err["status"], wall_s=wall, budget_s=budget)
     if err:
         rec.update({k: v for k, v in err.items() if k != "status"})
-        if rec.get("cell") is not None:
-            rec["cell"] = cfg["cell_map"][0:1] and rec["cell"]   # already an original-notebook index
     with open(out, "a") as f:
         f.write(json.dumps(rec) + "\n")
 
@@ -300,7 +320,8 @@ def published_checks(nbid: str, records: list[dict], nb_json) -> list[dict]:
 def _scrub(x):
     """Replace local paths in strings (error messages) with placeholders."""
     if isinstance(x, str):
-        for p, tag in ((str(EXAMPLES), "<pymc-examples>"), (str(ROOT), "<repo>"), (str(pathlib.Path.home()), "~")):
+        for p, tag in ((str(EXAMPLES), "<pymc-examples>"), (str(PYMC_DOCS), "<pymc-docs>"), (str(ROOT), "<repo>"),
+                       (str(pathlib.Path.home()), "~")):
             x = x.replace(p, tag)
         return x
     if isinstance(x, dict):
@@ -409,9 +430,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--fetch", action="store_true")
     ap.add_argument("--pilot", action="store_true")
+    ap.add_argument("--census", action="store_true",
+                    help="all gallery notebooks; records in .cache/gallery/census.jsonl, tables in docs/_generated")
+    ap.add_argument("--skip-done", action="store_true", help="skip notebooks that already have a record (resume)")
+    ap.add_argument("--plain-on-failure", action="store_true",
+                    help="run the uninstrumented notebook only when the intercepted run fails")
     ap.add_argument("--notebooks", default="")
     ap.add_argument("--run-one", default=None, help=argparse.SUPPRESS)
-    ap.add_argument("--out", default=str(FULL_JSONL))
+    ap.add_argument("--out", default=None)
     ap.add_argument("--budget", type=float, default=DEFAULT_BUDGET)
     ap.add_argument("--backends", default=",".join(BACKENDS))
     ap.add_argument("--rep", type=int, default=0)
@@ -420,12 +446,17 @@ def main():
     ap.add_argument("--no-plain", action="store_true", help="skip the uninstrumented run of each notebook")
     ap.add_argument("--fresh", action="store_true", help="truncate the record file first")
     ap.add_argument("--table-only", action="store_true")
+    ap.add_argument("--annotate", action="store_true", help="with --table-only: write failure classes into --out")
     a = ap.parse_args()
     if a.fetch:
-        fetch()
+        fetch_all()
         return
+    if a.census and a.backends == ",".join(BACKENDS):
+        a.backends = ",".join(CENSUS_BACKENDS)
+    if a.census and a.budget == DEFAULT_BUDGET:
+        a.budget = CENSUS_BUDGET
     backends = [b for b in a.backends.split(",") if b]
-    out = pathlib.Path(a.out).resolve()
+    out = pathlib.Path(a.out or (CENSUS_JSONL if a.census else FULL_JSONL)).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     if a.run_one:
         run_one(a.run_one, out, a.budget, backends, a.rep, a.offline, a.plain)
@@ -433,7 +464,14 @@ def main():
     if not a.table_only:
         if not available():
             raise SystemExit("pymc-examples not found; run with --fetch first")
-        names = [nb.id for nb in NB.PILOT] if a.pilot else [n for n in a.notebooks.split(",") if n]
+        if a.notebooks:
+            names = [n for n in a.notebooks.split(",") if n]
+        elif a.census:
+            names = [nb.path for nb in census_list()]
+        elif a.pilot:
+            names = [nb.id for nb in NB.PILOT]
+        else:
+            names = [n for n in a.notebooks.split(",") if n]
         if a.fresh and out.exists():
             out.unlink()
         if shutil.which("dot"):
@@ -442,6 +480,9 @@ def main():
             subprocess.run(["dot", "-c"], check=False)
         for name in names:
             nbd = resolve(name)
+            if a.skip_done and any(r.get("type") == "notebook" and r.get("notebook") == nbd.id
+                                   and r.get("mode", "intercepted") == "intercepted" for r in load_records(out)):
+                continue
             # drop earlier records of this notebook and rep, so a rerun replaces them
             keep = [r for r in load_records(out) if not (r.get("notebook") == nbd.id and r.get("rep", 0) == a.rep)]
             out.write_text("".join(json.dumps(r) + "\n" for r in keep))
@@ -449,20 +490,38 @@ def main():
             run_child(nbd, out, a.budget, backends, a.rep, a.offline)
             recs = load_records(out)
             st = next((r for r in recs if r.get("type") == "notebook" and r.get("notebook") == nbd.id), {})
-            if not a.no_plain:
+            failed = st.get("status") != "ok"
+            if not a.no_plain and (failed or not a.plain_on_failure):
                 # the notebook as written, without interception: its baseline wall time (the
                 # run budget for later phases) and, if the intercepted run failed, the check
                 # that the failure is upstream (tier X) rather than ours
                 run_child(nbd, out, a.budget, backends, a.rep, a.offline, plain=True)
                 recs = load_records(out)
-            nb_json = json.loads((EXAMPLES / nbd.path).read_text())
+            if out == CENSUS_JSONL.resolve():
+                import census
+                recs = census.annotate(recs)
+                out.write_text("".join(json.dumps(r) + "\n" for r in recs))
+                st = next((r for r in recs if r.get("type") == "notebook" and r.get("notebook") == nbd.id
+                           and r.get("mode", "intercepted") == "intercepted"), st)
+            nb_json = json.loads(path_of(nbd).read_text())
             pubs = published_checks(nbd.id, recs, nb_json)
             with open(out, "a") as f:
                 for p in pubs:
                     f.write(json.dumps(p) + "\n")
-            print(f"{nbd.id}: {st.get('status')} {st.get('error', '')[:120]} ({time.perf_counter() - t:.0f}s)",
+            print(f"{nbd.id}: {st.get('status')} {st.get('failure_class') or ''} {st.get('error', '')[:120]} "
+                  f"({time.perf_counter() - t:.0f}s)",
                   flush=True)
     recs = load_records(out)
+    if out == CENSUS_JSONL.resolve():
+        import census
+        recs = census.annotate(recs)
+        if not a.table_only or a.annotate:
+            # the full record file gets the failure classes too (not while a census run appends)
+            out.write_text("".join(json.dumps(r) + "\n" for r in recs))
+        CENSUS_SLIM.write_text("".join(json.dumps(slim(r)) + "\n" for r in recs))
+        census.write_tables(load_records(CENSUS_SLIM))
+        print(census.summary(load_records(CENSUS_SLIM)))
+        return
     SLIM_JSONL.write_text("".join(json.dumps(slim(r)) + "\n" for r in recs))
     md = table(recs)
     TABLE_MD.write_text(md)

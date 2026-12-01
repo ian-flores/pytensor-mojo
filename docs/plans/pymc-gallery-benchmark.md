@@ -388,3 +388,189 @@ in `bench/gallery/notebooks.py::SWAPPED`. `weibull_aft` stands in for `survival_
   per-backend memory is not separated.
 - No compatibility shims for ArviZ 1.x rot. Notebooks that fail upstream stop at the first
   error.
+
+## Phase 1 results (census, 2026-11-30)
+
+All 151 notebooks were run once on the M1 Pro, one at a time, with a 20-minute budget each.
+That is the 144 in pymc-examples at `ab4b347e`, plus the 7 core notebooks in
+`docs/source/learn/core_notebooks` of pymc `v6.4.0` (`9af5038e`). The plan counted 6 core
+notebooks; `dims_module` is the extra one.
+
+The run used the baselines only: PyMC default NUTS, nutpie (numba) and NumPyro. Our backend
+was classified and logp-checked for every call, but not sampled. The full tables are on the
+"PyMC gallery census" docs page (`docs/benchmarks/gallery-census.md`). They are generated
+from `bench/gallery_census.jsonl`, and `tests/test_docs_generated.py` fails when they are
+stale.
+
+**The times are for budgeting only.** Other agents' test suites shared the machine during the
+census.
+
+### Harness changes for the census
+
+- **Failure classes.** Every notebook that does not finish gets a `failure_class` in its
+  record:
+  - `X-upstream`: the plain run fails as well, or the notebook imports a module that no
+    longer exists (`pymc3`, `theano`, `pymc.sampling_jax`, `arviz.preview`);
+  - `missing-dependency`: a package or display tool is missing (graphviz `dot`, ffmpeg);
+  - `data-unavailable`: an input file or URL cannot be read;
+  - `timeout`;
+  - `harness-bug`: the plain run passes, or the harness child crashed.
+
+  The rules are in `bench/gallery/census.py` and unit-tested.
+- **Library reuse.** The generated-library symbol is now per notebook rather than per call.
+  `build_library` caches by a sha256 of the generated source, so calls with the same model
+  structure reuse one library: 25 of the 198 tier-A calls hit the cache.
+- **Core notebooks** are fetched from a pinned sparse clone of pymc, by `--fetch`.
+- **Codegen failures** are labelled with the first compiler `error:` line or the exception, so
+  the ranking can group them.
+- **Rerun policy.** To keep the census at about 4 hours, the plain run now runs only when the
+  intercepted run fails (`--plain-on-failure`). For the 53 notebooks that finished, the
+  plain wall time is estimated: the intercepted wall time, minus the walls of all baseline
+  re-runs, plus the wall of the sampler the notebook itself asked for. The tables mark these
+  values "est.".
+- **Logp check fix** (`bench/posteriordb/sweep.py::check_vs_pymc`).
+  - All 5 "mismatches" on HSGP-Boundary-Conditions had PyMC's own `dlogp` returning NaN in
+    two coordinates (the `ell` and `eta` value variables) at the farthest test points, where
+    the HSGP spectral density underflows. Our kernel returned the same NaNs. `np.allclose`
+    treats NaN as unequal, so the check failed even though the backends agreed.
+  - Non-finite gradient entries must now be non-finite in the same coordinates with the same
+    value, and only the finite entries are compared. Records count those points
+    (`n_nonfinite_grad`, 15 calls in the census) and keep the first mismatch reasons.
+  - With the fix, the HSGP calls match at rtol 1e-10.
+- **Backend fix** (`pytensor_mojo/ndlinker.py::value_shapes`). The log value of
+  `HalfStudentT(..., dims=...)` has type shape `(None,)` even after `freeze_dims_and_data`.
+  The backend now takes such shapes from the model's initial point instead of stopping, which
+  unblocked `pymc_overview`'s horseshoe regression. This has its own test.
+- **Environment.** These were added to the `gallery` environment, pinned: bokeh, folium,
+  geopandas, ipywidgets, libpysal, lifelines, mapclassify, plotly, polars, pymc-extras,
+  pyproj, pyreadr, rasterio, requests, ripser and ffmpeg.
+  - None of the `ModuleNotFoundError`s left is an installable package. They are `pymc3` (7
+    notebooks), `pymc.sampling_jax` (2) and `arviz.preview` (1), which no longer exist, so
+    they count as X-upstream.
+  - The sparse checkout now includes the rethinking lectures' `images/`, which
+    `14-Correlated_Features` reads.
+- **Reruns.** Blocked notebooks were re-run as each backend PR merged.
+  - After rebasing onto `5b8a535` (Erfcx, Scan, Split, CAReduce[OR], N-d Join), 15 notebooks
+    were re-run: those whose missing ops had included any of these ops, or Erfc or Psi; those
+    affected by the logp-check bug; and those with fixable inputs (images, ffmpeg).
+  - After `aec5205` (Reshape), the 16 notebooks with a tier-B call were re-run.
+  - After `4ca8b08` (multi-array advanced indexing, partial `all()`), the 6 notebooks still
+    blocked on those were re-run.
+
+### Tiers
+
+| tier | notebooks |
+|---|---:|
+| A (every sampler call supported) | 41 |
+| B (needs ops) | 5 |
+| C (no NUTS call: BART, SMC, VI, compound steps, or no sampler call at all) | 12 |
+| X (fails upstream on PyMC 6.4 / ArviZ 1.x) | 92 |
+| ? (failed for another reason before any sampler call) | 1 |
+
+- **Failure classes:** 92 X-upstream, 2 timeout (`probabilistic_matrix_factorization`,
+  `variational_api_quickstart`) and 1 data-unavailable. The data-unavailable one is
+  `GLM-ordinal-features`, which gets an HTTP 404 on a remote file. There are no
+  missing-dependency or harness-bug cases left.
+- **Calls.** The runs reached 255 sampler calls: 198 A, 15 B and 42 C. 195 of the 198 tier-A
+  calls match PyMC logp and dlogp at rtol 1e-10.
+- **A backend bug: NaN gradients in GLM-discrete-choice_models.** The 3 tier-A calls that do
+  not match are this notebook's softmax-utility models, which the Reshape and
+  advanced-indexing PRs made tier A.
+  - logp agrees to about 1e-15, but at the farthest test points (logp about -3e5 to -5e5,
+    from utilities that differ by thousands) our gradient is NaN where PyMC's is finite. For
+    example, at `beta_ic = 2.14, beta_oc = -0.41` PyMC's gradient is `[-2.4e5, -1.6e3]` and
+    ours is `[nan, nan]`.
+  - This looks like a softmax or log-softmax gradient that underflows to 0 times inf in the
+    generated code. It is a real mismatch, kept as one, and it is in `ndcodegen`, which this
+    branch does not edit.
+  - The posterior region of these models is far from those points, but the gate stays strict.
+- **X dominates.** 47 of the 92 X notebooks still reach sampler calls before they fail: 37 of
+  them only tier-A calls, 4 B and 6 C. The other 45 fail before any `pm.sample`. Roughly:
+  - 31 are ArviZ 1.x API changes (plot functions and their arguments, styles,
+    `hdi_prob`/`prob`, `summary`/`compare` arguments);
+  - 17 are PyMC 6 removals or renames (`pm.MutableData`/`ConstantData`,
+    `sample_prior_predictive(samples=)`, `univariate_ordered`, `pytensor.clone_replace`,
+    `pymc.sampling_jax`);
+  - 15 hit DataTree where they expect InferenceData (`.extend`, `.stack`, `.to_array`,
+    `np.exp(idata.posterior)`);
+  - 7 import PyMC3 or Theano;
+  - 22 are other notebook-level errors (index and KeyErrors on new trace layouts, a
+    `ZeroDivisionError`, sampler-specific stats).
+- **Phase 2 implication.** The X tier is notebook rot, not backend coverage. A small set of
+  recorded compatibility shims would recover most of it, as section 9 allows; for example
+  `pm.MutableData`/`ConstantData` aliases, `hdi_prob`, and InferenceData-style methods on
+  DataTree. Without shims, Phase 2 can still check the tier-A calls that 37 of the X notebooks
+  reach before they fail.
+
+### Missing-op ranking (tier B)
+
+This counts every notebook with a blocked call, including X notebooks that reach one.
+
+| op | notebooks needing it | notebooks it unblocks alone |
+|---|---:|---:|
+| codegen error: Mojo dtype mismatch (`eq` with int64 vs float64 operands; bool times Float64) | 3 | 3 |
+| codegen error: Mojo "cannot implicitly convert" | 1 | 1 |
+| codegen error: `KeyError MatrixTranspose.0` | 1 | 1 |
+| codegen error: `AdvancedSetSubtensor` | 1 | 1 |
+| `IncSubtensor` (a variant the codegen does not claim) | 1 | 1 |
+| `OpFromGraph` | 1 | 1 |
+| `AdvancedSubtensor` / `AdvancedIncSubtensor` with a bool mask | 1 | 0 |
+
+- **Reshape is gone.** Before PR #12 it was first, at 8 notebooks (6 unblocked by it alone).
+  After the Reshape and advanced-indexing PRs, the notebooks it blocked are tier A, or X
+  further on, or blocked by one of the rows above.
+- **Most of what is left are codegen bugs, not missing ops.**
+  - The three Mojo dtype mismatches are in `HSGP-Boundary-Conditions`, `bayes_param_survival`
+    and `malaria_prevalence`: an integer comparison operand that is not cast to float64, and
+    a bool mask multiplied by a float.
+  - `occupancy` (the pymc-extras occupancy model) now gets past `missing_ops` after partial
+    `all()`, but its Mojo build fails with "cannot implicitly convert". There is no
+    model-level logp check for it yet.
+  - The `MatrixTranspose.0` KeyError hits `GP-Latent`; `16-Gaussian_Processes` now fails
+    upstream first.
+  - These live in `ndcodegen`, which this branch does not edit.
+- **The merged PRs' ops no longer appear.** Scan, Split, Join, CAReduce[OR], Erfcx, Erfc, Psi
+  and Reshape are all absent from the ranking after the reruns.
+
+### Time budget
+
+- **Census time.** The census itself took 4.1 h of notebook wall time, including the plain
+  reruns of failures.
+- **Plain runs.** For the 56 notebooks that finished, the plain wall time totals 1.1 h
+  (median 24 s, maximum 11 min for `bart_quantile_regression`). For 53 of the 56 this is the
+  estimate described above.
+- **Phase 3 projection** (5 backends x 5 reps x 2 settings, the notebook executed once).
+  - For each call the projection takes the PyMC, nutpie and NumPyro walls, with Mojo costed
+    as nutpie and BlackJAX as NumPyro, and the normalized run scaled by total draws.
+    Non-NUTS calls are re-timed once per rep, with no normalized run.
+  - It gives **30.5 h** on this M1 Pro: 10 h for the 56 notebooks that finish, and 11.5 h for
+    the partial runs of the X notebooks, up to their failure.
+  - Two notebooks dominate. `probabilistic_matrix_factorization` (8.6 h) is a lower bound,
+    because its census run timed out. `MOGP-Coregion-Hadamard` comes to 4.8 h.
+- **Recommended cap: 2 h per notebook**, which gives **21.1 h** in total.
+  - For a notebook over the cap, cut reps from 5 to 3 and drop the normalized run.
+  - Run `probabilistic_matrix_factorization` last, or on its own night.
+  - At 21.1 h, the full benchmark fits in three overnight runs.
+  - Shims for the X notebooks would add their remaining calls, which this projection cannot
+    see.
+
+### Data
+
+- Four files were read through the data shim: three from the pinned checkout
+  (`anemones.csv`, `efron-morris-75-data.tsv`, `test_scores.csv`) and one URL download,
+  `births_usa_1969.csv` from `avehtari/casestudies` for `GP-Births`. The URL, sha256, size and
+  date are in the records and on the census page.
+- Most notebooks read their data from relative paths in the pinned checkout, or simulate it.
+- `GLM-ordinal-features` fetches a remote file that now returns HTTP 404.
+- No data file is committed: everything stays in the git-ignored `.cache/`. The licence of the
+  one downloaded file (a Vehtari case-study repository) was not reviewed, because nothing is
+  redistributed.
+
+### Not done in Phase 1
+
+- No compatibility shims, so the 92 X notebooks are counted as they fail.
+- No measured plain run for the 53 notebooks that finished (the estimate is described above),
+  and Mojo and BlackJAX are not timed.
+- The ranking's codegen errors and the GLM-discrete-choice NaN gradient are not fixed. They
+  need `ndcodegen` changes, which other branches own.
+- One rep per notebook on a shared machine, so the timings carry no variance estimate.
