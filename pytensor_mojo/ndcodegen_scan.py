@@ -191,6 +191,8 @@ def _scan(cg, node):
     outs = list(ifg.outputs)
     for o in outs:
         cg.ensure(o)
+        if isinstance(cg.vals[o], nd.RowGather):    # lazy row gather as a step output
+            cg.vals[o] = cg.materialize_rows(cg.vals[o])
     # snapshot outputs that are lazy views into a tap buffer before any write
     tap_ptrs = {b.ptr for b in bufs}
     vals = []

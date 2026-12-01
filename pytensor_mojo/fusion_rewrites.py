@@ -19,7 +19,10 @@ does the same for Reshape, which otherwise ends a fused loop::
 
 when every input has the Elemwise's full static shape (or is extent 1 everywhere, a scalar
 broadcast) and the Elemwise output has no other client. The reshapes end up on graph inputs
-and constants, where codegen makes them zero-copy views. Afterwards PyTensor's merge
+and constants, where codegen makes them zero-copy views. ``flatten_const_index`` (Phase 14)
+turns advanced indexing that integer-indexes every dim with constant arrays, e.g.
+``x[idx, k]`` or ``P[r, c]``, into a 1-D gather / scatter-add on ``x.reshape(-1)`` with a
+precomputed flat index, which the planner fuses like any 1-D gather. Afterwards PyTensor's merge
 and elemwise-fusion passes are re-run, so the now 1-D nodes join the loop that produced their
 inputs, and the existing fused row-dot / column-dot / reduction planning applies.
 """
@@ -27,7 +30,11 @@ from __future__ import annotations
 
 from pytensor.graph.rewriting.basic import MergeOptimizer
 from pytensor.tensor.elemwise import DimShuffle, Elemwise
+import numpy as np
+from pytensor.graph.basic import Constant
 from pytensor.tensor.shape import Reshape
+from pytensor.tensor.subtensor import (AdvancedIncSubtensor, AdvancedSubtensor, advanced_inc_subtensor,
+                                       advanced_set_subtensor, indices_from_subtensor)
 from pytensor.tensor.rewriting.elemwise import FusionOptimizer
 
 
@@ -136,10 +143,71 @@ def lift_reshape(fgraph) -> int:
     return n
 
 
+def _const_flat_index(node, inc):
+    """Flat int64 index for ``x[i1, ..., in]`` (every dim indexed by an integer constant), else None."""
+    x = node.inputs[0]
+    rest = node.inputs[2:] if inc else node.inputs[1:]
+    il = getattr(node.op, "idx_list", None)
+    idx = indices_from_subtensor(rest, il) if il is not None else list(rest)
+    if len(idx) != x.type.ndim or x.type.ndim < 2 or any(d is None for d in x.type.shape):
+        return None
+    arrs = []
+    for it, n in zip(idx, x.type.shape):
+        if isinstance(it, slice) or not isinstance(it, Constant) or not it.type.dtype.startswith(("int", "uint")):
+            return None
+        a = np.asarray(it.data).astype(np.int64)
+        if a.size and (a.min() < -n or a.max() >= n):
+            return None                  # out of range: leave it to the runtime error path
+        arrs.append(np.where(a < 0, a + n, a))
+    try:
+        B = np.broadcast_shapes(*[a.shape for a in arrs])
+    except ValueError:
+        return None
+    flat = np.ravel_multi_index(tuple(np.broadcast_to(a, B) for a in arrs), x.type.shape)
+    return B, np.ascontiguousarray(flat.ravel(), dtype=np.int64)
+
+
+def flatten_const_index(fgraph) -> int:
+    """Rewrite constant multi-array advanced indexing to 1-D gathers / scatter-adds. Returns #rewrites."""
+    n = 0
+    for node in list(fgraph.toposort()):
+        op = node.op
+        inc = isinstance(op, AdvancedIncSubtensor)
+        if not (inc or isinstance(op, AdvancedSubtensor)) or node not in fgraph.apply_nodes:
+            continue
+        x, o = node.inputs[0], node.outputs[0]
+        if x.type.dtype != "float64" or o.type.dtype != "float64":
+            continue
+        r = _const_flat_index(node, inc)
+        if r is None:
+            continue
+        B, flat = r
+        xf = x.reshape((-1,))
+        if inc:
+            v = node.inputs[1]
+            if tuple(v.type.shape) != tuple(B):
+                v = _bcast(v, B)
+            vf = v.reshape((-1,))
+            f = advanced_set_subtensor if op.set_instead_of_inc else advanced_inc_subtensor
+            new = f(xf, vf, flat).reshape(x.type.shape)
+        else:
+            new = xf[flat].reshape(B) if len(B) != 1 else xf[flat]
+        if new.type != o.type:
+            new = o.type.filter_variable(new)
+        fgraph.replace_all([(o, new)], reason="flatten_const_index")
+        n += 1
+    return n
+
+
+def _bcast(v, B):
+    import pytensor.tensor as pt
+    return pt.broadcast_to(v, B)
+
+
 def prepare(fgraph):
     """Clone ``fgraph`` and apply the pre-codegen rewrites; returns the new graph."""
     fg = fgraph.clone()
-    if sink_broadcast_dims(fg) + lift_reshape(fg):
+    if sink_broadcast_dims(fg) + flatten_const_index(fg) + lift_reshape(fg):
         MergeOptimizer().rewrite(fg)
         FusionOptimizer().rewrite(fg)
         MergeOptimizer().rewrite(fg)

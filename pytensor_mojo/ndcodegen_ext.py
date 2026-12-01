@@ -79,7 +79,7 @@ TENSOR_NOTES = {
     "SolveTriangular": "forward / back substitution, lower or upper, unit diagonal, 1 or 2-D `b`; NaN on a zero pivot (`ndcodegen_ext`)",
     "ExtractDiag": "strided view, any offset and axis pair (`ndcodegen_ext`)",
     "AllocDiag": "zero matrix with a 1-D diagonal, any offset (`ndcodegen_ext`)",
-    "AdvancedSubtensor / AdvancedIncSubtensor (N-d)": "int index arrays of any rank (0-d included) broadcast together, consecutive or separated by full slices (NumPy placement); get, set and inc, duplicates accumulate (`ndcodegen_ext`)",
+    "AdvancedSubtensor / AdvancedIncSubtensor (N-d)": "int index arrays of any rank (0-d included) broadcast together, consecutive or separated by full slices (NumPy placement); get, set and inc, duplicates accumulate; constant indices on every dim become a fused 1-D gather, row gathers x[idx] are read in place and row scatter-adds fuse with their Elemwise producer (`ndcodegen_ext`, `fusion_rewrites`)",
     "OpFromGraph": "inlined when every inner op is supported (`ndcodegen_ext`)",
     "DeepCopyOp": "view (`ndcodegen_ext`)",
 }
@@ -761,6 +761,14 @@ def _advanced(cg, node):
     X = _materialize(cg, x)
     arrs = [e for e in ents if e is not None]
     Is = [cg.vals[e] for e in arrs]
+    if (not inc and ents[0] is not None and len(arrs) == 1 and arrs[0].type.ndim == 1 and x.type.ndim >= 2
+            and _nonneg_const(arrs[0]) and isinstance(Is[0], nd.Buf) and not X.mask):
+        # x[idx] over rows: a lazy view, read in place by Elemwise loops (Phase 14)
+        o = node.outputs[0]
+        shape = [str(s) if s is not None else e
+                 for s, e in zip(o.type.shape, [Is[0].shape[0]] + [_sdim(x, X, d) for d in range(1, x.type.ndim)])]
+        cg.vals[o] = nd.RowGather(X, Is[0], shape)
+        return
     xs = [_sdim(x, X, d) for d in range(x.type.ndim)]
     if all(e.type.ndim == 1 for e in arrs) and _consecutive(ents):
         L = next((str(e.type.shape[0]) for e in arrs if e.type.shape[0] not in (None, 1)), None)

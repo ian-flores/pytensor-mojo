@@ -200,6 +200,17 @@ class Virtual:     # value consumed entirely inside a fused loop; never material
     pass
 
 
+@dataclass
+class RowGather:   # src[idx] along dim 0 (idx 1-D, non-negative), read in place by N-d Elemwise loops
+    src: Buf
+    idx: Buf
+    shape: list
+
+    @property
+    def ndim(self):
+        return len(self.shape)
+
+
 # ---------------------------------------------------------------- scalar ops
 def _truediv(w):
     pre = f"SIMD[DType.float64, {w}]("
@@ -655,7 +666,8 @@ class Codegen:
             kind = np.asarray(c.data).dtype.kind
             index_only = all(
                 (isinstance(cl.op, (AdvancedSubtensor, AdvancedSubtensor1)) and i >= 1) or
-                (isinstance(cl.op, (AdvancedIncSubtensor, AdvancedIncSubtensor1)) and i >= 2)
+                (isinstance(cl.op, (AdvancedIncSubtensor, AdvancedIncSubtensor1)) and i >= 2) or
+                (isinstance(cl.op, Reshape) and i == 1)     # target shape: read from the constant itself
                 for cl, i in const_fg[c].clients[c] if not isinstance(cl, str))
             self.const_dtype[c] = "int64" if kind in "iu" and index_only else ("bool" if kind == "b" else "float64")
         for j, c in enumerate(consts):
@@ -666,13 +678,15 @@ class Codegen:
             self.vals[c] = v
         self.out_base = nin + nc
         arena_at = len(self.lines)
-        for node in fg.toposort():
+        for node in self._scatter_first_order(fg.toposort()):
             if node in self.skip or node in self.done:
                 continue
             self.node(node)
         # outputs
         for j, o in enumerate(fg.outputs):
             self.ensure(o)
+            if isinstance(self.vals[o], RowGather):     # a lazy row gather returned as-is
+                self.vals[o] = self.materialize_rows(self.vals[o])
             val = self.vals[o]
             k = self.out_base + j
             fn = "_p64"
@@ -743,6 +757,12 @@ class Codegen:
         for x in node.inputs:
             if x not in inl:
                 self.ensure(x)
+        # a lazy row gather is read in place only by unfused N-d Elemwise loops (Phase 14)
+        lazy_ok = isinstance(op, Elemwise) and node not in self.plans \
+            and not all(o.type.ndim == 0 or all(d == 1 for d in o.type.shape) for o in node.outputs)
+        for x in node.inputs:
+            if isinstance(self.vals.get(x), RowGather) and not lazy_ok:
+                self.vals[x] = self.materialize_rows(self.vals[x])
         if _scan.claims(node):  # Scan, Split, CAReduce[OR] (ndcodegen_scan)
             return _scan.emit(self, node)
         if _ext.claims(node):   # extension ops (ndcodegen_ext), checked first
@@ -1187,6 +1207,21 @@ class Codegen:
             if k not in outbufs:
                 self.vals[o] = Virtual()
 
+    def materialize_rows(self, rg):
+        """Write a RowGather into a fresh C-contiguous buffer."""
+        shape = list(rg.shape)
+        ptr = self.alloc("float64", shape)
+        out = Buf(ptr, "float64", shape, self.c_strides(shape))
+        idx = [self.fresh("j") for _ in shape]
+        for ix, n in zip(idx, shape):
+            self.emit(f"for {ix} in range({n}):")
+            self.ind += 1
+        q = self.fresh("q")
+        self.emit(f"var {q} = Int({self.scalar_of(rg.idx, [idx[0]])})")
+        self.emit(f"{ptr}[unsafe_offset={out.index(idx)}] = {self.scalar_of(rg.src, [q] + idx[1:])}")
+        self.ind -= len(shape)
+        return out
+
     def nd_elemwise(self, node):
         """Unfused N-d Elemwise with broadcasting: nested loops, SIMD innermost dim."""
         o0 = node.outputs[0]
@@ -1197,41 +1232,83 @@ class Codegen:
             if e is None:
                 for x in node.inputs:
                     v = self.vals[x]
-                    if isinstance(v, Buf) and x.type.shape[d] != 1:
+                    if isinstance(v, (Buf, RowGather)) and x.type.shape[d] != 1:
                         e = v.shape[d]
                         break
             if e is None:
                 e = "1"
             shape.append(e)
+        red = self._row_sum_consumer(node)   # Elemwise -> Sum(last axis): one loop, nothing stored
+        scat = None if red is not None else self._row_scatter_consumer(node)   # Elemwise -> rows +=
         outs = []
-        for o in node.outputs:
+        for o in ([] if red is not None or scat is not None else node.outputs):
             if o.type.dtype not in ("float64", "bool"):
                 raise NotImplementedError(f"materialized {o.type.dtype} elemwise output")
             ptr = self.alloc("float64", shape)   # bool outputs stored as float64 0/1 masks
             b = Buf(ptr, "float64", shape, self.c_strides(shape), mask=o.type.dtype == "bool")
             self.vals[o] = b
             outs.append(b)
-        outer = [self.fresh("j") for _ in range(nd - 1)]
-        for ix, n in zip(outer, shape[:-1]):
-            self.emit(f"for {ix} in range({n}):")
+        va = nd - 1                          # SIMD along the last axis
+        odims = [d for d in range(nd) if d != va]
+        outer = [self.fresh("j") for _ in odims]
+        for ix, d in zip(outer, odims):
+            self.emit(f"for {ix} in range({shape[d]}):")
             self.ind += 1
 
+        rows = {}
+
         def sub(val):
+            if isinstance(val, RowGather):   # row q = idx[j0] of the source, read in place
+                key = id(val)
+                if key not in rows:
+                    q = self.fresh("q")
+                    self.emit(f"var {q} = Int({self.scalar_of(val.idx, [outer[0]])})")
+                    rows[key] = q
+                src = val.src
+                off = _add(src.offset, _mul(rows[key], src.strides[0]))
+                for ix, s_ in zip(outer[1:], src.strides[1:-1]):
+                    off = _add(off, _mul(ix, s_))
+                return Buf(src.ptr, src.dtype, [src.shape[-1]], [src.strides[-1]], off, mask=src.mask)
             if isinstance(val, Buf):
                 st = val.strides
                 off = val.offset
-                for ix, s in zip(outer, st[:-1]):
-                    off = _add(off, _mul(ix, s))
-                return Buf(val.ptr, val.dtype, [val.shape[-1]], [st[-1]], off, mask=val.mask)
+                for ix, d in zip(outer, odims):
+                    off = _add(off, _mul(ix, st[d]))
+                return Buf(val.ptr, val.dtype, [val.shape[va]], [st[va]], off, mask=val.mask)
             return val
 
         ins = [sub(self.vals[x]) for x in node.inputs]
         osub = [sub(b) for b in outs]
-        n = shape[-1]
+        n = shape[va]
+        if scat is not None:
+            sbuf, sidx = scat
+            sq = self.fresh("q")
+            self.emit(f"var {sq} = Int({self.scalar_of(sidx, [outer[0]])})")
+            soff = sbuf.offset
+            soff = _add(soff, _mul(sq, sbuf.strides[0]))
+            for ix, s_ in zip(outer[1:], sbuf.strides[1:-1]):
+                soff = _add(soff, _mul(ix, s_))
+            srow = Buf(sbuf.ptr, "float64", [sbuf.shape[-1]], [sbuf.strides[-1]], soff)
+        if red is not None:
+            rnode, rptr, rbuf = red
+            acc = self.fresh("acc")
+            self.emit(f"var {acc} = SIMD[DType.float64, W](0)")
+            self.emit(f"var {acc}_t = Float64(0)")
 
         def body(w, i):
             args = [self.loader(v, i, w) for v in ins]
             res = self.scalar_expr(node.op.scalar_op, args, w, [x.type.dtype for x in node.inputs], node.outputs[0].type.dtype)
+            if red is not None:
+                self.emit(f"{acc} += {res[0]}" if w != "1" else f"{acc}_t += {res[0]}")
+                return
+            if scat is not None:
+                at = srow.index([i])
+                if w == "1":
+                    self.emit(f"{srow.ptr}[unsafe_offset={at}] += {res[0]}")
+                else:
+                    self.emit(f"{srow.ptr}.unsafe_offset({at}).unsafe_store("
+                              f"{srow.ptr}.unsafe_offset({at}).unsafe_load[width=W]() + {res[0]})")
+                return
             for b, e in zip(osub, res):
                 if b.mask:
                     e = f"{e}.select(SIMD[DType.float64, {w}](1), SIMD[DType.float64, {w}](0))"
@@ -1252,7 +1329,125 @@ class Codegen:
         body("1", iv)
         self.emit(f"{iv} += 1")
         self.ind -= 1
+        if red is not None:
+            self.emit(f"{rptr}[unsafe_offset={rbuf.index(outer)}] = {acc}.reduce_add() + {acc}_t")
         self.ind -= len(outer)
+
+    def _scatter_first_order(self, order):
+        """Stable reorder: for ``inc_subtensor(base[idx], v)`` with ``v`` from an Elemwise, emit
+        the base's pending ancestors before ``v``'s producer (when the base does not depend on
+        it), so the row-scatter fusion finds the base computed. Phase 14."""
+        from pytensor.graph.traversal import ancestors
+        fg = self.fg
+        pos = {n: i for i, n in enumerate(order)}
+        pull = {}                               # value producer -> nodes to emit before it
+        for c in order:
+            if not isinstance(c.op, (AdvancedIncSubtensor, AdvancedIncSubtensor1)) or len(c.inputs) != 3:
+                continue
+            base, v = c.inputs[:2]
+            prod = v.owner
+            if prod is None or not isinstance(prod.op, Elemwise) or base.owner is None:
+                continue
+            anc = [a.owner for a in ancestors([base]) if a.owner is not None]
+            if prod in anc:
+                continue
+            late = sorted({a for a in anc if pos[a] > pos[prod]}, key=pos.get)
+            if late:
+                pull.setdefault(prod, []).extend(late)
+        if not pull:
+            return order
+        out, seen = [], set()
+        for n in order:
+            for a in pull.get(n, []):
+                if a not in seen:
+                    seen.add(a)
+                    out.append(a)
+            if n not in seen:
+                seen.add(n)
+                out.append(n)
+        return out
+
+    def _row_scatter_consumer(self, node):
+        """(target Buf, idx Buf) when ``node``'s only use is ``inc_subtensor(base[idx], node)``
+        over rows (idx 1-D non-negative constant on dim 0, value shaped like the selected rows).
+
+        The base is copied to a fresh buffer and each SIMD chunk of the Elemwise result is
+        added straight into its row, so the N-d value is never stored. Phase 14.
+        """
+        if node.outputs[0] not in self.fg.clients:
+            return None                       # e.g. a Scan inner-graph node: outer-graph fusions only
+        if len(node.outputs) != 1:
+            return None
+        o = node.outputs[0]
+        if o.type.ndim < 2 or o.type.dtype != "float64" or _is_output(self.fg, o):
+            return None
+        cl = self.fg.clients[o]
+        if len(cl) != 1 or isinstance(cl[0][0], str) or cl[0][1] != 1:
+            return None
+        c = cl[0][0]
+        if not isinstance(c.op, (AdvancedIncSubtensor, AdvancedIncSubtensor1)) or c.op.set_instead_of_inc \
+                or len(c.inputs) != 3 or c in self.plans:
+            return None
+        base, _, idx = c.inputs
+        if getattr(c.op, "idx_list", None) not in (None, (0,)) and not str(getattr(c.op, "idx_list", "")) == "(0,)":
+            return None
+        if not (isinstance(idx, Constant) and idx.type.ndim == 1 and idx.type.dtype.startswith(("int", "uint"))):
+            return None
+        d = np.asarray(idx.data)
+        if d.size == 0 or d.min() < 0:
+            return None
+        if base.type.ndim != o.type.ndim or base.type.shape[1:] != o.type.shape[1:] \
+                or any(v is None for v in base.type.shape) or base.type.dtype != "float64":
+            return None
+        if base not in self.vals and not isinstance(base, Constant):
+            return None                       # base not computed yet at this point of the order
+        self.ensure(base)
+        bv = self.vals[base]
+        if isinstance(bv, RowGather):
+            bv = self.vals[base] = self.materialize_rows(bv)
+        shape = [str(v) for v in base.type.shape]
+        ptr = self.alloc("float64", shape)
+        out = Buf(ptr, "float64", shape, self.c_strides(shape))
+        self.copy_into(out, bv, shape)
+        self.ensure(idx)
+        self.vals[c.outputs[0]] = out
+        self.done.add(c)
+        return out, self.vals[idx]
+
+    def _row_sum_consumer(self, node):
+        """(sum node, ptr, Buf) when ``node``'s only use is a Sum over its last axis, else None.
+
+        The row sums are accumulated in the Elemwise loop itself, so the N-d Elemwise result
+        (e.g. U[i] * V[j] in matrix factorization) is never written to memory. Phase 14.
+        """
+        if node.outputs[0] not in self.fg.clients:
+            return None                       # e.g. a Scan inner-graph node: outer-graph fusions only
+        if len(node.outputs) != 1:
+            return None
+        o = node.outputs[0]
+        nd_ = o.type.ndim
+        if nd_ < 2 or o.type.dtype != "float64" or _is_output(self.fg, o):
+            return None
+        cl = _clients(self.fg, o)
+        if len(cl) != 1:
+            return None
+        c = cl[0]
+        if isinstance(c, str) or not isinstance(c.op, Sum) or c in self.plans:
+            return None
+        ax = c.op.axis
+        if ax is None or tuple(a % nd_ for a in ax) != (nd_ - 1,) or c.outputs[0].type.dtype != "float64":
+            return None
+        shape = []
+        for d in range(nd_ - 1):
+            e = str(o.type.shape[d]) if o.type.shape[d] is not None else None
+            if e is None:
+                return None
+            shape.append(e)
+        ptr = self.alloc("float64", shape)
+        b = Buf(ptr, "float64", shape, self.c_strides(shape))
+        self.vals[c.outputs[0]] = b
+        self.done.add(c)
+        return c, ptr, b
 
     # ------------------------------------------------------------ other ops
     def reduce_sum(self, node):
