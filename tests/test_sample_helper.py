@@ -51,3 +51,31 @@ def test_target_accept_is_passed_to_the_sampler():
     assert (get(lo), get(hi)) == (0.6, 0.99)
     # a higher target gives a smaller adapted step, so more leapfrog steps per draw
     assert sum(hi["chains"][0]["n_steps"]) > sum(lo["chains"][0]["n_steps"])
+
+
+@pytest.mark.skipif(not HAVE, reason="build sampler: pixi run build-sampler")
+def test_transformed_value_without_static_shape():
+    """HalfStudentT(dims=...) has a log value var of type shape (None,) even with frozen dims;
+    its shape comes from the initial point (the horseshoe regression in pymc_overview)."""
+    sys.path.insert(0, str(ROOT / "bench" / "posteriordb"))
+    import sweep
+    from pymc.model.transform.optimization import freeze_dims_and_data
+    from pytensor_mojo.ndlinker import compile_model_capi, value_shapes
+    rng = np.random.default_rng(2)
+    X, y = rng.normal(size=(40, 3)), rng.normal(size=40)
+    with pm.Model(coords={"p": ["a", "b", "c"]}) as m:
+        lam = pm.HalfStudentT("lam", 5, dims="p")
+        z = pm.Normal("z", 0.0, 1.0, dims="p")
+        s = pm.HalfNormal("s", 2.0)
+        pm.Normal("y", pm.math.dot(X, z * lam), s, observed=y)
+    fm = freeze_dims_and_data(m)
+    assert any(None in v.type.shape for v in fm.value_vars)
+    shapes = dict(zip([v.name for v in fm.value_vars], value_shapes(fm)))
+    assert shapes == {"lam_log__": (3,), "z": (3,), "s_log__": ()}
+    so, data, dim, _ = compile_model_capi(fm, "pm_horseshoe3")
+    assert dim == 7
+    chk = sweep.check_vs_pymc(fm, so, "pm_horseshoe3", data, dim)
+    assert chk["match"] and chk["n_finite"] == 20, chk
+    idata = sample(fm, chains=2, tune=200, draws=100, seed=1)
+    assert idata["posterior"]["lam"].shape == (2, 100, 3)
+    assert (idata["posterior"]["lam"].values > 0).all()

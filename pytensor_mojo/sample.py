@@ -17,7 +17,7 @@ import tempfile
 
 import numpy as np
 
-from .ndlinker import compile_model_capi
+from .ndlinker import compile_model_capi, value_shapes
 
 __all__ = ["sample", "find_sampler", "raw_to_datatree", "initial_point"]
 
@@ -142,8 +142,8 @@ def raw_to_datatree(model, raw):
     outs = [o for o in model.unobserved_value_vars if not o.name.endswith("__")]
     names = [o.name for o in outs]
     f = pytensor.function(vv, outs, on_unused_input="ignore")
-    sizes = [int(np.prod(v.type.shape)) if v.ndim else 1 for v in vv]
-    shapes = [tuple(v.type.shape) for v in vv]
+    shapes = value_shapes(model)
+    sizes = [int(np.prod(s)) if s else 1 for s in shapes]
     nc, nd = U.shape[:2]
     acc = {n: [] for n in names}
     for c in range(nc):
