@@ -88,13 +88,37 @@ MOJO_ND = Mode(MojoNDLinker(), QUERY)
 
 
 # ----------------------------------------------------------- sampler path
+def value_shapes(model):
+    """Static shape of every value variable, in ``model.value_vars`` order.
+
+    A transformed value variable can lose the static shape of its random variable (for
+    example ``HalfStudentT(..., dims=...)`` gives a log value of type shape ``(None,)`` even
+    when the dims are fixed). Such shapes are taken from the model's initial point, which
+    PyMC computes from the same graph. Raises ``NotImplementedError`` when that is not
+    possible either.
+    """
+    vv = model.value_vars
+    shapes = [tuple(v.type.shape) for v in vv]
+    if any(d is None for s in shapes for d in s):
+        try:
+            ip = model.initial_point()
+        except Exception as e:      # noqa: BLE001 (any failure means: no static shape)
+            raise NotImplementedError(f"value vars need static shapes ({type(e).__name__}: {e})") from e
+        shapes = [s if all(d is not None for d in s) else tuple(np.shape(ip[v.name])) for v, s in zip(vv, shapes)]
+        for v, s in zip(vv, shapes):
+            if len(s) != v.ndim:
+                raise NotImplementedError(f"value var {v.name} needs a static shape")
+    return [tuple(int(d) for d in s) for s in shapes]
+
+
 def flat_logp_grad(model):
     """Build logp and its gradient over one flat unconstrained vector.
 
     Parameters
     ----------
     model : pymc.Model
-        Model whose value variables all have static shapes.
+        Model whose value variables have static shapes, or shapes its initial point fixes
+        (see ``value_shapes``).
 
     Returns
     -------
@@ -108,14 +132,13 @@ def flat_logp_grad(model):
         Length of ``q``.
     """
     vv = model.value_vars
-    sizes = [int(np.prod(v.type.shape)) if v.ndim else 1 for v in vv]
-    if any(s is None for v in vv for s in v.type.shape):
-        raise NotImplementedError("value vars need static shapes")
+    shapes = value_shapes(model)
+    sizes = [int(np.prod(s)) if s else 1 for s in shapes]
     dim = int(sum(sizes))
     q = pt.dvector("q", shape=(dim,))
     parts, i = [], 0
-    for v, n in zip(vv, sizes):
-        parts.append(q[i] if v.ndim == 0 else q[i:i + n].reshape(v.type.shape))
+    for v, n, shp in zip(vv, sizes, shapes):
+        parts.append(q[i] if v.ndim == 0 else q[i:i + n].reshape(shp))
         i += n
     lp = model.logp(jacobian=True)
     outs = graph_replace([lp, *pt.grad(lp, vv)], dict(zip(vv, parts)), strict=False)

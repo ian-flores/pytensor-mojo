@@ -39,3 +39,13 @@ def test_home_page_example_runs():
 def test_readme_results_table_matches_generated():
     table = (ROOT / "docs" / "_generated" / "results_home.md").read_text()
     assert table in (ROOT / "README.md").read_text(), "README results table is stale: copy docs/_generated/results_home.md"
+
+
+def test_gallery_census_tables_match_records():
+    """docs/_generated/gallery_census_*.md are regenerated from bench/gallery_census.jsonl
+    (``pixi run -e gallery python bench/gallery/harness.py --census --table-only``)."""
+    import json
+    sys.path.insert(0, str(ROOT / "bench" / "gallery"))
+    import census
+    recs = [json.loads(ln) for ln in census.SLIM.read_text().splitlines() if ln.strip()]
+    assert census.stale(recs) == [], "gallery census tables are stale"

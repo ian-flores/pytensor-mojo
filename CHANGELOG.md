@@ -40,6 +40,11 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   NumPyro and BlackJAX with the notebook's settings, checks logp/dlogp and posteriors, and
   writes JSON-lines records. Separate `gallery` pixi environment for the notebooks' packages.
 - `pytensor_mojo.sample(..., target_accept=)` and `mojo-nuts --target-accept`.
+- Gallery census (`harness.py --census`, `bench/gallery/census.py`). Every pymc-examples
+  notebook and the PyMC docs core notebooks are run with the baselines only, and each gets a
+  measured tier and a failure class. The census also gives the missing-op ranking and the
+  Phase 3 time budget. The per-notebook tables are generated into the new
+  "PyMC gallery census" docs page.
 - Fusion through broadcast dims (`pytensor_mojo/fusion_rewrites.py`). Elemwise nodes on
   `(n, 1)` operands, which PyTensor produces after an ExpandDims, are rewritten to 1-D and
   re-fused, so `X^T ((y - mu) / sigma^2)` and `X @ (sqrt(spd) * z)` join the data loop. Kernel
@@ -104,6 +109,10 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   cast, and the Mojo build failed.
 - `missing_ops()` reported `All` over some axes, and gather / scatter with an N-d source or
   several index arrays, as supported, although code generation raised.
+- A transformed value variable without a static type shape, such as the log value of
+  `HalfStudentT(..., dims=...)`, no longer stops compilation. Its shape is taken from the
+  model's initial point (`ndlinker.value_shapes`). Found by the gallery census on
+  `pymc_overview`.
 - A fused column-dot no longer emits an unbounded number of accumulators (cap at 64).
 - A length-1 view such as `q[1:]` feeding a fused loop was read with stride 1 instead of
   being broadcast, which gave wrong logp and gradients silently (found by the posteriordb
