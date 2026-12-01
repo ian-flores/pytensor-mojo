@@ -6,6 +6,15 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Added
 
+- Fused gathers and scatters:
+  - advanced indexing with constant index arrays on every dim becomes a 1-D gather or
+    scatter-add on a flattened view;
+  - row gathers `x[idx]` are read in place by Elemwise loops;
+  - an N-d Elemwise used only by a sum over its last axis, or only as a row
+    `inc_subtensor` value, runs in one loop with that consumer.
+
+  The gallery's probabilistic_matrix_factorization kernel is 3.9x faster (2.7x faster than
+  numba), and GLM-discrete-choice goes from 0.79x to 0.92x of numba.
 - Advanced indexing with several index arrays of any rank, 0-d included, broadcast together
   as in NumPy, for get, set and inc (`W[i[:, None], i[None, :]]`, `x[idx, k]`,
   `X[i, :, j]`). `all` over some axes. The gallery's MOGP-Coregion-Hadamard, CFA_SEM and
@@ -102,6 +111,8 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Fixed
 
+- An index constant shared with a Reshape shape constant was packed as float64, and the
+  Mojo build failed.
 - A bool-mask index such as `x[x > 0]` went to the 1-D gather, which read the mask as integer
   indices and returned a wrong result silently. It is now reported by `missing_ops()` and
   raises.

@@ -1804,6 +1804,85 @@ Every gradient of a gather is a scatter with the same index arrays.
 
 ---
 
+# Phase 14: fused gathers and scatters
+
+Phase 13 left GLM-discrete-choice (call 3) at 0.79x numba and PMF at 0.84x, because every
+gather and scatter was a separate scalar loop. These are the measurements, from compiling
+the pickled logp + gradient graphs directly (min of 3 kernel timings, load average 5-12;
+each change was checked against the C backend before being timed):
+
+| step | GLM-discrete-choice | PMF |
+|---|---:|---:|
+| start (main) | 276 us | 3645 us |
+| constant multi-index -> 1-D (`flatten_const_index`) | 246 | - |
+| lazy row gather | - | 2769 |
+| Elemwise + row sum in one loop | 238 | 2159 |
+| Elemwise + row scatter-add in one loop | 228 | 953 |
+
+Final kernels against numba in the same run: PMF 937 us against 2562 us (2.7x faster, was
+0.84x); GLM-discrete-choice 231 us against 211 us (0.92x, was 0.79x). factor_analysis is
+8.8 / 9.7 us and CFA_SEM 15.4 / 24.3 us. All four still match PyMC at 1e-10 (PMF dlogp
+1.7e-13). These are single runs on a shared machine.
+
+## 1. What changed
+
+- **`fusion_rewrites.flatten_const_index`.** Advanced indexing that integer-indexes every
+  dim with constant arrays (`x[idx, k]`, `P[r, c]`) becomes a 1-D gather or scatter-add on
+  `x.reshape(-1)`. The flat index is computed at compile time with `ravel_multi_index`, after
+  wrapping negative indices. The reshape is a view (Phase 12), and the fused planner then
+  treats the gather like any other 1-D gather.
+- **Lazy row gathers (`RowGather`).** `x[idx]` over rows with a non-negative constant index
+  is no longer copied out. N-d Elemwise loops read row `idx[j]` of the source in place, with
+  contiguous SIMD loads inside the row. Any other consumer gets a copy, made once.
+- **Elemwise -> `Sum` over the last axis in one loop.** When an N-d Elemwise result is used
+  only by a sum over its last axis, the row sums accumulate in a SIMD register and the N-d
+  result is never written. In PMF this is `(U[i] * V[j]).sum(-1)`.
+- **Elemwise -> row scatter-add in one loop.** When an N-d Elemwise result is used only as
+  the value of `inc_subtensor(base[idx], value)` over rows, each SIMD chunk is added
+  straight into row `idx[j]` of a copy of the base. A stable reorder emits the base's pending
+  ancestors before the value's producer when the base does not depend on it; otherwise the
+  base would be produced too late in PMF's gradient.
+- **Fix:** a flat index constant that MergeOptimizer shared with a Reshape shape constant
+  was packed as float64. A Reshape's shape input now counts as an integer use.
+
+## 2. Tried and reverted
+
+GLM's remaining cost is a per-row softmax over 4 alternatives on `(3156, 4)` arrays. The
+N-d Elemwise loops vectorize along the last axis, so with W = 8 they ran in the scalar tail.
+Switching the SIMD axis to the long one (strided loads, lane-wise stores) made those loops
+W-wide, but the kernel did not get faster (231 against 228 us), so the change was reverted.
+The time goes to the number of separate passes over 3156 x 4 values: about 36 scalar
+reductions, joins and copies. Closing the last 8% against numba needs N-d loop fusion:
+2-D Elemwise chains, axis reductions and joins planned together, as the 1-D planner does.
+
+## 3. Tests
+
+`tests/test_fused_index.py` compares values and gradients with the C backend at rtol 1e-12:
+
+- a PMF-shaped model with repeated rows, whose gradient goes through both fusions;
+- row gathers that are read in place by one consumer and copied for others;
+- a fused row sum, plus an unfused one (shared Elemwise) and a 3-D one;
+- a scatter whose base comes later in the order, and a `set_subtensor` that is never fused;
+- `flatten_const_index` leaving only 1-D indexing.
+
+All 28 posteriordb models still compile and match PyMC. The first run of that check found
+the new consumer checks failing inside Scan bodies (`hmm_example`); they now apply to
+outer-graph nodes only. The full suite found a second gap
+(`test_linalg::test_advanced_indexing_nd`): a row gather that is itself a graph output (or a
+Scan step output) reached the output copy while still lazy. Both places now materialize it,
+and `tests/test_fused_index.py` covers them.
+
+## NOT done in Phase 14
+
+- N-d loop fusion (planning 2-D Elemwise chains, axis reductions and joins together). That
+  is what GLM-discrete-choice needs.
+- Row gathers with negative or runtime indices, and gathers along dims other than 0, are
+  still copied. Scatters with `set` semantics are not fused.
+- No sampling runs and no multi-rep benchmarks: the quiet-machine run comes after the
+  census.
+
+---
+
 # Caveats across all phases
 
 - Phase 3 samples generated code for two models only (eight schools, HLR); see the Phase 3

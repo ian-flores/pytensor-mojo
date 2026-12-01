@@ -15,7 +15,7 @@
 | `Subtensor` | view, constant integer index or slice (step 1; other constant steps when the dim length is known at codegen) |
 | `Sum` | all axes or given axes; fused as a SIMD accumulator when it consumes a 1-D loop |
 | `TensorFromScalar` | view |
-| `AdvancedSubtensor / AdvancedIncSubtensor (N-d)` | int index arrays of any rank (0-d included) broadcast together, consecutive or separated by full slices (NumPy placement); get, set and inc, duplicates accumulate (`ndcodegen_ext`) |
+| `AdvancedSubtensor / AdvancedIncSubtensor (N-d)` | int index arrays of any rank (0-d included) broadcast together, consecutive or separated by full slices (NumPy placement); get, set and inc, duplicates accumulate; constant indices on every dim become a fused 1-D gather, row gathers x[idx] are read in place and row scatter-adds fuse with their Elemwise producer (`ndcodegen_ext`, `fusion_rewrites`) |
 | `All (N-d)` | AND over a materialized bool array of ndim >= 2 (`ndcodegen_ext`) |
 | `AllocDiag` | zero matrix with a 1-D diagonal, any offset (`ndcodegen_ext`) |
 | `AllocEmpty` | zero-filled workspace (`ndcodegen_ext`) |
