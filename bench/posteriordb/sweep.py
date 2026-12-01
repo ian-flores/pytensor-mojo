@@ -102,29 +102,47 @@ def check_vs_pymc(model, so, sym, data, dim, n_points=20, seed=42, rtol=RTOL, re
     scales = np.repeat([0.1, 0.3, 0.6, 1.0], n_points // 4)
     worst_lp = worst_g = 0.0
     ok = True
-    n_finite = 0
+    n_finite = n_nonfinite_grad = 0
+    why = []        # first reasons for a mismatch, for the record
     for s in scales:
         x = rv.data + rng.normal(scale=s, size=dim)
         pt = DictToArrayBijection.rmap(RaveledVars(x, rv.point_map_info))
         rc, lp, g = cm(x)
         lp_ref, g_ref = float(lpf(pt)), np.asarray(dlf(pt))
         if not np.isfinite(lp_ref):
-            ok &= (rc != 0) or not np.isfinite(lp)
+            if not ((rc != 0) or not np.isfinite(lp)):
+                ok = False
+                why.append(f"scale {s}: PyMC logp {lp_ref}, ours finite {lp}")
             continue
         n_finite += 1
         if rc != 0:
             ok = False
+            why.append(f"scale {s}: status {rc} where PyMC logp is finite")
             continue
         e_lp = abs(lp - lp_ref) / max(abs(lp_ref), 1e-300)
-        scale = max(1.0, float(np.max(np.abs(g_ref))))
+        # Gradient entries that are NaN or inf in PyMC's own dlogp (for example an HSGP
+        # spectral density that underflows far from the initial point) must be non-finite
+        # in the same coordinates, with the same value; the rest are compared as usual.
+        fin = np.isfinite(g_ref)
+        same_nonfinite = bool(np.array_equal(fin, np.isfinite(g))
+                              and np.array_equal(g[~fin], g_ref[~fin], equal_nan=True))
+        if not fin.all():
+            n_nonfinite_grad += 1
+        scale = max(1.0, float(np.max(np.abs(g_ref[fin])))) if fin.any() else 1.0
         # relative error per coordinate, floored at 1e-3 of the largest gradient entry
-        e_g = float(np.max(np.abs(g - g_ref) / np.maximum(np.abs(g_ref), 1e-3 * scale)))
+        e_g = float(np.max(np.abs(g[fin] - g_ref[fin]) / np.maximum(np.abs(g_ref[fin]), 1e-3 * scale))) \
+            if fin.any() else 0.0
         # same criterion as tests/test_phase4_models.py
-        g_ok = np.allclose(g, g_ref, rtol=rtol, atol=10 * rtol * scale)   # 1e-9 * scale at RTOL
+        g_ok = same_nonfinite and np.allclose(g[fin], g_ref[fin], rtol=rtol, atol=10 * rtol * scale)  # 1e-9 * scale
         worst_lp, worst_g = max(worst_lp, e_lp), max(worst_g, e_g if np.isfinite(e_g) else 0.0)
-        ok &= bool(e_lp <= rtol and g_ok)
+        if not (e_lp <= rtol and g_ok):
+            ok = False
+            bad = np.flatnonzero(~np.isclose(g, g_ref, rtol=rtol, atol=10 * rtol * scale, equal_nan=True))
+            why.append(f"scale {s}: logp rel err {e_lp:.2e}, gradient coords {bad[:5].tolist()}"
+                       + ("" if same_nonfinite else " (non-finite entries differ)"))
     return dict(match=bool(ok and n_finite > 0), n_points=len(scales), n_finite=n_finite, rtol=rtol,
-                max_rel_err_logp=worst_lp, max_rel_err_grad=worst_g)
+                max_rel_err_logp=worst_lp, max_rel_err_grad=worst_g, n_nonfinite_grad=n_nonfinite_grad,
+                mismatch=why[:3])
 
 
 def _summ(post: dict) -> dict:
