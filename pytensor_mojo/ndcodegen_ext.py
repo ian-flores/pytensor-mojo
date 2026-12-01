@@ -72,13 +72,14 @@ TENSOR_NOTES = {
     "AllocEmpty": "zero-filled workspace (`ndcodegen_ext`)",
     "SpecifyShape": "no-op view (`ndcodegen_ext`)",
     "CAReduce[Maximum/Minimum]": "max / min over all or some axes (`ndcodegen_ext`)",
+    "CAReduce[AND] (some axes)": "all() over some axes, as a packed 0/1 buffer (`ndcodegen_ext`)",
     "CAReduce[Mul/MulWithoutZeros]": "prod over all or some axes; the zero-skipping product of Prod's gradient (`ndcodegen_ext`)",
     "All (N-d)": "AND over a materialized bool array of ndim >= 2 (`ndcodegen_ext`)",
     "Cholesky": "unblocked left-looking Cholesky, lower or upper; NaN factor when not positive definite, as PyTensor (`ndcodegen_ext`)",
     "SolveTriangular": "forward / back substitution, lower or upper, unit diagonal, 1 or 2-D `b`; NaN on a zero pivot (`ndcodegen_ext`)",
     "ExtractDiag": "strided view, any offset and axis pair (`ndcodegen_ext`)",
     "AllocDiag": "zero matrix with a 1-D diagonal, any offset (`ndcodegen_ext`)",
-    "AdvancedSubtensor / AdvancedIncSubtensor (N-d)": "1-D int index arrays on consecutive dims, full slices elsewhere; get, set and inc (`ndcodegen_ext`)",
+    "AdvancedSubtensor / AdvancedIncSubtensor (N-d)": "int index arrays of any rank (0-d included) broadcast together, consecutive or separated by full slices (NumPy placement); get, set and inc, duplicates accumulate (`ndcodegen_ext`)",
     "OpFromGraph": "inlined when every inner op is supported (`ndcodegen_ext`)",
     "DeepCopyOp": "view (`ndcodegen_ext`)",
 }
@@ -173,7 +174,8 @@ def claims(node) -> bool:
         return node.inputs[0].type.dtype == "float64"
     if isinstance(op, CAReduce) and isinstance(op.scalar_op, ps.AND):
         x = node.inputs[0]
-        return x.type.ndim >= 2 and (op.axis is None or len(op.axis) == x.type.ndim)
+        partial = op.axis is not None and len(op.axis) < x.type.ndim
+        return partial or (x.type.ndim >= 2 and (op.axis is None or len(op.axis) == x.type.ndim))
     return False
 
 
@@ -431,6 +433,9 @@ def _reduce_all_nd(cg, node):
     nd = _nd()
     (x,), (o,) = node.inputs, node.outputs
     val = cg.vals[x]
+    axis = node.op.axis
+    if axis is not None and len(axis) < x.type.ndim:
+        return _reduce_all_axes(cg, node, val)
     if not isinstance(val, nd.Buf):
         cg.vals[o] = val if isinstance(val, nd.Scal) else val.scal
         return
@@ -443,6 +448,34 @@ def _reduce_all_nd(cg, node):
     r = cg.fresh("s")
     cg.emit(f"var {r} = SIMD[DType.bool, 1]({s})")
     cg.vals[o] = nd.Scal(r, "bool")
+
+
+def _reduce_all_axes(cg, node, val):
+    """``all`` over some axes (Phase 13): a packed bool (0/1 float64) buffer of the kept dims."""
+    nd = _nd()
+    (x,), (o,) = node.inputs, node.outputs
+    ndim = x.type.ndim
+    axes = tuple(a % ndim for a in node.op.axis)
+    keep = [d for d in range(ndim) if d not in axes]
+    if isinstance(val, nd.Scal):
+        cg.vals[o] = nd.Bcast(val, len(keep))
+        return
+    if isinstance(val, nd.Bcast):
+        cg.vals[o] = nd.Bcast(val.scal, len(keep))
+        return
+    if not isinstance(val, nd.Buf):
+        raise NotImplementedError("ndcodegen_ext: all over some axes of a fused value")
+    oshape = [_sdim(x, val, d) for d in keep]
+    ptr = cg.alloc("float64", oshape)
+    ob = nd.Buf(ptr, "float64", oshape, cg.c_strides(oshape), mask=True)
+    li = _loop(cg, oshape)
+    cg.emit(f"{ptr}[unsafe_offset={ob.index(li)}] = 1.0")
+    cg.ind -= len(oshape)
+    li = _loop(cg, [_sdim(x, val, d) for d in range(ndim)])
+    cg.emit(f"if not Bool({cg.scalar_of(val, li)}):")
+    cg.emit(f"    {ptr}[unsafe_offset={ob.index([li[d] for d in keep])}] = 0.0")
+    cg.ind -= ndim
+    cg.vals[o] = ob
 
 
 # ------------------------------------------------------------------ linear algebra
@@ -637,10 +670,11 @@ def _alloc_diag(cg, node):
 
 # ------------------------------------------------------------------ advanced indexing (N-d)
 def _adv_parse(node, inc):
-    """``(x, entries, p, k)`` for ``x[entries]``, or None when unsupported.
+    """``(x, entries)`` for ``x[entries]``, or None when unsupported.
 
-    Entries are None (a full slice) or 1-D integer index variables; the k index arrays sit
-    on consecutive dims starting at p, so the result has the index dim at position p.
+    Entries (one per dim of x) are None (a full slice) or integer index variables of any rank,
+    0-d included. Several index arrays broadcast together (NumPy rules). Phase 13 generalized
+    this from 1-D index arrays on consecutive dims.
     """
     op = node.op
     x = node.inputs[0]
@@ -653,31 +687,64 @@ def _adv_parse(node, inc):
             if any(b is not None for b in (it.start, it.stop, it.step)):
                 return None
             ents.append(None)
-        elif getattr(it, "type", None) is not None and it.type.ndim == 1 \
-                and it.type.dtype.startswith(("int", "uint")):
+        elif getattr(it, "type", None) is not None and it.type.dtype.startswith(("int", "uint")):
             ents.append(it)
         else:
             return None
     if len(ents) > x.type.ndim:
         return None
     ents += [None] * (x.type.ndim - len(ents))
-    pos = [d for d, e in enumerate(ents) if e is not None]
-    if not pos or pos != list(range(pos[0], pos[0] + len(pos))):
+    if not any(e is not None for e in ents):
         return None
-    return x, ents, pos[0], len(pos)
+    return x, ents
+
+
+def _adv_layout(x, ents):
+    """``(B, first)``: the static broadcast shape of the index arrays (None if not static) and
+    where it goes in the result (the first index dim when the arrays are consecutive, else 0)."""
+    arrs = [e for e in ents if e is not None]
+    pos = [d for d, e in enumerate(ents) if e is not None]
+    consecutive = pos == list(range(pos[0], pos[0] + len(pos)))
+    nb = max(e.type.ndim for e in arrs)
+    B = []
+    for j in range(nb):
+        ext = set()
+        for e in arrs:
+            jj = j - (nb - e.type.ndim)
+            if jj >= 0:
+                ext.add(e.type.shape[jj])
+        if None in ext:
+            return None, None
+        ext.discard(1)
+        if len(ext) > 1:
+            return None, None
+        B.append(ext.pop() if ext else 1)
+    return B, (pos[0] if consecutive else 0)
 
 
 def _adv_claims(node, inc):
     r = _adv_parse(node, inc)
     if r is None:
         return False
-    x, ents, p, k = r
+    x, ents = r
     if x.type.dtype != "float64" or node.outputs[0].type.dtype != "float64":
         return False
-    simple = x.type.ndim == 1 and k == 1    # 1-D gather / scatter-add stay in ndcodegen (fused)
-    if inc:
+    arrs = [e for e in ents if e is not None]
+    if all(e.type.ndim == 1 for e in arrs) and _consecutive(ents):
+        ok = True                              # 1-D arrays: lengths may be runtime (as before)
+    else:
+        ok = _adv_layout(x, ents)[0] is not None
+    if not ok:
+        return False
+    simple = x.type.ndim == 1 and len(arrs) == 1 and arrs[0].type.ndim == 1
+    if inc:                                    # 1-D gather / scatter-add stay in ndcodegen (fused)
         return node.op.set_instead_of_inc or not simple
     return not simple
+
+
+def _consecutive(ents):
+    pos = [d for d, e in enumerate(ents) if e is not None]
+    return pos == list(range(pos[0], pos[0] + len(pos)))
 
 
 def _nonneg_const(v):
@@ -690,15 +757,30 @@ def _nonneg_const(v):
 def _advanced(cg, node):
     nd = _nd()
     inc = isinstance(node.op, (AdvancedIncSubtensor, AdvancedIncSubtensor1))
-    x, ents, p, k = _adv_parse(node, inc)
+    x, ents = _adv_parse(node, inc)
     X = _materialize(cg, x)
     arrs = [e for e in ents if e is not None]
     Is = [cg.vals[e] for e in arrs]
-    L = next((str(e.type.shape[0]) for e in arrs if e.type.shape[0] not in (None, 1)), None)
-    if L is None:
-        L = next((I.shape[0] for e, I in zip(arrs, Is) if e.type.shape[0] != 1), "1")
     xs = [_sdim(x, X, d) for d in range(x.type.ndim)]
-    vshape = xs[:p] + [L] + xs[p + k:]
+    if all(e.type.ndim == 1 for e in arrs) and _consecutive(ents):
+        L = next((str(e.type.shape[0]) for e in arrs if e.type.shape[0] not in (None, 1)), None)
+        if L is None:
+            L = next((I.shape[0] for e, I in zip(arrs, Is) if e.type.shape[0] != 1), "1")
+        B, first = [L], ents.index(arrs[0])
+    else:
+        Bs, first = _adv_layout(x, ents)
+        B = [str(b) for b in Bs]
+    slice_dims = [d for d, e in enumerate(ents) if e is None]
+    if first == ents.index(arrs[0]) and _consecutive(ents):
+        p = first
+        vshape = xs[:p] + B + xs[p + len(arrs):]
+        rest_dims = list(range(p)) + list(range(p + len(arrs), len(ents)))
+        rest_pos = list(range(p)) + list(range(p + len(B), len(vshape)))
+    else:                                      # separated index arrays: broadcast dims first
+        vshape = B + [xs[d] for d in slice_dims]
+        rest_dims = slice_dims
+        rest_pos = list(range(len(B), len(vshape)))
+    bpos = [i for i in range(len(vshape)) if i not in rest_pos]
     if inc:
         ptr = cg.alloc("float64", xs)
         out = nd.Buf(ptr, "float64", xs, cg.c_strides(xs))
@@ -709,15 +791,22 @@ def _advanced(cg, node):
         ptr = cg.alloc("float64", vshape)
         out = nd.Buf(ptr, "float64", vshape, cg.c_strides(vshape))
     li = _loop(cg, vshape)
-    qs = []
-    for e, I, d in zip(arrs, Is, range(p, p + k)):
+    full = [None] * len(ents)
+    for d, i in zip(rest_dims, rest_pos):
+        full[d] = li[i]
+    bl = [li[i] for i in bpos]                 # loop indices over the broadcast shape B
+    for d, e, I in zip([d for d, e in enumerate(ents) if e is not None], arrs, Is):
         q = cg.fresh("q")
-        cg.emit(f"var {q} = Int({cg.scalar_of(I, [li[p]])})")
+        if e.type.ndim == 0 or not isinstance(I, nd.Buf):
+            cg.emit(f"var {q} = Int({cg.scalar_of(I)})")
+        else:
+            own = bl[len(bl) - e.type.ndim:]
+            use = ["0" if e.type.shape[j] == 1 else own[j] for j in range(e.type.ndim)]
+            cg.emit(f"var {q} = Int({cg.scalar_of(I, use)})")
         if not _nonneg_const(e):
             cg.emit(f"if {q} < 0:")
             cg.emit(f"    {q} += {xs[d]}")
-        qs.append(q)
-    full = li[:p] + qs + li[p + 1:]
+        full[d] = q
     if inc:
         y = node.inputs[1]
         opr = "=" if node.op.set_instead_of_inc else "+="

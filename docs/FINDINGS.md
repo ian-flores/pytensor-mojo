@@ -1727,6 +1727,83 @@ paths, and the Mojo build failed. Both paths now add 0/1.
 
 ---
 
+# Phase 13: advanced indexing with several index arrays, and all() over some axes
+
+Phase 12 showed four gallery notebooks blocked by two ops that `missing_ops` used to hide:
+advanced indexing with several index arrays, and `all` over some axes.
+
+## 1. Implementation (`pytensor_mojo/ndcodegen_ext.py`)
+
+**Advanced indexing.** Index arrays may now have any rank, 0-d (a scalar index, e.g. a
+constant `k` in `x[idx, k]`) included. They broadcast together into a static shape `B` with
+NumPy's rules, and `B` goes where NumPy puts it:
+
+- When the index arrays sit on consecutive dims, `B` replaces those dims.
+- When full slices separate them (`X[i, :, j]`), `B` comes first.
+
+One loop nest runs over the result shape. Each index array is read at its broadcast position,
+with negative indices wrapped unless the array is a non-negative constant. Inc accumulates
+duplicates in loop order, as `np.add.at` does, which is what the gradient of a gather needs.
+Set is last-write-wins. Cases with all-1-D index arrays keep the earlier path, including
+runtime lengths, and a plain 1-D gather still goes to the fused core path.
+
+**`all` over some axes.** The result is a packed bool (0/1 float64) buffer of the kept dims,
+filled with 1 and cleared wherever an element is false.
+
+**A silent wrong result fixed.** A bool-mask index `x[x > 0]` has one 1-D index input, so it
+went to the core 1-D gather. That gather read the mask as integer indices and returned
+`-6.0` where the answer is `9.5`, and `missing_ops` reported nothing. The core gather and
+scatter now require an integer index, and `missing_ops` reports
+`AdvancedSubtensor[bool mask]`.
+
+## 2. Gallery notebooks
+
+The models were rebuilt as in Phase 12, from this checkout's own pinned pymc-examples
+(`gallery-fetch`) and the gallery environment.
+
+| notebook (call) | dim | now | logp / dlogp rel. err. | kernel us, Mojo / numba |
+|---|---:|---|---|---:|
+| `MOGP-Coregion-Hadamard` (0) | 18 | matches PyMC | 2.9e-14 / 1.9e-11 | not measured |
+| `CFA_SEM` (0) | 587 | matches PyMC | 2.3e-16 / 2.3e-14 | 14.1 / 29.4 |
+| `GLM-discrete-choice_models` (3) | 551 | matches PyMC | 2.6e-15 / 6.9e-15 | 261 / 206 |
+| `occupancy` (0) | 6 | op covered by tests; model not rebuilt | - | - |
+
+The kernel times are single measurements on a shared machine (load average 6-15). For MOGP,
+numba's per-evaluation LAPACK path did not finish its timing loop within 20 minutes. In
+GLM-discrete-choice the multi-array gathers and scatters are unfused scalar loops, which
+cost more than numba's vectorized fancy indexing.
+
+The occupancy model needs `pymc_extras.marginalize`, and this checkout's gallery
+environment does not have `pymc-extras`; installing it was not permitted here. The census
+found this model's blocker as `All{axes=[1, 2]}` on a `(2, 241, 3)` bool array. That exact
+reduction, and axes (0,), (2,) and (0, 2), are tested against the C backend.
+
+## 3. Tests
+
+`tests/test_multi_index.py` compares values and gradients with the C backend at rtol 1e-12.
+Every gradient of a gather is a scatter with the same index arrays.
+
+- the MOGP outer pair `W[i[:, None], i[None, :]]`;
+- `x[idx, k]` with a constant k and with a symbolic k, and negative indices;
+- row / column pairs `(n, 4)[(n, 1), (n, 1)]`, and repeated pairs into a 2 x 2;
+- `X[:, i, j]` and the separated `X[i, :, j]`;
+- `set_subtensor` with two index arrays;
+- `all` over four axis sets;
+- `missing_ops`:
+  - empty for these patterns;
+  - still reporting runtime-shaped rank-2 index arrays and bool masks;
+  - the bool-mask regression, which now raises.
+
+## NOT done in Phase 13
+
+- Fused (SIMD) multi-array gathers and scatters. They are scalar loops, which is why
+  GLM-discrete-choice is slower than numba.
+- A model-level check of occupancy, which needs `pymc-extras` in the gallery environment.
+- Bool-mask indexing; index arrays of rank > 1 with runtime shapes.
+- No sampling runs of these models (logp / dlogp checks only); no multi-rep benchmarks.
+
+---
+
 # Caveats across all phases
 
 - Phase 3 samples generated code for two models only (eight schools, HLR); see the Phase 3

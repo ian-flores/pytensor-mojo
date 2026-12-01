@@ -6,6 +6,10 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Added
 
+- Advanced indexing with several index arrays of any rank, 0-d included, broadcast together
+  as in NumPy, for get, set and inc (`W[i[:, None], i[None, :]]`, `x[idx, k]`,
+  `X[i, :, j]`). `all` over some axes. The gallery's MOGP-Coregion-Hadamard, CFA_SEM and
+  GLM-discrete-choice models now compile and match PyMC.
 - Sampler start from PyMC's initial point plus uniform(-1, 1) jitter, redrawn while logp is
   not finite, as in `pm.sample`'s `jitter+adapt_diag`. `mojo-nuts --init FILE.f64
   [--init-jitter J]`, and `pytensor_mojo.sample(init="jitter+adapt_diag" | "adapt_diag" |
@@ -93,6 +97,9 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Fixed
 
+- A bool-mask index such as `x[x > 0]` went to the 1-D gather, which read the mask as integer
+  indices and returned a wrong result silently. It is now reported by `missing_ops()` and
+  raises.
 - A sum of bool values (e.g. counting zeros) was added to a float64 accumulator without a
   cast, and the Mojo build failed.
 - `missing_ops()` reported `All` over some axes, and gather / scatter with an N-d source or

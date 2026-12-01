@@ -1417,6 +1417,8 @@ class Codegen:
     def gather(self, node):
         src, idx = node.inputs[0], node.inputs[1]
         S, I = self.vals[src], self.vals[idx]
+        if len(node.inputs) != 2 or not idx.type.dtype.startswith(("int", "uint")):
+            raise NotImplementedError(f"MojoND: unsupported op AdvancedSubtensor[{idx.type.dtype} index]")
         if not (isinstance(S, Buf) and S.ndim == 1 and isinstance(I, Buf) and I.ndim == 1):
             raise NotImplementedError("only 1-D gather src[idx]")
         n = I.shape[0]
@@ -1427,6 +1429,8 @@ class Codegen:
         self.vals[node.outputs[0]] = Buf(ptr, "float64", [n], ["1"])
 
     def scatter(self, node):
+        if len(node.inputs) != 3 or not node.inputs[2].type.dtype.startswith(("int", "uint")):
+            raise NotImplementedError("MojoND: unsupported op AdvancedIncSubtensor (bool mask or several indices)")
         base, vals, idx = node.inputs
         B = self.vals[base]
         L = self.shape_of(base)
@@ -1693,6 +1697,13 @@ def missing_ops(fgraph):
             miss_t.add("CAReduce[AND] over some axes")      # only full reductions are emitted
             continue
         if isinstance(op, Sum) or (isinstance(op, CAReduce) and isinstance(op.scalar_op, (ps.Add, ps.AND))):
+            continue
+        # bool masks select a data-dependent number of elements: not supported (the core gather
+        # would read the mask as integer indices)
+        if isinstance(op, (AdvancedSubtensor, AdvancedSubtensor1, AdvancedIncSubtensor, AdvancedIncSubtensor1)) \
+                and any(getattr(i, "type", None) is not None and i.type.dtype == "bool"
+                        for i in node.inputs[(2 if isinstance(op, (AdvancedIncSubtensor, AdvancedIncSubtensor1)) else 1):]):
+            miss_t.add(f"{type(op).__name__}[bool mask]")
             continue
         # the core gather / scatter handle a 1-D source with one 1-D index array; the extension
         # module (checked above) claims its own N-d subset
