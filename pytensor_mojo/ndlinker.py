@@ -140,8 +140,15 @@ def flat_logp_grad(model):
     for v, n, shp in zip(vv, sizes, shapes):
         parts.append(q[i] if v.ndim == 0 else q[i:i + n].reshape(shp))
         i += n
+    from pytensor.graph.rewriting.utils import rewrite_graph
     lp = model.logp(jacobian=True)
-    outs = graph_replace([lp, *pt.grad(lp, vv)], dict(zip(vv, parts)), strict=False)
+    # Stabilize before differentiating, as pm.Model.dlogp does (rewrite_pregrad), so that
+    # log(softmax(x)) becomes log_softmax(x) and its gradient stays finite where softmax
+    # underflows to 0. Not rewrite_pregrad itself: it also runs pregrad_inner_graphs, and
+    # with it fast_run's Scan inner-graph rewrite (local_greedy_distributor) does not finish
+    # on the RK4 ODE posteriordb ports, though the graph it returns is the same as this one.
+    cost = rewrite_graph(lp, include=("canonicalize", "stabilize"))
+    outs = graph_replace([lp, *pt.grad(cost, vv)], dict(zip(vv, parts)), strict=False)
     g = pt.concatenate([pt.atleast_1d(o).ravel() for o in outs[1:]])
     return q, outs[0], g, dim
 
