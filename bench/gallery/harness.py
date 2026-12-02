@@ -50,6 +50,10 @@ CENSUS_BACKENDS = ["pymc", "nutpie", "numpyro"]
 CENSUS_BUDGET = 1200
 CENSUS_JSONL = WORK / "census.jsonl"
 CENSUS_SLIM = ROOT / "bench" / "gallery_census.jsonl"
+# Phase 2 correctness: our backend sampled (4 chains) against PyMC and nutpie on tier-A calls
+CORRECTNESS_BACKENDS = ["pymc", "nutpie", "mojo"]
+CORRECTNESS_JSONL = WORK / "correctness.jsonl"
+CORRECTNESS_SLIM = ROOT / "bench" / "gallery_correctness.jsonl"
 
 
 # ====================================================================== fetch
@@ -214,7 +218,7 @@ def run_inprocess(nb, config: dict, cwd: pathlib.Path | None = None):
 
 # ====================================================================== one notebook (child)
 def run_one(nbid: str, out: pathlib.Path, budget: float, backends: list[str], rep: int, offline: bool,
-            plain: bool = False):
+            plain: bool = False, mojo_chains: int | None = None):
     import nbformat
     nbd = resolve(nbid)
     path = path_of(nbd)
@@ -224,7 +228,7 @@ def run_one(nbid: str, out: pathlib.Path, budget: float, backends: list[str], re
     rec_out.parent.mkdir(parents=True, exist_ok=True)
     config = dict(notebook=nbd.id, out=str(rec_out), backends=backends, rep=rep,
                   data_cache=str(WORK / "data"), examples_root=str(EXAMPLES), pinned_sha=NB.PINNED_SHA,
-                  offline=offline, plain=plain)
+                  offline=offline, plain=plain, mojo_chains=mojo_chains)
     nb, cfg = prepare(read_notebook(path), config)
     t = time.perf_counter()
     nb_out, err = run_nbclient(nb, path.parent, budget)
@@ -240,7 +244,8 @@ def run_one(nbid: str, out: pathlib.Path, budget: float, backends: list[str], re
         f.write(json.dumps(rec) + "\n")
 
 
-def run_child(nbd: NB.Notebook, out: pathlib.Path, budget: float, backends, rep, offline, plain=False) -> dict:
+def run_child(nbd: NB.Notebook, out: pathlib.Path, budget: float, backends, rep, offline, plain=False,
+              mojo_chains=None) -> dict:
     """Run one notebook in a child process group; kill the whole group on budget overrun."""
     cmd = [sys.executable, str(pathlib.Path(__file__).resolve()), "--run-one", nbd.id, "--out", str(out),
            "--budget", str(budget), "--backends", ",".join(backends), "--rep", str(rep)]
@@ -248,6 +253,8 @@ def run_child(nbd: NB.Notebook, out: pathlib.Path, budget: float, backends, rep,
         cmd.append("--offline")
     if plain:
         cmd.append("--plain")
+    if mojo_chains:
+        cmd += ["--mojo-chains", str(mojo_chains)]
     mode = "plain" if plain else "intercepted"
     env = dict(os.environ, MPLBACKEND="Agg", PYTHONWARNINGS="ignore")
     log = WORK / "logs" / f"{nbd.id}.rep{rep}.{mode}.log"
@@ -432,6 +439,9 @@ def main():
     ap.add_argument("--pilot", action="store_true")
     ap.add_argument("--census", action="store_true",
                     help="all gallery notebooks; records in .cache/gallery/census.jsonl, tables in docs/_generated")
+    ap.add_argument("--correctness", action="store_true",
+                    help="Phase 2: tier-A notebooks from the census, PyMC + nutpie + Mojo (4 chains)")
+    ap.add_argument("--mojo-chains", type=int, default=None, help="chains for the Mojo run (default: notebook's)")
     ap.add_argument("--skip-done", action="store_true", help="skip notebooks that already have a record (resume)")
     ap.add_argument("--plain-on-failure", action="store_true",
                     help="run the uninstrumented notebook only when the intercepted run fails")
@@ -453,19 +463,28 @@ def main():
         return
     if a.census and a.backends == ",".join(BACKENDS):
         a.backends = ",".join(CENSUS_BACKENDS)
-    if a.census and a.budget == DEFAULT_BUDGET:
+    if (a.census or a.correctness) and a.budget == DEFAULT_BUDGET:
         a.budget = CENSUS_BUDGET
+    if a.correctness:
+        if a.backends == ",".join(BACKENDS):
+            a.backends = ",".join(CORRECTNESS_BACKENDS)
+        a.mojo_chains = a.mojo_chains or 4
+        a.no_plain = True
     backends = [b for b in a.backends.split(",") if b]
-    out = pathlib.Path(a.out or (CENSUS_JSONL if a.census else FULL_JSONL)).resolve()
+    out = pathlib.Path(a.out or (CENSUS_JSONL if a.census else CORRECTNESS_JSONL if a.correctness
+                                 else FULL_JSONL)).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     if a.run_one:
-        run_one(a.run_one, out, a.budget, backends, a.rep, a.offline, a.plain)
+        run_one(a.run_one, out, a.budget, backends, a.rep, a.offline, a.plain, a.mojo_chains)
         return
     if not a.table_only:
         if not available():
             raise SystemExit("pymc-examples not found; run with --fetch first")
         if a.notebooks:
             names = [n for n in a.notebooks.split(",") if n]
+        elif a.correctness:
+            import correctness
+            names = correctness.notebooks_to_run()
         elif a.census:
             names = [nb.path for nb in census_list()]
         elif a.pilot:
@@ -487,7 +506,7 @@ def main():
             keep = [r for r in load_records(out) if not (r.get("notebook") == nbd.id and r.get("rep", 0) == a.rep)]
             out.write_text("".join(json.dumps(r) + "\n" for r in keep))
             t = time.perf_counter()
-            run_child(nbd, out, a.budget, backends, a.rep, a.offline)
+            run_child(nbd, out, a.budget, backends, a.rep, a.offline, mojo_chains=a.mojo_chains)
             recs = load_records(out)
             st = next((r for r in recs if r.get("type") == "notebook" and r.get("notebook") == nbd.id), {})
             failed = st.get("status") != "ok"
@@ -512,6 +531,12 @@ def main():
                   f"({time.perf_counter() - t:.0f}s)",
                   flush=True)
     recs = load_records(out)
+    if out == CORRECTNESS_JSONL.resolve():
+        import correctness
+        CORRECTNESS_SLIM.write_text("".join(json.dumps(slim(r)) + "\n" for r in recs))
+        correctness.write_tables(load_records(CORRECTNESS_SLIM))
+        print(correctness.summary(load_records(CORRECTNESS_SLIM)))
+        return
     if out == CENSUS_JSONL.resolve():
         import census
         recs = census.annotate(recs)
@@ -522,9 +547,11 @@ def main():
         census.write_tables(load_records(CENSUS_SLIM))
         print(census.summary(load_records(CENSUS_SLIM)))
         return
-    SLIM_JSONL.write_text("".join(json.dumps(slim(r)) + "\n" for r in recs))
     md = table(recs)
-    TABLE_MD.write_text(md)
+    if out == FULL_JSONL.resolve():
+        # only the pilot run owns the committed pilot files; an ad-hoc --out run just prints
+        SLIM_JSONL.write_text("".join(json.dumps(slim(r)) + "\n" for r in recs))
+        TABLE_MD.write_text(md)
     print(md)
 
 

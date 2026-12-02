@@ -75,3 +75,62 @@ into the content-addressed cache. Files are kept in the git-ignored `.cache/` an
 redistributed.
 
 --8<-- "gallery_census_data.md"
+
+## Correctness of our backend (Phase 2)
+
+Every sampler call that the census found to be tier A was sampled again, by
+`harness.py --correctness`, on three samplers:
+
+- PyMC default NUTS, the reference;
+- nutpie, which uses the same nuts-rs sampler as ours;
+- `pytensor_mojo.sample`, with 4 chains, PyMC's initial point plus jitter, and the notebook's
+  own tune, draws and target_accept.
+
+A call passes when all of these hold:
+
+- logp and its gradient match PyMC at rtol 1e-10;
+- every posterior mean is within 4.5 combined MCSE of PyMC's;
+- every posterior sd is within 4.5 combined MCSE(sd) of PyMC's;
+- our max R-hat is below 1.01, or at most 0.02 above the worse of PyMC's and nutpie's. A
+  fixed 1.01 cut measures the model rather than the backend: in this run it would have
+  failed 9% of PyMC's own calls and 18% of nutpie's. Across the 192 calls that both nutpie and
+  we sampled, our median min-ESS is 0.99 x nutpie's and our R-hat is higher in half of them;
+- our divergences are no more than twice the larger baseline's count plus 10.
+
+**pass (nutpie)** marks a call that fails against PyMC but passes against nutpie, while
+nutpie itself disagrees with PyMC. In those cases PyMC's run is the outlier. It also marks a
+call whose PyMC run errored, judged against nutpie alone.
+
+**unconverged** marks a call where every baseline has R-hat of 1.05 or more. No run is a
+trustworthy reference there, so the call is not judged.
+
+**fail (nutpie too)** marks a fail where nutpie fails against PyMC as well. nutpie runs the
+same nuts-rs sampler as ours, so these point at the sampler rather than the generated code.
+
+This is one run on a shared machine: it checks correctness, not speed.
+
+--8<-- "gallery_correctness_summary.md"
+
+What the calls that still fail come down to:
+
+- **conditional_autoregressive_priors call 2** (R-hat 1.053): noise. Rerun with a second
+  seed, all three of the notebook's calls pass (R-hat 1.009).
+- **empirical-approx-overview call 0** (R-hat about 1.05 on two seeds): a two-component
+  mixture whose modes are 8 sd apart. No sampler mixes on it: over 8 seeds and 4 x 10,000
+  draws, ours switches mode a median 10 times per run and nutpie 9, with the same scatter in
+  the left mode's weight around its true 0.2. Which run passes is luck.
+- **putting_workflow call 2**: every sampler is broken here (1,000 to 2,000 divergences
+  each, PyMC R-hat 1.54). Ours agrees with PyMC on means and sds (z 1.1 and 0.9); only
+  nutpie's R-hat of 1.019 makes it a fail.
+- **survival_analysis call 0** (fail, nutpie too): nuts-rs, which both nutpie and our
+  backend use, does not adapt to this piecewise-exponential model. Every transition hits max
+  tree depth and R-hat is 5.5 (13.2 for nutpie), while PyMC's own NUTS converges. This is a
+  sampler issue, not a code generation one.
+
+Calls that did not pass outright:
+
+--8<-- "gallery_correctness_calls.md"
+
+Per notebook:
+
+--8<-- "gallery_correctness_notebooks.md"
