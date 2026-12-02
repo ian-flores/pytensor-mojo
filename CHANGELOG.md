@@ -111,6 +111,12 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Fixed
 
+- The gradient is now taken of the stabilized logp, as `pm.Model.dlogp` does
+  (`rewrite_pregrad`). `log(softmax(x))` was differentiated as `(1/p) * dsoftmax`, which is
+  NaN where a probability underflows to 0; GLM-discrete-choice now matches PyMC and samples
+  (all 4 calls pass Phase 2).
+- Posterior outputs are named from `model.named_vars`: a deterministic wrapping a named
+  variable no longer collides with it after `freeze_dims_and_data` (15-Social_Networks).
 - An index constant shared with a Reshape shape constant was packed as float64, and the
   Mojo build failed.
 - A bool-mask index such as `x[x > 0]` went to the 1-D gather, which read the mask as integer

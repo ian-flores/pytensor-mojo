@@ -23,7 +23,7 @@
 | Euler-Maruyama_and_SDEs | 1 | 1 | 0 | 0 | - |
 | GEV | 1 | 1 | 0 | 0 | - |
 | GLM-binomial-regression | 1 | 1 | 0 | 0 | - |
-| GLM-discrete-choice_models | 4 | 1 | 0 | 0 | known-bug 3 |
+| GLM-discrete-choice_models | 4 | 4 | 0 | 0 | - |
 | GLM-hierarchical-binomial-model | 1 | 1 | 0 | 0 | - |
 | GLM-model-selection | 1 | 1 | 0 | 0 | - |
 | GLM-negative-binomial-regression | 1 | 1 | 0 | 0 | - |

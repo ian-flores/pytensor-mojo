@@ -105,3 +105,27 @@ def test_check_failure_returns_status():
     assert np.isfinite(f(1.0))
     with pytest.raises(ValueError, match="status 1"):
         f(-1.0)
+
+
+def test_softmax_categorical_gradient_is_stable_where_probabilities_underflow():
+    # GLM-discrete-choice: utilities of size ~1000 push some softmax probabilities to 0.
+    # PyMC rewrites log(softmax) to log_softmax before taking the gradient
+    # (rewrite_pregrad); without that the gradient is (1/p) * dsoftmax = inf * 0 = NaN.
+    import pymc as pm
+    r = np.random.default_rng(3)
+    X = r.uniform(100, 1400, size=(60, 4))
+    obs = r.integers(0, 4, size=60)
+    with pm.Model() as m:
+        b = pm.Normal("b", 0, 1)
+        p = pm.math.softmax(b * X, axis=1)
+        pm.Categorical("y", p=p, observed=obs)
+    so, data, dim, _ = compile_model_capi(m, "softmaxcat")
+    cm = CapiModel(so, "softmaxcat", data)
+    lpf, dlf = m.compile_logp(), m.compile_dlogp()
+    for b in (0.01, 0.5, 1.0, -1.0):
+        rc, lp, g = cm(np.array([b]))
+        assert rc == 0
+        g_ref = dlf({"b": b})
+        assert np.isfinite(g_ref).all()
+        np.testing.assert_allclose(lp, lpf({"b": b}), rtol=1e-10)
+        np.testing.assert_allclose(g, g_ref, rtol=1e-10)

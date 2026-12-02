@@ -25,7 +25,8 @@ def census(*calls):
     return [dict(type="call", notebook=n, call=c, tier="A", backend="pymc") for n, c in calls]
 
 
-def test_verdicts():
+def test_verdicts(monkeypatch):
+    monkeypatch.setitem(correctness.KNOWN, "GLM-discrete-choice_models", "known backend bug")
     bad_mean = dict(OK_PC, means_match=False, max_z=7.0, worst_z="b[2]")
     recs = [
         rec("good", 0, "pymc"), rec("good", 0, "nutpie", pc=OK_PC), rec("good", 0, "mojo", pc=OK_PC, pn=OK_PC),
