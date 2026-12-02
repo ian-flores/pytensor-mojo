@@ -79,3 +79,28 @@ def test_transformed_value_without_static_shape():
     idata = sample(fm, chains=2, tune=200, draws=100, seed=1)
     assert idata["posterior"]["lam"].shape == (2, 100, 3)
     assert (idata["posterior"]["lam"].values > 0).all()
+
+
+def test_deterministic_wrapping_a_named_variable_keeps_its_own_name():
+    # 15-Social_Networks: pm.Deterministic("std_T", stds) on LKJCholeskyCov's stds. After
+    # freeze_dims_and_data the deterministic's output is named "rho_stds", like the variable
+    # it wraps, so naming outputs by .name collected both under one key and the reshape broke.
+    from pymc.model.transform.optimization import freeze_dims_and_data
+    from pytensor_mojo.sample import raw_to_datatree
+
+    with pm.Model() as m:
+        pm.Normal("alpha", 0, 1)
+        chol, corr, stds = pm.LKJCholeskyCov("rho", eta=2, n=2, sd_dist=pm.Exponential.dist(1))
+        pm.Deterministic("corrcoef_T", corr[0, 1])
+        pm.Deterministic("std_T", stds)
+    fm = freeze_dims_and_data(m)
+    nc, nd, dim = 2, 3, 4
+    rng = np.random.default_rng(0)
+    raw = dict(dim=dim, sample_seconds=0.0,
+               chains=[dict(draws=rng.normal(size=nd * dim).tolist(), n_draws=nd,
+                            diverging=[False] * nd, n_steps=[1] * nd) for _ in range(nc)])
+    post = raw_to_datatree(fm, raw)["posterior"]
+    assert set(post.data_vars) == {"alpha", "rho", "rho_corr", "rho_stds", "corrcoef_T", "std_T"}
+    assert post["std_T"].shape == (nc, nd, 2) and post["rho_stds"].shape == (nc, nd, 2)
+    np.testing.assert_allclose(post["std_T"].values, post["rho_stds"].values)
+    assert post["rho_corr"].shape == (nc, nd, 2, 2)

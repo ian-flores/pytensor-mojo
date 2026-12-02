@@ -49,3 +49,13 @@ def test_gallery_census_tables_match_records():
     import census
     recs = [json.loads(ln) for ln in census.SLIM.read_text().splitlines() if ln.strip()]
     assert census.stale(recs) == [], "gallery census tables are stale"
+
+
+def test_gallery_correctness_tables_match_records():
+    """docs/_generated/gallery_correctness_*.md are regenerated from bench/gallery_correctness.jsonl
+    and the census records (``harness.py --correctness --table-only``)."""
+    import json
+    sys.path.insert(0, str(ROOT / "bench" / "gallery"))
+    import correctness
+    recs = [json.loads(ln) for ln in correctness.SLIM.read_text().splitlines() if ln.strip()]
+    assert correctness.stale(recs) == [], "gallery correctness tables are stale"

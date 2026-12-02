@@ -362,7 +362,9 @@ def compare_posteriors(st, ref) -> dict:
     return dict(n_compared=n, max_z=worst_z, worst_z=wz, max_sd_rel=worst_sd, worst_sd=wsd, rhat_max=rh,
                 max_z_sd=worst_zsd, sds_match_mcse=bool(n > 0 and worst_zsd < Z_TOL),
                 means_match=bool(means_ok), sds_match=bool(sds_ok), rhat_ok=bool(rhat_ok),
-                match=bool(means_ok and sds_ok and rhat_ok))
+                match=bool(means_ok and sds_ok and rhat_ok),
+                # the Phase 2 gate: sds within Z_TOL combined MCSE(sd) instead of 20 %
+                match_mcse=bool(means_ok and n > 0 and worst_zsd < Z_TOL and rhat_ok))
 
 
 def _labels(model, name, shape):
@@ -442,7 +444,7 @@ def _run_nutpie(model_frozen, rk, seed):
     return tr, dict(wall_s=compile_s + s, compile_s=compile_s, sample_s=s, timing_note="nutpie.sample wall")
 
 
-def _backend_record(base, backend, trace, timing, model, free, ref_stats, keep_summary):
+def _backend_record(base, backend, trace, timing, model, free, ref_stats, keep_summary, nutpie_stats=None):
     rec = dict(base, backend=backend, status="ok", **timing)
     post = posterior_arrays(trace, free)
     st = element_stats(post)
@@ -455,6 +457,9 @@ def _backend_record(base, backend, trace, timing, model, free, ref_stats, keep_s
         rec["ess_bulk_per_s"] = rec["ess_bulk_min"] / rec["sample_s"]
     if ref_stats is not None and backend != "pymc":
         rec["posterior_check"] = compare_posteriors(st, ref_stats)
+    if nutpie_stats is not None and backend not in ("pymc", "nutpie"):
+        # second reference: nutpie runs the same nuts-rs sampler as ours
+        rec["posterior_check_nutpie"] = compare_posteriors(st, nutpie_stats)
     if keep_summary:
         # free variables plus deterministics: published tables often report derived quantities
         dets = [d.name for d in model.deterministics]
@@ -528,8 +533,10 @@ def _intercept_sample(args, kwargs):
         base["classify_error"] = cls["error"]
     free = [v.name for v in model.free_RVs]
     keep = STATE.get("keep_summary", True)
-    handed, ref_stats = None, None
-    order = ["pymc"] + [b for b in backends if b != "pymc"]
+    handed, ref_stats, nutpie_stats = None, None, None
+    # PyMC first (the reference), then nutpie (the second reference), then the rest
+    order = ["pymc"] + (["nutpie"] if "nutpie" in backends else []) + [b for b in backends
+                                                                      if b not in ("pymc", "nutpie")]
     for b in order:
         if b not in backends and b != want and not (b == "pymc"):
             continue
@@ -550,12 +557,17 @@ def _intercept_sample(args, kwargs):
             elif b == "nutpie":
                 tr, timing = _run_nutpie(fm if fm is not None else model, rk, seed)
             elif b == "mojo":
-                tr, timing = _run_mojo(fm, cls["symbol"], rk, seed)
+                rk_m = dict(rk, chains=int(STATE.get("mojo_chains") or rk["chains"]))
+                tr, timing = _run_mojo(fm, cls["symbol"], rk_m, seed)
             else:
                 continue
-            rec, st = _backend_record(base, b, tr, timing, model, free, ref_stats, keep)
+            rec, st = _backend_record(base, b, tr, timing, model, free, ref_stats, keep, nutpie_stats)
+            if b == "mojo" and STATE.get("mojo_chains"):
+                rec["chains_run"] = int(STATE["mojo_chains"])
             if b == "pymc":
                 ref_stats = st
+            elif b == "nutpie":
+                nutpie_stats = st
             rec.update(_rss(), loadavg_after=list(os.getloadavg()))
             emit(rec)
             if b == want or (b == "pymc" and handed is None):
@@ -618,7 +630,8 @@ def install(config: dict):
 
     ``notebook`` (id), ``out`` (JSONL path), ``backends``, ``rep``, ``cell_map`` (execution
     count -> notebook cell index), ``data_cache`` / ``examples_root`` / ``pinned_sha`` /
-    ``offline`` (see ``datacache``), ``keep_summary``, ``check_c_kernels``, ``plain``.
+    ``offline`` (see ``datacache``), ``keep_summary``, ``check_c_kernels``, ``plain``,
+    ``mojo_chains`` (chains for the Mojo run, default the notebook's).
     """
     import pymc as pm
     import pymc.sampling.mcmc as mcmc

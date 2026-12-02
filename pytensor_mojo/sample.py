@@ -137,10 +137,28 @@ def raw_to_datatree(model, raw):
     dim = raw["dim"]
     U = np.stack([np.asarray(c["draws"]).reshape(c["n_draws"], dim) for c in raw["chains"]])
     vv = model.value_vars
-    # unobserved_value_vars holds both the transformed value vars (e.g. "sigma_log__") and the
-    # back-transformed variables and deterministics; keep the latter, named by output.
-    outs = [o for o in model.unobserved_value_vars if not o.name.endswith("__")]
-    names = [o.name for o in outs]
+    # unobserved_value_vars is [value var per free RV] + [back-transformed RV per transformed
+    # free RV] + [deterministics]. Keep the constrained values. Name them from the model, not
+    # from the outputs: a deterministic that wraps a named variable (pm.Deterministic("std_T",
+    # stds)) can carry the wrapped variable's name after freeze_dims_and_data; its key in
+    # model.named_vars still holds the name the user gave. There the two can even be one
+    # object under two keys, listed twice in model.deterministics: give each occurrence the
+    # next unused key (both carry the same values).
+    keys = {}
+    for k, v in model.named_vars.items():
+        keys.setdefault(id(v), []).append(k)
+
+    def name(v):
+        ks = keys.get(id(v))
+        return ks.pop(0) if ks else v.name
+
+    transformed = [rv for rv in model.free_RVs if model.rvs_to_transforms[rv] is not None]
+    names_all = ([None if model.rvs_to_transforms[rv] is not None else name(rv) for rv in model.free_RVs]
+                 + [name(rv) for rv in transformed] + [name(d) for d in model.deterministics])
+    all_outs = model.unobserved_value_vars
+    assert len(all_outs) == len(names_all), (len(all_outs), len(names_all))
+    outs = [o for o, n in zip(all_outs, names_all) if n is not None]
+    names = [n for n in names_all if n is not None]
     f = pytensor.function(vv, outs, on_unused_input="ignore")
     shapes = value_shapes(model)
     sizes = [int(np.prod(s)) if s else 1 for s in shapes]
