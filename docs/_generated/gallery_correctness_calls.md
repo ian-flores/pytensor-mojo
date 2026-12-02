@@ -3,9 +3,6 @@
 | CFA_SEM | 0 | pass (nutpie) | - | 1.011 | 471 | 0 / - | - | - |
 | Diagnosing_biased_Inference_with_Divergences | 0 | unconverged | every baseline has R-hat >= 1.05 (min 1.186); ours 1.189 | 1.189 | 17 | 2 / 41 | 1.4 | 1.7 |
 | Diagnosing_biased_Inference_with_Divergences | 1 | unconverged | every baseline has R-hat >= 1.05 (min 1.060); ours 1.017 | 1.017 | 149 | 8 / 84 | 1.0 | 1.8 |
-| GLM-discrete-choice_models | 0 | known-bug | known backend bug: NaN softmax gradient at extreme points (an ndcodegen fix is in progress) | - | - | - / - | - | - |
-| GLM-discrete-choice_models | 1 | known-bug | known backend bug: NaN softmax gradient at extreme points (an ndcodegen fix is in progress) | - | - | - / - | - | - |
-| GLM-discrete-choice_models | 2 | known-bug | known backend bug: NaN softmax gradient at extreme points (an ndcodegen fix is in progress) | - | - | - / - | - | - |
 | LKJ | 0 | pass (nutpie) | - | 1.002 | 4277 | 0 / - | - | - |
 | conditional_autoregressive_priors | 2 | fail | R-hat 1.053 (PyMC 1.027, nutpie 1.016) | 1.053 | 144 | 0 / 0 | 3.1 | 3.1 |
 | dp_mix | 0 | unconverged | every baseline has R-hat >= 1.05 (min 1.348); ours 1.740 | 1.740 | 6 | 126 / 178 | 3.3 | 2.9 |

@@ -44,8 +44,7 @@ RHAT_TOL = 1.01
 RHAT_SLACK = 0.02   # R-hat noise between runs of the same sampler on these models
 UNCONVERGED = 1.05
 # calls excluded on purpose, with the reason
-KNOWN = {"GLM-discrete-choice_models": "known backend bug: NaN softmax gradient at extreme points "
-                                       "(an ndcodegen fix is in progress)"}
+KNOWN: dict[str, str] = {}   # notebook -> reason; none since the softmax gradient fix
 VERDICTS = ("pass", "pass (nutpie)", "fail", "fail (nutpie too)", "unconverged", "known-bug", "logp-fail", "error", "not-tier-A", "not-reached")
 
 
