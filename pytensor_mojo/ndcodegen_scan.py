@@ -85,7 +85,7 @@ def scan_reasons(node) -> list[str]:
 def missing(node):
     """(tensor, scalar) op names missing for ``node``, including inside Scan inner graphs."""
     if isinstance(node.op, Scan):
-        t, s = _nd().missing_ops(node.op.fgraph)
+        t, s = _nd().missing_ops(node.op.fgraph, const_masks=False)
         return set(scan_reasons(node)) | set(t), set(s)
     if isinstance(node.op, Split):
         ok = isinstance(node.inputs[-1], Constant)

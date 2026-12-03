@@ -1922,6 +1922,8 @@ class Codegen:
     def gather(self, node):
         src, idx = node.inputs[0], node.inputs[1]
         S, I = self.vals[src], self.vals[idx]
+        if any(getattr(i, "type", None) is not None and i.type.dtype == "bool" for i in node.inputs[1:]):
+            raise NotImplementedError(_MASK_MSG.format(op="AdvancedSubtensor"))
         if len(node.inputs) != 2 or not idx.type.dtype.startswith(("int", "uint")):
             raise NotImplementedError(f"MojoND: unsupported op AdvancedSubtensor[{idx.type.dtype} index]")
         if not (isinstance(S, Buf) and S.ndim == 1 and isinstance(I, Buf) and I.ndim == 1):
@@ -1934,8 +1936,10 @@ class Codegen:
         self.vals[node.outputs[0]] = Buf(ptr, "float64", [n], ["1"])
 
     def scatter(self, node):
+        if any(getattr(i, "type", None) is not None and i.type.dtype == "bool" for i in node.inputs[2:]):
+            raise NotImplementedError(_MASK_MSG.format(op="AdvancedIncSubtensor"))
         if len(node.inputs) != 3 or not node.inputs[2].type.dtype.startswith(("int", "uint")):
-            raise NotImplementedError("MojoND: unsupported op AdvancedIncSubtensor (bool mask or several indices)")
+            raise NotImplementedError("MojoND: unsupported op AdvancedIncSubtensor (several indices)")
         base, vals, idx = node.inputs
         B = self.vals[base]
         L = self.shape_of(base)
@@ -2167,6 +2171,11 @@ def pack_data(consts):
 
 
 # ---------------------------------------------------------------- static op census
+_MASK_MSG = ("MojoND: unsupported op {op}[data-dependent bool mask]: the mask is computed at run time, "
+             "so the number of selected elements is not known when compiling. Constant masks (from "
+             "data, e.g. x[~np.isnan(data)]) are supported; use pt.switch / a weighted sum instead, "
+             "or build the mask from NumPy data")
+
 _TENSOR_OK = (Elemwise, DimShuffle, Subtensor, CheckAndRaise, ScalarFromTensor, TensorFromScalar, MakeVector,
               Dot, AdvancedSubtensor, AdvancedSubtensor1, AdvancedIncSubtensor, AdvancedIncSubtensor1,
               Join, Alloc, Reshape)
@@ -2180,14 +2189,21 @@ def _scalar_ops_of(sop, acc):
         acc.add(type(sop))
 
 
-def missing_ops(fgraph):
+def missing_ops(fgraph, const_masks=True):
     """Return (missing tensor op names, missing scalar op names) that Codegen cannot emit.
 
     Mirrors the dispatch in Codegen.node and the scalar table, without generating code, so a
     census can list every gap of a graph in one pass instead of stopping at the first error.
+    Constant boolean masks are checked as the integer indices ``fusion_rewrites.prepare`` turns
+    them into, unless ``const_masks`` is False.
     """
     known_scalar = set(_sop_table("1")) | set(_ext.scalar_table("1")) | {ps.Cast}
     miss_t, miss_s = set(), set()
+    from . import fusion_rewrites
+    # const_masks=False for graphs compiled without fusion_rewrites.prepare (Scan inner graphs)
+    if const_masks and any(fusion_rewrites.has_const_mask(nd) for nd in fgraph.apply_nodes):
+        fgraph = fgraph.clone()                  # constant masks become integer indices (#24),
+        fusion_rewrites.const_mask_to_index(fgraph)  # as build_library's prepare() does
     for node in fgraph.apply_nodes:
         op = node.op
         if _scan.claims(node):
@@ -2208,12 +2224,12 @@ def missing_ops(fgraph):
             continue
         if isinstance(op, Sum) or (isinstance(op, CAReduce) and isinstance(op.scalar_op, (ps.Add, ps.AND))):
             continue
-        # bool masks select a data-dependent number of elements: not supported (the core gather
-        # would read the mask as integer indices)
+        # a bool mask computed at run time selects a data-dependent number of elements: not
+        # supported (constant masks were turned into integer indices above)
         if isinstance(op, (AdvancedSubtensor, AdvancedSubtensor1, AdvancedIncSubtensor, AdvancedIncSubtensor1)) \
                 and any(getattr(i, "type", None) is not None and i.type.dtype == "bool"
                         for i in node.inputs[(2 if isinstance(op, (AdvancedIncSubtensor, AdvancedIncSubtensor1)) else 1):]):
-            miss_t.add(f"{type(op).__name__}[bool mask]")
+            miss_t.add(f"{type(op).__name__}[data-dependent bool mask]")
             continue
         # the core gather / scatter handle a 1-D source with one 1-D index array; the extension
         # module (checked above) claims its own N-d subset
