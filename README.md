@@ -49,7 +49,7 @@ same factor. Full methodology and Min / Typ / Max tables are on the
   (0.86x). Their logp + gradient takes about 50 ns, while the sampler spends about 700 ns per
   leapfrog step on its own work, and that part is identical on both sides.
 - **It doesn't run models it can't compile yet**, such as those that use Scan (time-series
-  loops and ODEs), CDFs or general solves and determinants. MvNormal, LKJ and exact GPs
+  loops and ODEs) or general solves and determinants. MvNormal, LKJ and exact GPs
   compile, with unblocked Cholesky and triangular solves meant for small-to-moderate N.
   `missing_ops()`
   lists what a given model is missing. See

@@ -115,6 +115,51 @@ by Newton's method on the `Decimal` erfc.
   `erfcinv` of subnormal arguments is inf in SciPy (here up to 27.21).
 </div>
 
+## Incomplete gamma and beta
+
+Added for issue #20: `GammaInc` (P), `GammaIncC` (Q) and `BetaInc` (I_x(a, b)), the CDFs
+behind `pm.Censored` and `pm.Truncated` of gamma-, Poisson-, beta-, binomial-family and
+Student-t likelihoods. 40k points per function over wide parameter ranges (`pixi run python
+bench/incomplete_accuracy.py`; raw data in `bench/incomplete_accuracy.json`) against 60-digit
+`Decimal` references in `bench/hiprec_ref.py` (power series and Legendre continued fraction for
+P and Q, the Lentz continued fraction for I_x; more digits for tiny parameters, where 1 - P
+cancels). SciPy's error on the same points is shown for comparison.
+
+- **P, Q** (`mojo_incomplete`, per lane): SciPy's Cephes `igam` / `igamc` branch layout,
+  without Temme's asymptotic expansion: the power series of P, the continued fraction of Q,
+  and for x <= 1.1 Cephes' small-x series of Q with lgamma(1 + a) from its Taylor series in
+  zeta values. The prefactor x^a e^-x / Gamma(a) is formed with Stirling's remainder and
+  log1pmx for a >= 7 (and by pow in the far lower tail), so it does not cancel for large a.
+- **I_x(a, b)** (per lane): the Cephes power series for b x <= 1; for a, b > 1 the continued
+  fraction BFRAC of DiDonato and Morris (as Boost's `ibeta_fraction2`), with a y - b x formed by
+  FMA from the exact x and 1 - x; otherwise Cephes' two continued fractions. The prefactor
+  x^a (1 - x)^b / B(a, b) uses Stirling's remainder and log1pmx (pow in the far tails), or pow
+  and libm `tgamma` for parameters below 7. Of x and 1 - x, the kernel always uses the exact one.
+- **Gradients**: PyTensor builds d/da and d/db as `ScalarLoop` ops (series and continued
+  fractions, its own algorithm), which the code generator emits as per-lane while loops, so
+  they match PyTensor's own values; d/dx is ordinary elementwise code.
+
+<div class="ds-spec" markdown>
+
+--8<-- "accuracy_inc_spec.md"
+
+</div>
+
+<div class="ds-conditions" markdown>
+- **Far tails.** Where the result is tiny the error grows like |ln result| eps: the exponent
+  of x^a e^-x (or x^a (1 - x)^b) is a large number rounded to double before `exp`. The
+  "result >= 1e-20" column excludes those points; SciPy's errors there are of the same size.
+- **a above about 1e8 with x near a** (P, Q), or a and b above about 1e10 near the mean
+  (I_x): the series and continued fractions would need more than their iteration cap, and the
+  result is NaN rather than a wrong number. SciPy switches to an asymptotic expansion there
+  (P(1e300, 1e300) = 0.5 in SciPy, NaN here).
+- **SciPy differs** where it underflows early: `gammainc(1e-310, 0.5)` is 0 in SciPy (the
+  exact value is about 1, which is returned here). SciPy's own maximum relative error is 1.0
+  on some sets because it returns 0 for results near the bottom of the double range.
+- **Not implemented**: the inverses `GammaIncInv`, `GammaIncCInv`, `BetaIncInv` (they appear
+  in quantile functions and random draws, not in logp graphs); `missing_ops` reports them.
+</div>
+
 ## All special functions
 
 <div class="ds-spec" markdown>
@@ -142,6 +187,7 @@ by Newton's method on the `Decimal` erfc.
 | polygamma, x > 0 | 8 ulp | Measured max 4.88 ulp (order 5); negative x: 1e-11 relative (cancellation at the zeros, measured 1.1e-12) |
 | gamma, exp2 (libm) | 4 ulp, 1 ulp | Measured max 3.39 ulp (gamma at negative x) and 0.51 ulp |
 | erfinv, erfcinv (vectorized) | 3 ulp | Measured max 2.45 ulp |
+| P, Q, I_x (incomplete gamma, beta) | 5e-15 to 4e-13 relative, per set | Set limits about 2x the 40k-point maxima; the 3e-13 and 4e-13 limits are for sets reaching results near 1e-250 (error ~ abs(ln result) eps) |
 
 ## Notes
 
@@ -154,3 +200,8 @@ by Newton's method on the `Decimal` erfc.
   gamma, exp2, erfinv and erfcinv match PyTensor's Python (SciPy) implementations at rtol
   1e-12 (`tests/test_special_fns.py`). PyTensor's C `TriGamma` is only about 1e-9 accurate
   (a short asymptotic series from x = 5), so the trigamma tests compare against SciPy.
+- **Incomplete gamma / beta gradients** (`tests/test_incomplete.py`) match PyTensor's Python
+  backend (same `ScalarLoop` algorithms) at rtol 1e-12, except where PyTensor's own algorithm
+  is less accurate than that: d/da of P and Q for large a (the series derivative cancels; both
+  backends are about 1e-12 from an 80-digit finite difference) at 2e-11, and the beta
+  gradients, whose loop stops at a relative change of 1e-12, at 1e-10.

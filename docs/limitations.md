@@ -4,7 +4,7 @@
     pytensor-mojo is an experimental, single-maintainer project. It runs only on Apple Silicon
     Macs so far. It compiles most continuous PyMC models (see
     [Will my model run?](reference/supported.md#will-my-model-run)), but not models that need
-    boolean-mask indexing, gamma or beta CDFs, general matrix solves or discrete
+    boolean-mask indexing, general matrix solves or discrete
     variables. Its sampler is nutpie's, so it shares nutpie's weaknesses, plus one open case
     where it fails to adapt and PyMC's own sampler does not. The table below is the detailed
     list; the roadmap after it is what comes next. Every gap has a GitHub issue, collected in
@@ -19,13 +19,13 @@
 | Shapes | Fused loops specialize on static dims, which PyMC models with constant data have. Runtime-shaped graphs use a generic path that does not fuse dots or scatters. |
 | Linear algebra | No BLAS. Mat-vecs are fused into data loops where possible. Unfused `Dot` uses SIMD dot or axpy loops (scalar only for strided layouts); axis reductions are scalar loops. Float64 only, unblocked O(N^3) loops meant for small-to-moderate N (tested to N = 100): `Cholesky`, `SolveTriangular`, general `Solve` (`assume_a` gen / sym / pos; LU with partial pivoting, or Cholesky for pos), `CholeskySolve`, `MatrixInverse`, `Det`, `SLogDet` and `LUFactor`, with the gradients PyTensor builds for them, and `Blockwise` batch dims of all of these (plus `BatchedDot`). Singular input follows PyTensor where it returns a value (solve: NaN, det: 0, slogdet: (0, -inf)); `inv` of an exactly singular matrix is NaN where NumPy raises. `assume_a="sym"` uses pivoted LU of the mirrored triangle where scipy uses Bunch-Kaufman (same answer to rounding). No eigen, SVD, QR or tridiagonal / banded solves. With badly conditioned covariances (GP jitter 1e-6 to 1e-10) logp agrees with PyMC only to about cond(K) * eps, as two LAPACKs would. |
 | Indexing | Fused gather and scatter are 1-D (`a[idx]`). N-d advanced indexing takes integer index arrays of any rank, 0-d included, broadcast together with full slices elsewhere (`W[i[:, None], i[None, :]]`, `x[idx, k]`, `X[i, :, j]`). Constant index arrays on every dim are flattened to a fused 1-D gather. Row gathers `x[idx]` are read in place, and row scatter-adds are fused with their Elemwise producer. Other patterns are unfused loops, and index arrays of rank > 1 need static shapes. No bool-mask indexing. `set_subtensor` / `inc_subtensor` with basic indices need constant indices and slices. |
-| Special functions | No incomplete gamma or beta, Bessel J or K, `Owens_t` or `Hyp2F1`. Bessel I (`I0`, `I1`, `I0e`, `I1e`, and `Ive` with a constant integer order in -2..2), trigamma, polygamma, gamma, erfinv and erfcinv are supported. |
-| Transcendentals | exp, log, log1p, expm1, lgamma (x > 0), psi, erf, erfc, erfcx, the Bessel I functions, trigamma, erfinv and erfcinv are vectorized. pow, gamma, exp2, trig, hyperbolic and rounding functions are still per-lane libm calls, as are lgamma for x <= 0 and polygamma. |
+| Special functions | No Bessel J or K, `Owens_t`, `Hyp2F1`, or inverses of the incomplete gamma and beta functions (`GammaIncInv`, `GammaIncCInv`, `BetaIncInv`: quantiles, not logp). Bessel I (`I0`, `I1`, `I0e`, `I1e`, and `Ive` with a constant integer order in -2..2), trigamma, polygamma, gamma, erfinv, erfcinv and the regularized incomplete gamma and beta functions with their gradients are supported; the latter give NaN for parameters above about 1e8 near the mode (no asymptotic expansion). |
+| Transcendentals | exp, log, log1p, expm1, lgamma (x > 0), psi, erf, erfc, erfcx, the Bessel I functions, trigamma, erfinv and erfcinv are vectorized. pow, gamma, exp2, trig, hyperbolic and rounding functions are still per-lane libm calls, as are lgamma for x <= 0, polygamma and the incomplete gamma and beta functions (series and continued fractions whose length differs per lane). |
 | Control flow | `Scan` needs a static `n_steps` and float64 states; no while-loops or untraced sit-sot. Large scan bodies (ODE gradients) take about a minute to compile. `IfElse` outputs must be float64 or bool scalars or float64 tensors, and a tensor output's two branch values must have the same runtime shape. |
 | Data types | Computation is float64. Integer and bool data are packed as float64, which is exact for these values (integers below 2**53). Integer `%` and `//` by zero give 0, as NumPy, where PyTensor's C backend raises. Casting a float outside the target integer range is undefined, as in C. Outputs must be float64. |
 | Python path | `MOJO_ND` through `pytensor.function` pays PyTensor's per-call overhead. Sampling should go through the C ABI. |
 | Shapes (reshape) | `Reshape` needs a static target shape. |
-| Coverage | 31 single-distribution census models, four linear-algebra models (MvNormal, LKJ, two GPs), five benchmarked models, a 28-posterior posteriordb sweep ([results](benchmarks/posteriordb.md)), and 199 sampler calls from the PyMC example gallery ([results](benchmarks/gallery-census.md)). |
+| Coverage | 41 single-distribution census models (10 of them censored or truncated), four linear-algebra models (MvNormal, LKJ, two GPs), five benchmarked models, a 28-posterior posteriordb sweep ([results](benchmarks/posteriordb.md)), and 199 sampler calls from the PyMC example gallery ([results](benchmarks/gallery-census.md)). |
 
 ## Roadmap
 
@@ -33,8 +33,10 @@
    others, with accuracy tests. Accurate vectorized exp, log, log1p, expm1 and lgamma
    followed, then psi, erf, erfc and erfcx (the normal CDF terms of `pm.Censored` and probit
    models), and the Bessel I functions, trigamma, polygamma, gamma, exp2, erfinv and erfcinv
-   (`VonMises`, `Rice`). Next in this area:
-   - incomplete gamma and beta.
+   (`VonMises`, `Rice`), and the incomplete gamma and beta functions with their `ScalarLoop`
+   gradients (`pm.Censored` / `pm.Truncated` of Gamma, Poisson, NegativeBinomial, Binomial,
+   Beta and StudentT). Next in this area: Temme's asymptotic expansions for very large
+   parameters, and Bessel J / K if a model needs them.
 2. **posteriordb model sweep, first pass done.** 28 posteriors with reference draws; see
    [posteriordb sweep](benchmarks/posteriordb.md) for coverage, the missing-op ranking and
    speed against nutpie. Next: more hierarchical models (most posteriordb hierarchical

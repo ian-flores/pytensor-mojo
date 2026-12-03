@@ -61,6 +61,7 @@
 | `ArcTan` | libm `atan` per lane |
 | `ArcTan2` | libm `atan2` per lane |
 | `ArcTanh` | libm `atanh` per lane |
+| `BetaInc` | own per-lane implementation, I_x(a, b): power series, DiDonato-Morris BFRAC for a, b > 1, Cephes continued fractions otherwise; exact x or 1 - x throughout (`mojo_incomplete`) |
 | `Cast` | inline SIMD: to int truncates (libm `trunc`), narrow ints wrap, float32 rounds, bool is != 0 |
 | `Ceil` | libm `ceil` per lane |
 | `Clip` | inline SIMD |
@@ -79,6 +80,8 @@
 | `GE` | inline SIMD |
 | `GT` | inline SIMD |
 | `Gamma` | libm `tgamma` per lane |
+| `GammaInc` | own per-lane implementation, P(a, x): Cephes igam branches (power series, 1 - continued fraction), Stirling-remainder prefactor; NaN if not converged (`mojo_incomplete`) |
+| `GammaIncC` | own per-lane implementation, Q(a, x): Cephes igamc branches (continued fraction, small-x series), Stirling-remainder prefactor; NaN if not converged (`mojo_incomplete`) |
 | `GammaLn` | vectorized: Chebyshev kernel at the zeros, recurrence, Stirling (`mojo_math`); libm for x <= 0 |
 | `I0` | vectorized I0: Taylor series below abs(x) = 8, fitted polynomial times a scaled exp above (<= 3 ulp) (`mojo_math`) |
 | `I0e` | vectorized I0e: Taylor series below abs(x) = 8, fitted polynomial in 8/x above (<= 3 ulp) (`mojo_math`) |
@@ -110,6 +113,7 @@
 | `Reciprocal` | inline SIMD |
 | `RoundHalfAwayFromZero` | libm `round` per lane |
 | `RoundHalfToEven` | libm `rint` per lane |
+| `ScalarLoop` | per-lane while loop over the inner scalar graph (finished lanes keep their state); the gradients of GammaInc, GammaIncC, BetaInc |
 | `Second` | inline SIMD |
 | `Sigmoid` | vectorized fdlibm-style exp (`mojo_math`, <= 1 ulp) (inside formula) |
 | `Sign` | inline SIMD |

@@ -47,6 +47,7 @@ from pytensor.graph.basic import Constant
 from pytensor.raise_op import CheckAndRaise
 from pytensor.scalar import basic as ps
 from pytensor.scalar import math as psm
+from pytensor.scalar.loop import ScalarLoop
 
 from . import mojo_math as mm
 from pytensor.tensor.basic import Alloc, Join, MakeVector, ScalarFromTensor, TensorFromScalar
@@ -69,6 +70,9 @@ RECIP = os.environ.get("PYTENSOR_MOJO_RECIP", "0") == "1"
 # switches them back to per-lane libm). PYTENSOR_MOJO_STDEXP is retired (Mojo std exp ~1e-12 rel).
 
 MTYPE = {"float64": "Float64", "int64": "Int64", "bool": "Bool"}
+# Elemwise outputs stored in float64 workspace buffers: bool as 0/1 masks, and the small integer
+# types of ScalarLoop step counts (int8/16/32; exact in float64)
+_F64_STORED = ("float64", "bool", "int8", "int16", "int32")
 DT = {"float64": "DType.float64", "int64": "DType.int64", "bool": "DType.bool"}
 
 
@@ -322,6 +326,10 @@ def _sop_table(w):
         psm.Erfcinv: lambda a: mm.call("erfcinv", w, a),
         psm.Gamma: lambda a: f'vlibm1["tgamma", {w}]({a})',
         ps.Exp2: lambda a: f'vlibm1["exp2", {w}]({a})',
+        # issue #20: regularized incomplete gamma / beta (per-lane kernels, mojo_incomplete.py)
+        psm.GammaInc: lambda k, x: f"vgammainc[{w}]({k}, {x})",
+        psm.GammaIncC: lambda k, x: f"vgammaincc[{w}]({k}, {x})",
+        psm.BetaInc: lambda a, b, x: f"vbetainc[{w}]({a}, {b}, {x})",
         **_pymc_bessel(w),
         ps.Expm1: lambda a: mm.call("expm1", w, a),
         psm.Log1mexp: lambda a: f"vlog1mexp[{w}]({a})",
@@ -1144,28 +1152,94 @@ class Codegen:
             return
         return self.nd_elemwise(node)
 
+    def inner_graph(self, fgraph, env, w):
+        """Emit the scalar nodes of an inner graph (Composite, ScalarLoop body); ``env`` maps
+        its inputs to Mojo expressions. Returns the expressions of its outputs."""
+        env = dict(env)
+        for nd in fgraph.toposort():
+            ins = []
+            for x in nd.inputs:
+                if x in env:
+                    ins.append(env[x])
+                elif isinstance(x, ps.ScalarConstant):
+                    if x.type.dtype == "bool":
+                        ins.append(f"SIMD[DType.bool, {w}](fill={'True' if x.data else 'False'})")
+                    else:
+                        ins.append(f"SIMD[DType.float64, {w}]({_flit(x.data)})")
+                else:
+                    raise RuntimeError(x)
+            outs = self.scalar_expr(nd.op, ins, w, [x.type.dtype for x in nd.inputs], nd.outputs[0].type.dtype)
+            for o, e in zip(nd.outputs, outs):
+                t = self.fresh("t")
+                self.emit(f"var {t} = {e}")
+                env[o] = t
+        return [env[o] if o in env else self.inner_graph_const(o, w) for o in fgraph.outputs]
+
+    @staticmethod
+    def inner_graph_const(o, w):
+        if isinstance(o, ps.ScalarConstant):
+            if o.type.dtype == "bool":
+                return f"SIMD[DType.bool, {w}](fill={'True' if o.data else 'False'})"
+            return f"SIMD[DType.float64, {w}]({_flit(o.data)})"
+        raise RuntimeError(o)
+
+    def scalar_loop(self, sop, args, w, types):
+        """PyTensor ScalarLoop (the gradients of GammaInc, GammaIncC, BetaInc): a per-lane
+        while loop. Every lane runs the inner graph until its ``until`` output is true or it has
+        done n_steps steps; finished lanes keep their state (``select``) while the others go on,
+        and the loop ends when no lane is active. Integer carries (step counters) are held in
+        float64 lanes like all integer data here (exact below 2^53). Outputs: the final
+        carries, then (while loops) ``until`` of the last step taken, False if no step was taken
+        (n_steps <= 0), as ScalarLoop.perform and its C code return (the class docstring says
+        True)."""
+        F, B = f"SIMD[DType.float64, {w}]", f"SIMD[DType.bool, {w}]"
+        fg = sop.fgraph
+        n_upd = len(fg.outputs) - (1 if sop.is_while else 0)
+        n_steps, *rest = args
+        names = []
+        for j, (v, e) in enumerate(zip(fg.inputs, rest)):
+            src_t = types[j + 1] if types else v.type.dtype
+            if src_t == "bool" and v.type.dtype != "bool":
+                e = f"{e}.cast[DType.float64]()"
+            nm = self.fresh("lc" if j < n_upd else "lk")
+            self.emit(f"var {nm} = {e}")
+            names.append(nm)
+        carries = names[:n_upd]
+        ns, act, it = self.fresh("ln"), self.fresh("la"), self.fresh("li")
+        self.emit(f"var {ns} = {n_steps}")
+        self.emit(f"var {act} = {F}(0).lt({ns})")
+        self.emit(f"var {it} = {F}(0)")
+        done = None
+        if sop.is_while:
+            done = self.fresh("ld")
+            self.emit(f"var {done} = {B}(fill=False)")
+        self.emit(f"while {act}.reduce_or():")
+        self.ind += 1
+        outs = self.inner_graph(fg, dict(zip(fg.inputs, names)), w)
+        # stage every new value before assigning: an update may read another carry (identity)
+        staged = []
+        for c, e in zip(carries, outs[:n_upd]):
+            t = self.fresh("ls")
+            self.emit(f"var {t} = {act}.select({e}, {c})")
+            staged.append(t)
+        for c, t in zip(carries, staged):
+            self.emit(f"{c} = {t}")
+        self.emit(f"{it} += {F}(1)")
+        if sop.is_while:
+            until = outs[-1]
+            self.emit(f"{done} = {act}.select({until}, {done})")
+            self.emit(f"{act} = {act} & (~{until}) & {it}.lt({ns})")
+        else:
+            self.emit(f"{act} = {act} & {it}.lt({ns})")
+        self.ind -= 1
+        return carries + ([done] if sop.is_while else [])
+
     def scalar_expr(self, sop, args, w, types=None, otype=None):
         tbl = {**_sop_table(w), **_ext.scalar_table(w)}
         if isinstance(sop, ps.Composite):
-            env = dict(zip(sop.fgraph.inputs, args))
-            for nd in sop.fgraph.toposort():
-                ins = []
-                for x in nd.inputs:
-                    if x in env:
-                        ins.append(env[x])
-                    elif isinstance(x, ps.ScalarConstant):
-                        if x.type.dtype == "bool":
-                            ins.append(f"SIMD[DType.bool, {w}](fill={'True' if x.data else 'False'})")
-                        else:
-                            ins.append(f"SIMD[DType.float64, {w}]({_flit(x.data)})")
-                    else:
-                        raise RuntimeError(x)
-                outs = self.scalar_expr(nd.op, ins, w, [x.type.dtype for x in nd.inputs], nd.outputs[0].type.dtype)
-                for o, e in zip(nd.outputs, outs):
-                    t = self.fresh("t")
-                    self.emit(f"var {t} = {e}")
-                    env[o] = t
-            return [env[o] for o in sop.fgraph.outputs]
+            return self.inner_graph(sop.fgraph, dict(zip(sop.fgraph.inputs, args)), w)
+        if isinstance(sop, ScalarLoop):
+            return self.scalar_loop(sop, args, w, types)
         fn = tbl.get(type(sop))
         if fn is None:
             raise NotImplementedError(f"MojoND: unsupported scalar op {type(sop).__name__}")
@@ -1244,7 +1318,7 @@ class Codegen:
         outbufs = {}
         for k in sorted(p.materialize):
             o = node.outputs[k]
-            if o.type.dtype not in ("float64", "bool"):
+            if o.type.dtype not in _F64_STORED:
                 raise NotImplementedError(f"materialized {o.type.dtype} elemwise output")
             ptr = self.alloc("float64", [n])   # bool outputs are stored as float64 0/1 masks
             outbufs[k] = ptr
@@ -1478,7 +1552,7 @@ class Codegen:
         scat = None if red is not None else self._row_scatter_consumer(node)   # Elemwise -> rows +=
         outs = []
         for o in ([] if red is not None or scat is not None else node.outputs):
-            if o.type.dtype not in ("float64", "bool"):
+            if o.type.dtype not in _F64_STORED:
                 raise NotImplementedError(f"materialized {o.type.dtype} elemwise output")
             ptr = self.alloc("float64", shape)   # bool outputs stored as float64 0/1 masks
             b = Buf(ptr, "float64", shape, self.c_strides(shape), mask=o.type.dtype == "bool")
@@ -2099,7 +2173,7 @@ _TENSOR_OK = (Elemwise, DimShuffle, Subtensor, CheckAndRaise, ScalarFromTensor, 
 
 
 def _scalar_ops_of(sop, acc):
-    if isinstance(sop, ps.Composite):
+    if isinstance(sop, (ps.Composite, ScalarLoop)):
         for nd in sop.fgraph.apply_nodes:
             _scalar_ops_of(nd.op, acc)
     else:
@@ -2112,7 +2186,7 @@ def missing_ops(fgraph):
     Mirrors the dispatch in Codegen.node and the scalar table, without generating code, so a
     census can list every gap of a graph in one pass instead of stopping at the first error.
     """
-    known_scalar = set(_sop_table("1")) | set(_ext.scalar_table("1"))
+    known_scalar = set(_sop_table("1")) | set(_ext.scalar_table("1")) | {ps.Cast}
     miss_t, miss_s = set(), set()
     for node in fgraph.apply_nodes:
         op = node.op

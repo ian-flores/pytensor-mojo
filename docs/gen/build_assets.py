@@ -9,6 +9,7 @@ Writes into docs/_generated/:
   accuracy10_spec.md    vectorized psi/erf/erfc/erfcx accuracy (10M points each)
   kernels10_spec.md     kernel time before vs after vectorized psi/erf/erfc/erfcx
   accuracy_sf_spec.md   Bessel I, trigamma, polygamma, gamma, exp2, erfinv, erfcinv accuracy (200k points each)
+  accuracy_inc_spec.md  incomplete gamma P, Q and beta I_x accuracy (40k points each)
   supported_ops.md      tensor and scalar op tables, read from ndcodegen's dispatch and op table
                         (and the extension ops in ndcodegen_ext)
   posteriordb_*.md      posteriordb coverage and missing-op ranking, from bench/posteriordb_results.json
@@ -166,6 +167,16 @@ def accuracy_sf_spec():
     return "\n".join(lines) + "\n"
 
 
+def accuracy_inc_spec():
+    rows = json.loads((BENCH / "incomplete_accuracy.json").read_text())
+    lines = ["| Parameter | Conditions | n | Mean | Max | Max, result >= 1e-20 | Unit | Max rel. error | SciPy max rel. error |",
+             "|---|---|---:|---:|---:|---:|---|---:|---:|"]
+    for r in rows:
+        lines.append(f"| {r['func']} error | {r['set']} | {r['n']:,} | {r['mean_ulp']:.2f} | {r['max_ulp']:.1f} | "
+                     f"{r['max_ulp_bulk']:.1f} | ulp | {r['max_rel']:.1e} | {r['scipy_max_rel']:.1e} |")
+    return "\n".join(lines) + "\n"
+
+
 K10_LABEL = {"beta_binomial_G200": "Beta-Binomial G=200 (psi, lgamma)",
              "probit_N5000": "probit regression N=5k (erfc)",
              "censored_normal_N5000": "censored normal N=5k (erfc, erfcx)"}
@@ -249,6 +260,14 @@ def _impl_of(fn, arity):
                   ("serfinv", "erfinv: series or asymptotic guess and Halley steps on erf / erfc")):
         if k in e:
             return f"vectorized {nm} (`mojo_math`)"
+    for k, nm in (("vgammaincc", "Q(a, x): Cephes igamc branches (continued fraction, small-x series), "
+                                 "Stirling-remainder prefactor; NaN if not converged"),
+                  ("vgammainc", "P(a, x): Cephes igam branches (power series, 1 - continued fraction), "
+                                "Stirling-remainder prefactor; NaN if not converged"),
+                  ("vbetainc", "I_x(a, b): power series, DiDonato-Morris BFRAC for a, b > 1, Cephes continued "
+                               "fractions otherwise; exact x or 1 - x throughout")):
+        if k + "[" in e:
+            return f"own per-lane implementation, {nm} (`mojo_incomplete`)"
     if "vpolygamma" in e:
         return "own per-lane implementation: (-1)^(n+1) n! zeta(n+1, x), compensated sum and Euler-Maclaurin tail; n = 0, 1 use psi, trigamma"
     if "vpsi" in e:
@@ -289,6 +308,8 @@ def supported_ops():
         if fn.__code__.co_flags & 0x04:  # *args
             ar = 2
         rows.append((cls.__name__, SCALAR_NOTES.get(cls.__name__) or _impl_of(fn, ar)))
+    rows += [("ScalarLoop", "per-lane while loop over the inner scalar graph (finished lanes keep their "
+                            "state); the gradients of GammaInc, GammaIncC, BetaInc")]
     rows.sort()
     tensor = sorted({c.__name__ for c in nd._TENSOR_OK} | {"Sum", "All"})
     missing = [t for t in tensor if t not in TENSOR_NOTES]
@@ -429,6 +450,7 @@ def build():
         "accuracy10_spec.md": accuracy10_spec(),
         "kernels10_spec.md": kernels10_spec(),
         "accuracy_sf_spec.md": accuracy_sf_spec(),
+        "accuracy_inc_spec.md": accuracy_inc_spec(),
         "supported_ops.md": supported_ops(),
         "distributions.md": distributions(),
         **posteriordb_tables(),

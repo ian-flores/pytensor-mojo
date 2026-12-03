@@ -21,8 +21,6 @@ gallery notebook or test model):
 
 - **indexing with a boolean mask** (`x[x > 0]`), which some hand-written missing-data models
   use (PyMC's automatic imputation of `NaN`s in `observed=` does work);
-- **CDFs of gamma-family and beta-family distributions** (incomplete gamma and beta functions),
-  so censoring or truncation of those likelihoods;
 - Bessel J and K functions, `Ive` with a non-integer or non-constant order, `owens_t` and
   `hyp2f1` (not planned for now), and eigen, SVD and QR decompositions (Cholesky, solves,
   inverses and determinants do work);

@@ -52,6 +52,8 @@ from ._erfcx_poly import ERFCX_A, ERFCX_B, ERFCX_C0_LO, ERFCX_COEFS, ERFCX_MID  
 # Large-x kernels of the scaled Bessel functions I0e, I1e (bench/fit_bessel.py).
 from ._bessel_cheb import BESSEL_G0_COEFS, BESSEL_G1_COEFS, BESSEL_T  # noqa: E402
 
+# Regularized incomplete gamma / beta kernels (issue #20).
+from . import mojo_incomplete as _incomplete  # noqa: E402
 from fractions import Fraction as _Fraction  # noqa: E402
 from math import factorial as _factorial  # noqa: E402
 
@@ -1043,7 +1045,7 @@ def prelude() -> str:
             .replace("__ERFCX_A__", repr(ERFCX_A)).replace("__ERFCX_B__", repr(ERFCX_B))
             .replace("__ERFCX_MID__", repr(ERFCX_MID)).replace("__ERFCX_C0_LO__", repr(ERFCX_C0_LO)).replace("__ERFCX_N__", str(len(ERFCX_COEFS)))
             .replace("__ERFCX_COEFS__", ", ".join(repr(float(c)) for c in ERFCX_COEFS))
-            + _bessel_src())
+            + _bessel_src() + _incomplete.source())
 
 
 # scalar-op name -> (SIMD implementation, libm per-lane fallback). Templates take (w, arg).
