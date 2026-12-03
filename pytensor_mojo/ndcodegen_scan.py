@@ -14,9 +14,11 @@ Semantics follow ``pytensor.scan.op.Scan.perform``:
 * after the loop, non-mit-mot buffers used as a ring (``store < n_steps - min_tap``) are rotated
   into chronological order, otherwise the unwritten tail is zeroed.
 
-Supported: static ``n_steps``, float64 states, sequences, mit-mot (gradient scans), mit-sot,
-sit-sot, nit-sot (static inner shape), non-sequences. Not supported (raise, and reported by
-``missing_ops``): while-loops, dynamic ``n_steps``, untraced sit-sot, non-float64 states.
+Supported: float64 states, sequences, mit-mot (gradient scans), mit-sot, sit-sot, nit-sot
+(static inner shape), non-sequences. ``n_steps`` and buffer lengths are literals or Int
+expressions of input shapes and int64 inputs (``ndcodegen.int_expr``), read at run time. Not
+supported (raise, and reported by ``missing_ops``): while-loops, ``n_steps`` computed from
+float data, untraced sit-sot, non-float64 states.
 """
 from __future__ import annotations
 
@@ -29,7 +31,7 @@ from pytensor.tensor.elemwise import CAReduce
 __all__ = ["claims", "emit", "missing", "inner_graphs", "scan_reasons", "TENSOR_NOTES"]
 
 TENSOR_NOTES = {
-    "Scan": "static n_steps, float64 states: sequences, sit-sot, mit-sot, mit-mot (gradient scans), nit-sot, "
+    "Scan": "n_steps static or read at run time from shapes / int64 inputs, float64 states: sequences, sit-sot, mit-sot, mit-mot (gradient scans), nit-sot, "
             "non-sequences; inner graph emitted as the loop body (`ndcodegen_scan`)",
     "Split": "constant split sizes, as views along the axis (`ndcodegen_scan`)",
     "CAReduce[OR]": "any() over all axes (`ndcodegen_scan`)",
@@ -65,14 +67,18 @@ def scan_reasons(node) -> list[str]:
     r = []
     if info.as_while:
         r.append("Scan[while]")
-    if not isinstance(node.inputs[0], Constant):
-        r.append("Scan[dynamic n_steps]")
+    if not isinstance(node.inputs[0], Constant) and not _nd().int_expr_ok(node.inputs[0]):
+        r.append("Scan[n_steps from a computed value]")
     for o in node.op.fgraph.outputs[info.n_mit_mot_outs + info.n_mit_sot + info.n_sit_sot:
                                     info.n_mit_mot_outs + info.n_mit_sot + info.n_sit_sot + info.n_nit_sot]:
         if any(d is None for d in o.type.shape):
             r.append("Scan[nit_sot with runtime inner shape]")
         if o.type.dtype != "float64":
             r.append(f"Scan[{o.type.dtype} nit_sot]")
+    n_tap0 = info.n_mit_mot + info.n_mit_sot + info.n_sit_sot
+    for x in node.inputs[1 + info.n_seqs + n_tap0:1 + info.n_seqs + n_tap0 + info.n_nit_sot]:
+        if not isinstance(x, Constant) and not _nd().int_expr_ok(x):
+            r.append("Scan[nit_sot length from a computed value]")
     if info.n_untraced_sit_sot:
         r.append("Scan[untraced_sit_sot]")
     n_tap = info.n_mit_mot + info.n_mit_sot + info.n_sit_sot
@@ -85,7 +91,7 @@ def scan_reasons(node) -> list[str]:
 def missing(node):
     """(tensor, scalar) op names missing for ``node``, including inside Scan inner graphs."""
     if isinstance(node.op, Scan):
-        t, s = _nd().missing_ops(node.op.fgraph, const_masks=False)
+        t, s = _nd().missing_ops(node.op.fgraph, const_masks=False, inner=True)
         return set(scan_reasons(node)) | set(t), set(s)
     if isinstance(node.op, Split):
         ok = isinstance(node.inputs[-1], Constant)
@@ -132,7 +138,7 @@ def _scan(cg, node):
     if reasons:
         raise NotImplementedError("MojoND: unsupported op " + ", ".join(reasons))
     op, info = node.op, node.op.info
-    n_steps = int(node.inputs[0].data)
+    n_steps = cg.size_expr(node.inputs[0], "Scan")     # a literal, or read at run time
     ifg = op.fgraph
     n_tap = info.n_mit_mot + info.n_mit_sot + info.n_sit_sot
     outer_seqs = node.inputs[1:1 + info.n_seqs]
@@ -156,7 +162,7 @@ def _scan(cg, node):
     nit_inner = ifg.outputs[info.n_mit_mot_outs + info.n_mit_sot + info.n_sit_sot:
                             info.n_mit_mot_outs + info.n_mit_sot + info.n_sit_sot + info.n_nit_sot]
     for x, io in zip(outer_nit, nit_inner):
-        store = str(int(x.data)) if isinstance(x, Constant) else f"Int({cg.scalar_of(cg.vals[x])})"
+        store = cg.size_expr(x, "Scan")
         shape = [store] + [str(d) for d in io.type.shape]
         ptr = cg.alloc("float64", shape)
         bufs.append(nd.Buf(ptr, "float64", shape, cg.c_strides(shape)))
@@ -219,9 +225,14 @@ def _scan(cg, node):
     cg.ind -= 1
     # after the loop: ring buffers back to chronological order, or zero the unwritten tail
     for j in range(info.n_mit_mot, n_tap + info.n_nit_sot):
-        _finish(cg, bufs[j], pos[j], stores[j], n_steps - mintaps[j])
+        _finish(cg, bufs[j], pos[j], stores[j], _written(n_steps, mintaps[j]))
     for j, o in enumerate(node.outputs):
         cg.vals[o] = bufs[j]
+
+
+def _written(n_steps, mintap):
+    """Rows written after the loop: ``n_steps - mintap`` (a literal when n_steps is one)."""
+    return str(int(n_steps) - mintap) if n_steps.isdigit() else f"({n_steps} - ({mintap}))"
 
 
 def _write(cg, buf, idx_expr, val, var):
