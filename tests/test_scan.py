@@ -76,18 +76,87 @@ def test_ring_buffer_last_value_only():
     same_as_c([x], [out, pytensor.grad(out, x)], [rng.normal(size=25)])
 
 
+def same_as_c_many(ins, outs, valsets):
+    """Like same_as_c, over several input sets (run-time lengths change the output shapes)."""
+    f = pytensor.function(ins, outs, mode=MOJO_ND)
+    g = pytensor.function(ins, outs)
+    for vals in valsets:
+        for a, b in zip(f(*vals), g(*vals)):
+            assert np.shape(a) == np.shape(b)
+            np.testing.assert_allclose(a, b, rtol=1e-12, atol=1e-13)
+
+
+def test_runtime_sequence_length_value_and_grad():
+    """n_steps = x.shape[0] read from the shape table (sit-sot, nit-sot), gradients included."""
+    x = pt.dvector("x")
+    w = pt.dscalar("w")
+    cs = pytensor.scan(lambda xi, acc, w: w * acc + xi, sequences=[x], outputs_info=[pt.constant(f64(0))],
+                       non_sequences=[w], return_updates=False)
+    sq = pytensor.scan(lambda xi: xi ** 2, sequences=[x], return_updates=False)   # nit-sot
+    cost = (cs ** 2).sum() + sq[::2].sum()
+    same_as_c_many([x, w], [cs, sq, cost, *pytensor.grad(cost, [x, w])],
+                   [[rng.normal(size=k), 0.7] for k in (1, 2, 9, 40)])
+
+
+def test_runtime_index_and_slice_bounds():
+    """Indices and slice bounds that are Int expressions of shapes and int64 inputs."""
+    x = pt.dvector("x")
+    k = pt.lscalar("k")
+    outs = [x[x.shape[0] - 1] * 2.0, x[-x.shape[0]] + 1.0, x[:k] * 3.0, x[k:] + 0.0, x[::-1] * 1.0,
+            x[1::3] + 0.0, pt.set_subtensor(x[:k], 0.0), pt.inc_subtensor(x[k - 1:], 1.0)]
+    same_as_c_many([x, k], outs, [[rng.normal(size=m), j] for m, j in ((5, 2), (8, 1), (7, -3), (4, 9))])
+
+
+def test_runtime_length_ar2_mitsot_value_and_grad():
+    e = pt.dvector("e")
+    a, b = pt.dscalar("a"), pt.dscalar("b")
+    y0 = pt.dvector("y0", shape=(2,))
+    ys = pytensor.scan(lambda et, y2, y1, a, b: a * y1 + b * y2 + et, sequences=[e],
+                       outputs_info=[dict(initial=y0, taps=[-2, -1])], non_sequences=[a, b], return_updates=False)
+    cost = (ys ** 2).sum() + ys[-1]
+    same_as_c_many([e, a, b, y0], [ys, cost, *pytensor.grad(cost, [e, a, b, y0])],
+                   [[rng.normal(size=k), 0.5, -0.2, rng.normal(size=2)] for k in (1, 3, 33)])
+
+
+def test_integer_input_n_steps_value_and_grad():
+    """n_steps from an int64 input: the loop bound and buffer sizes are read at run time."""
+    n = pt.lscalar("n")
+    a, x0 = pt.dscalar("a"), pt.dscalar("x0")
+    xs = pytensor.scan(lambda acc, a: a * acc + 1.0, outputs_info=[x0], non_sequences=[a], n_steps=n,
+                       return_updates=False)
+    last = xs[-1]                         # only the last state: a 1-2 slot ring buffer
+    full = (xs ** 2).sum()                # the whole trace: n rows
+    same_as_c_many([n, a, x0], [last, *pytensor.grad(last, [a, x0])], [[k, 0.9, 0.3] for k in (1, 2, 7, 50)])
+    same_as_c_many([n, a, x0], [xs, full, *pytensor.grad(full, [a, x0])], [[k, 0.9, 0.3] for k in (1, 4, 25)])
+
+
 def test_missing_ops_reports_unsupported_scan_variants():
     from pytensor.compile.mode import Mode
     from pytensor_mojo.ndcodegen import missing_ops
+    from pytensor.scan.utils import until
     from pytensor_mojo.ndlinker import QUERY, _Capture
-    n = pt.lscalar("n")
-    cs, _ = pytensor.scan(lambda acc: acc * 2.0, outputs_info=[pt.constant(f64(1))], n_steps=n)
-    _Capture.sink.clear()
-    pytensor.function([n], cs[-1], mode=Mode(_Capture(), QUERY))
-    t, _ = missing_ops(_Capture.sink[-1])
-    assert "Scan[dynamic n_steps]" in t
-    with pytest.raises(NotImplementedError, match="dynamic n_steps"):
-        pytensor.function([n], cs[-1], mode=MOJO_ND)
+
+    def gaps(ins, outs):
+        _Capture.sink.clear()
+        pytensor.function(ins, outs, mode=Mode(_Capture(), QUERY))
+        return missing_ops(_Capture.sink[-1])[0]
+
+    # n_steps computed from a float value: not an expression of shapes / integer inputs
+    s = pt.dscalar("s")
+    n = pt.cast(pt.floor(s), "int64")
+    cs = pytensor.scan(lambda acc: acc * 2.0, outputs_info=[pt.constant(f64(1))], n_steps=n, return_updates=False)
+    assert "Scan[n_steps from a computed value]" in gaps([s], cs[-1])
+    with pytest.raises(NotImplementedError, match="unsupported"):
+        pytensor.function([s], cs[-1], mode=MOJO_ND)
+    # while-loops stop on a data-dependent step: their output length is not known before the call
+    x0 = pt.dscalar("x0")
+    ws = pytensor.scan(lambda acc: (acc * 2.0, until(acc > 100.0)),
+                       outputs_info=[x0], n_steps=50, return_updates=False)
+    assert "Scan[while]" in gaps([x0], ws[-1])
+    # supported run-time lengths report nothing
+    k = pt.lscalar("k")
+    ok = pytensor.scan(lambda acc: acc * 2.0, outputs_info=[pt.constant(f64(1))], n_steps=k, return_updates=False)
+    assert gaps([k], ok) == []
 
 
 def test_split_and_any():
@@ -109,3 +178,54 @@ def test_join_nd_any_axis():
     same_as_c([a, b, c], [pt.join(1, a, b) * 2.0, pt.join(0, a, a + 1.0) + 0.0, pt.join(2, c, c * 3.0) - 1.0,
                           pt.join(-1, a, b).sum(axis=0)],
               [rng.normal(size=(3, 2)), rng.normal(size=(3, 1)), rng.normal(size=(2, 3, 2))])
+
+
+def test_elemwise_on_length_one_view_typed_unknown():
+    """Neg(q[:1]) is typed (?,) and its only input has length 1: the loop length is 1 (the latent
+    pm.AR failure 'cannot infer loop length' was this, not a Scan)."""
+    q = pt.dvector("q", shape=(11,))
+    same_as_c([q], [-q[:1], pt.exp(q[:1]) * 2.0, -q[10:]], [rng.normal(size=11)])
+
+
+@pytest.mark.parametrize("order", [1, 2])
+def test_latent_ar_model_logp_dlogp_match_pymc(order):
+    """pm.AR as a free (latent) variable, with a likelihood on top, through the sampler C ABI."""
+    import pymc as pm
+    from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
+    with pm.Model() as m:
+        rho = pm.Normal("rho", 0, 0.3, shape=order)
+        s = pm.HalfNormal("s", 1.0)
+        x = pm.AR("x", rho=rho, sigma=s, init_dist=pm.Normal.dist(0, 1, shape=order), steps=20)
+        pm.Normal("y", x, 0.5, observed=np.random.default_rng(0).normal(size=20 + order))
+    name = f"arlat{order}"
+    so, data, dim, _ = compile_model_capi(m, name)
+    f = CapiModel(so, name, data)
+    lpf, dlf = m.compile_logp(), m.compile_dlogp()
+    ip = m.initial_point()
+    r = np.random.default_rng(order)
+    for scale in (0.1, 1.0, 2.5):
+        q = r.normal(scale=scale, size=dim)
+        point, i = {}, 0
+        for v in m.value_vars:
+            n = ip[v.name].size
+            point[v.name] = q[i:i + n].reshape(ip[v.name].shape)
+            i += n
+        rc, lp, g = f(q)
+        assert rc == 0
+        np.testing.assert_allclose(lp, lpf(point), rtol=1e-10)
+        np.testing.assert_allclose(g, dlf(point), rtol=1e-10, atol=1e-12)
+
+
+def test_latent_ar_issue_example_compiles():
+    """The exact call from the 2026-12-03 distribution sweep (#26)."""
+    import pymc as pm
+    from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
+    with pm.Model() as m:
+        pm.AR("x", rho=[0.5], sigma=1.5, init_dist=pm.Normal.dist(0, 1), steps=10)
+    so, data, dim, _ = compile_model_capi(m, "arsweep")
+    f = CapiModel(so, "arsweep", data)
+    q = rng.normal(size=dim)
+    rc, lp, g = f(q)
+    assert rc == 0 and dim == 11
+    np.testing.assert_allclose(lp, m.compile_logp()({"x": q}), rtol=1e-10)
+    np.testing.assert_allclose(g, m.compile_dlogp()({"x": q}), rtol=1e-10, atol=1e-12)

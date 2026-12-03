@@ -53,7 +53,7 @@ from . import mojo_math as mm
 from pytensor.tensor.basic import Alloc, Join, MakeVector, ScalarFromTensor, TensorFromScalar
 from pytensor.tensor.elemwise import CAReduce, DimShuffle, Elemwise
 from pytensor.tensor.math import Dot, Sum
-from pytensor.tensor.shape import Reshape
+from pytensor.tensor.shape import Reshape, Shape_i
 from pytensor.tensor import subtensor as _st
 from pytensor.tensor.subtensor import AdvancedIncSubtensor, AdvancedSubtensor, Subtensor
 
@@ -89,12 +89,126 @@ def _static_int(e):
     """Value of a shape expression made only of integer literals, + - * // ( ) and max, else None."""
     import re
     e = str(e)
-    if not re.fullmatch(r"(?:[0-9+\-*() ,]|//|max)+", e):
+    if not re.fullmatch(r"(?:[0-9+\-*() ,<]|//|max|min|if|else)+", e):
         return None
     try:
-        return int(eval(e, {"__builtins__": {}, "max": max}))  # noqa: S307  (literals and operators only)
+        return int(eval(e, {"__builtins__": {}, "max": max, "min": min}))  # noqa: S307  (literals and operators only)
     except Exception:  # noqa: BLE001
         return None
+
+
+# ---------------------------------------------------------------- run-time integer sizes
+_INT_DTYPES = ("int8", "int16", "int32", "int64", "uint8", "uint16", "uint32")
+_INT_FREE: set = set()   # graph inputs an integer size may read (set by missing_ops and Codegen)
+
+
+def _is_int0(v):
+    return getattr(v.type, "ndim", 0) == 0 and str(v.type.dtype) in _INT_DTYPES
+
+
+def _is_ib0(v):
+    """0-d integer or bool (shape predicates, e.g. slice-length checks of a gradient)."""
+    return getattr(v.type, "ndim", 0) == 0 and str(v.type.dtype) in _INT_DTYPES + ("bool",)
+
+
+def _int_sop(sop, args):
+    """Outputs of scalar op ``sop`` on Int expressions ``args``, as Int expressions, or None."""
+    if isinstance(sop, ps.Composite):
+        env = dict(zip(sop.fgraph.inputs, args))
+        for n in sop.fgraph.toposort():
+            a = []
+            for x in n.inputs:
+                if x in env:
+                    a.append(env[x])
+                elif isinstance(x, Constant) and _is_int0(x):
+                    a.append(str(int(x.data)))
+                elif isinstance(x, Constant) and _is_ib0(x):
+                    a.append("True" if x.data else "False")
+                else:
+                    return None
+            r = _int_sop(n.op, a)
+            if r is None or not all(_is_ib0(o) for o in n.outputs):
+                return None
+            env.update(zip(n.outputs, r))
+        return [env[o] for o in sop.fgraph.outputs]
+    if isinstance(sop, ps.Add):
+        return ["(" + " + ".join(args) + ")"]
+    if isinstance(sop, ps.Mul):
+        return ["(" + " * ".join(args) + ")"]
+    if isinstance(sop, ps.Sub):
+        return [f"({args[0]} - {args[1]})"]
+    if isinstance(sop, ps.Neg):
+        return [f"(-{args[0]})"]
+    if isinstance(sop, ps.IntDiv):
+        return [f"({args[0]} // {args[1]})"]
+    if isinstance(sop, ps.Minimum):
+        return [f"min({args[0]}, {args[1]})"]
+    if isinstance(sop, ps.Maximum):
+        return [f"max({args[0]}, {args[1]})"]
+    cmp = {ps.EQ: "==", ps.NEQ: "!=", ps.LT: "<", ps.GT: ">", ps.LE: "<=", ps.GE: ">="}
+    if type(sop) in cmp:
+        return [f"({args[0]} {cmp[type(sop)]} {args[1]})"]
+    if isinstance(sop, (ps.OR, ps.AND)):
+        return ["(" + (" or " if isinstance(sop, ps.OR) else " and ").join(args) + ")"]
+    if isinstance(sop, ps.Invert):
+        return [f"(not {args[0]})"]
+    if isinstance(sop, ps.Switch):
+        return [f"({args[1]} if {args[0]} else {args[2]})"]
+    if isinstance(sop, (ps.Identity, ps.Cast)) and str(getattr(sop, "o_type", "int64")) in _INT_DTYPES + ("int64",):
+        return [args[0]]
+    return None
+
+
+def int_expr(var, leaf):
+    """Int expression (valid Mojo and Python) of a 0-d integer variable, or None.
+
+    The expression only reads integer literals and the names ``leaf`` returns for ``Shape_i``
+    outputs and graph inputs, all defined before the workspace arena, so buffer sizes and loop
+    bounds built from it can be hoisted, and the Python caller can evaluate output shapes.
+    """
+    if isinstance(var, Constant):
+        if _is_int0(var):
+            return str(int(var.data))
+        return ("True" if var.data else "False") if _is_ib0(var) else None
+    if not _is_ib0(var):
+        return None
+    own = var.owner
+    if own is None or isinstance(own.op, Shape_i):
+        return leaf(var) if _is_int0(var) else None
+    if isinstance(own.op, (ScalarFromTensor, TensorFromScalar)):
+        return int_expr(own.inputs[0], leaf)
+    if isinstance(own.op, Elemwise):
+        args = [int_expr(x, leaf) for x in own.inputs]
+        if any(a is None for a in args):
+            return None
+        r = _int_sop(own.op.scalar_op, args)
+        return None if r is None else r[own.outputs.index(var)]
+    return None
+
+
+def int_expr_ok(var):
+    """Static form of ``int_expr`` for ``missing_ops``: free inputs must be top-level graph inputs."""
+    return int_expr(var, lambda v: "n" if v.owner is not None or v in _INT_FREE else None) is not None
+
+
+def slice_len(start, stop, step, n):
+    """(offset, length) Int expressions of ``range(n)[start:stop:step]``; bounds are ints, Int
+    expressions (str) or None, ``step`` a nonzero int. Python slice semantics."""
+    def norm(e, lo, hi):
+        if isinstance(e, int):
+            return f"min(max({e} + {n}, {lo}), {hi})" if e < 0 else f"min({e}, {hi})"
+        return f"min(max(({e}) + ({n}) if ({e}) < 0 else ({e}), {lo}), {hi})"
+    if step > 0:
+        a = "0" if start is None else norm(start, 0, n)
+        b = n if stop is None else norm(stop, 0, n)
+    else:
+        a = f"({n} - 1)" if start is None else norm(start, -1, f"({n} - 1)")
+        b = "(-1)" if stop is None else norm(stop, -1, f"({n} - 1)")
+    if step == 1:
+        return a, (b if a == "0" else f"max({b} - {a}, 0)")
+    if step > 0:
+        return a, f"max(({b} - {a} + {step - 1}) // {step}, 0)"
+    return a, f"max(({a} - {b} + {-step - 1}) // {-step}, 0)"
 
 
 def _real_strides(shape):
@@ -670,6 +784,8 @@ class Codegen:
         self.shape_vars = []      # (input/output index, dim) -> name
         self.arena_sizes = []
         self.input_shape_names = []
+        self.input_int_names = []    # per input: Int name of a 0-d integer input (sizes, loop bounds), or None
+        self.int_inputs = {}
         self.output_shape_exprs = []
         self.ind = 1
         self._regions = {}        # id(fgraph) -> {node: IfElse region} (ndcodegen_ifelse)
@@ -850,7 +966,9 @@ class Codegen:
 
     # ------------------------------------------------------------ main
     def generate(self):
+        global _INT_FREE
         fg = self.fg
+        _INT_FREE = set(fg.inputs)      # for the static checks (Scan reasons, extension claims)
         for g in [fg] + _scan.inner_graphs(fg):
             for node in g.apply_nodes:
                 bad = ive_order_problem(node)
@@ -881,6 +999,13 @@ class Codegen:
                 sidx += 1
             self.input_shape_names.append(names)
             self.vals[v] = self.bind_tab(v, i, self.bshape(v, names))
+            iv = None
+            if _is_int0(v) and v.type.dtype == "int64":
+                # a 0-d integer input may size buffers or bound loops: an Int defined before the arena
+                iv = f"iv{i}"
+                self.emit(f"var {iv} = Int({self.vals[v].expr})")
+                self.int_inputs[v] = iv
+            self.input_int_names.append(iv)
         # Array constants: integer arrays used only as gather/scatter indices stay int64;
         # everything else (float32 data, integer observations used in arithmetic) is packed
         # as float64 (exact for |v| < 2**53), so the kernel computes in float64 throughout.
@@ -934,6 +1059,28 @@ class Codegen:
             self.emit("arena.unsafe_free()")
         self.emit("return status")
         return "\n".join(self.lines) + "\n"
+
+    def int_expr(self, var):
+        """Hoistable Int expression of a 0-d integer variable (see ``int_expr``), or None."""
+        def leaf(v):
+            if v.owner is None:
+                return self.int_inputs.get(v)
+            x, d = v.owner.inputs[0], v.owner.op.i
+            if x.type.shape[d] is not None:
+                return str(x.type.shape[d])
+            val = self.vals.get(x)
+            return val.shape[d] if isinstance(val, Buf) else None
+        return int_expr(var, leaf)
+
+    def size_expr(self, var, what):
+        """Int expression of a size / bound ``var``: a literal, or ``int_expr``; else raise."""
+        c = self.const_int(var)
+        if c is not None:
+            return str(c)
+        e = self.int_expr(var)
+        if e is None:
+            raise NotImplementedError(f"MojoND: unsupported op {what}[size from a computed value]")
+        return e
 
     def ensure(self, v):
         if v in self.vals:
@@ -989,6 +1136,21 @@ class Codegen:
         if isinstance(op, _ifelse.BranchFence):
             self.vals[node.outputs[0]] = self.vals[node.inputs[0]]
             return
+        if isinstance(op, Shape_i) or (isinstance(op, Elemwise) and node not in self.plans
+                                         and all(o.type.ndim == 0 and o.type.dtype in ("int64", "bool")
+                                                 for o in node.outputs)):
+            # integer sizes and shape predicates: Shape_i and int64 / bool scalar arithmetic over
+            # shapes and integer inputs, evaluated as Int / Bool expressions
+            es = [self.int_expr(o) for o in node.outputs]
+            if all(e is not None for e in es):
+                for o, e in zip(node.outputs, es):
+                    t = self.fresh("t")
+                    b = o.type.dtype == "bool"
+                    self.emit(f"var {t} = SIMD[DType.bool, 1]({e})" if b else f"var {t} = Int64({e})")
+                    self.vals[o] = Scal(t, o.type.dtype)
+                return
+            if isinstance(op, Shape_i):
+                raise NotImplementedError("MojoND: unsupported op Shape_i of a fused value")
         if _scan.claims(node):  # Scan, Split, CAReduce[OR] (ndcodegen_scan)
             return _scan.emit(self, node)
         if _ext.claims(node):   # extension ops (ndcodegen_ext), checked first
@@ -1075,13 +1237,25 @@ class Codegen:
         for it in idx:
             if isinstance(it, slice):
                 start, stop, step = (self.const_int(v) for v in (it.start, it.stop, it.step))
+                sym = [b is not None and not isinstance(b, int) and self.const_int(b) is None
+                       for b in (it.start, it.stop)]
+                if it.step is not None and step is None:
+                    raise NotImplementedError("MojoND: unsupported op Subtensor[symbolic step]")
                 n = val.shape[d]
+                if any(sym) or (step not in (None, 1) and _static_int(n) is None):
+                    # run-time bounds or length: Python slice semantics as Int expressions
+                    bnd = [self.size_expr(b, "Subtensor") if y else c
+                           for b, y, c in zip((it.start, it.stop), sym, (start, stop))]
+                    a, ln = slice_len(bnd[0], bnd[1], step or 1, n)
+                    off = _add(off, _mul(a, val.strides[d]))
+                    shape.append(ln)
+                    st.append(_mul(str(step or 1), val.strides[d]))
+                    d += 1
+                    continue
                 if step not in (None, 1):
                     # constant step on a dim whose length is literal arithmetic (e.g. Scan buffers,
                     # typed (?,) but sized by the codegen): exact Python slice normalization
                     nl = _static_int(n)
-                    if nl is None:
-                        raise NotImplementedError("Subtensor step on a runtime-length dim")
                     a, b_, c = slice(start, stop, step).indices(nl)
                     ln = len(range(a, b_, c))
                     off = _add(off, _mul(str(a), val.strides[d]))
@@ -1097,8 +1271,13 @@ class Codegen:
             else:
                 i = self.const_int(it)
                 if i is None:
-                    raise NotImplementedError("Subtensor with symbolic index")
-                ie = str(i) if i >= 0 else f"({val.shape[d]} - {-i})"
+                    e = self.int_expr(it)
+                    if e is None:
+                        raise NotImplementedError("MojoND: unsupported op Subtensor[symbolic index]")
+                    n = val.shape[d]
+                    ie = f"(({e}) + ({n}) if ({e}) < 0 else ({e}))"     # Python negative indexing
+                else:
+                    ie = str(i) if i >= 0 else f"({val.shape[d]} - {-i})"
                 off = _add(off, _mul(ie, val.strides[d]))
             d += 1
         shape += val.shape[d:]
@@ -1312,6 +1491,10 @@ class Codegen:
                 break
         if o0.type.shape[0] is not None:
             n = str(o0.type.shape[0])
+        if n is None and any(isinstance(self.vals.get(x), Buf) and self.vals[x].shape[0] == "1"
+                             for x in node.inputs if x not in p.inlined):
+            # every array input has length 1 (e.g. Neg(q[:1]) typed (?,)): so does the output
+            n = "1"
         if n is None:
             raise NotImplementedError("cannot infer loop length")
         # materialized outputs
@@ -2032,12 +2215,7 @@ class Codegen:
             if s is not None:
                 shape.append(str(s))
             else:
-                c = self.const_int(d)
-                if c is None:
-                    dv = self.vals[d]
-                    shape.append(f"Int({self.scalar_of(dv)})")
-                else:
-                    shape.append(str(c))
+                shape.append(self.size_expr(d, "Alloc"))
         ptr = self.alloc("float64", shape)
         b = Buf(ptr, "float64", shape, self.c_strides(shape))
         self.copy_into(b, self.vals[v] if not isinstance(self.vals[v], Buf) else self.vals[v], shape) \
@@ -2136,6 +2314,7 @@ def {name}_logp_grad(
             raise RuntimeError(f"mojo build failed for {srcf}:\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}")
     consts = [(c, cg.const_order.get(c, "C"), cg.const_dtype[c]) for c in cg.consts]
     info = dict(consts=consts, out_shapes=cg.output_shape_exprs, in_shape_names=cg.input_shape_names,
+                in_int_names=cg.input_int_names,
                 source=src, src_path=srcf)
     return so, info
 
@@ -2178,7 +2357,32 @@ _MASK_MSG = ("MojoND: unsupported op {op}[data-dependent bool mask]: the mask is
 
 _TENSOR_OK = (Elemwise, DimShuffle, Subtensor, CheckAndRaise, ScalarFromTensor, TensorFromScalar, MakeVector,
               Dot, AdvancedSubtensor, AdvancedSubtensor1, AdvancedIncSubtensor, AdvancedIncSubtensor1,
-              Join, Alloc, Reshape)
+              Join, Alloc, Reshape, Shape_i)
+
+
+def _size_gaps(node):
+    """Run-time sizes / slice bounds of ``node`` that are not ``int_expr`` expressions."""
+    from pytensor.tensor.basic import AllocEmpty
+    op = node.op
+    if isinstance(op, (Alloc, AllocEmpty)):
+        dims = node.inputs[1:] if isinstance(op, Alloc) else node.inputs
+        if any(s is None and not int_expr_ok(d) for d, s in zip(dims, node.outputs[0].type.shape)):
+            return {f"{type(op).__name__}[size from a computed value]"}
+    if isinstance(op, (Subtensor, _st.IncSubtensor)):
+        from pytensor.tensor.subtensor import indices_from_subtensor
+        k = 1 if isinstance(op, Subtensor) else 2
+        name = type(op).__name__
+        for it in indices_from_subtensor(node.inputs[k:], op.idx_list):
+            if isinstance(it, slice):
+                if any(b is not None and not isinstance(b, (int, np.integer, Constant)) and not int_expr_ok(b)
+                       for b in (it.start, it.stop)):
+                    return {f"{name}[slice bound from a computed value]"}
+                if it.step is not None and not isinstance(it.step, (int, np.integer, Constant)):
+                    return {f"{name}[symbolic step]"}
+            elif not isinstance(it, (int, np.integer, Constant)) and not (isinstance(op, Subtensor)
+                                                                         and int_expr_ok(it)):
+                return {f"{name}[symbolic index]"}
+    return set()
 
 
 def _scalar_ops_of(sop, acc):
@@ -2189,14 +2393,16 @@ def _scalar_ops_of(sop, acc):
         acc.add(type(sop))
 
 
-def missing_ops(fgraph, const_masks=True):
+def missing_ops(fgraph, const_masks=True, inner=False):
     """Return (missing tensor op names, missing scalar op names) that Codegen cannot emit.
 
     Mirrors the dispatch in Codegen.node and the scalar table, without generating code, so a
     census can list every gap of a graph in one pass instead of stopping at the first error.
     Constant boolean masks are checked as the integer indices ``fusion_rewrites.prepare`` turns
-    them into, unless ``const_masks`` is False.
+    them into, unless ``const_masks`` is False. ``inner`` marks a Scan inner graph: its free
+    inputs cannot size buffers.
     """
+    global _INT_FREE
     known_scalar = set(_sop_table("1")) | set(_ext.scalar_table("1")) | {ps.Cast}
     miss_t, miss_s = set(), set()
     from . import fusion_rewrites
@@ -2204,12 +2410,18 @@ def missing_ops(fgraph, const_masks=True):
     if const_masks and any(fusion_rewrites.has_const_mask(nd) for nd in fgraph.apply_nodes):
         fgraph = fgraph.clone()                  # constant masks become integer indices (#24),
         fusion_rewrites.const_mask_to_index(fgraph)  # as build_library's prepare() does
+    if not inner:                                # after the clone: its inputs are new variables
+        _INT_FREE = set(fgraph.inputs)
     for node in fgraph.apply_nodes:
         op = node.op
         if _scan.claims(node):
             t, sc = _scan.missing(node)
             miss_t |= t
             miss_s |= sc
+            continue
+        gaps = _size_gaps(node)
+        if gaps:
+            miss_t |= gaps
             continue
         if _ext.claims(node):
             continue
@@ -2250,6 +2462,9 @@ def missing_ops(fgraph, const_masks=True):
         if isinstance(op, Reshape) and reshape_target(node) is None:
             miss_t.add("Reshape[symbolic shape]")
             continue
+        if isinstance(op, Elemwise) and all(o.type.ndim == 0 and o.type.dtype in ("int64", "bool")
+                                            for o in node.outputs) and all(int_expr_ok(o) for o in node.outputs):
+            continue    # integer sizes / shape predicates, evaluated as Int expressions
         if isinstance(op, Elemwise):
             acc = set()
             _scalar_ops_of(op.scalar_op, acc)

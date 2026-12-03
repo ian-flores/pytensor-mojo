@@ -69,6 +69,16 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 - `prod`: `CAReduce[Mul]` and `CAReduce[MulWithoutZeros]` (used in Prod's gradient).
 - posteriordb ports can set `init` (accel_gp uses `"uniform"`) and `ref_mismatch` (one_comp,
   whose RK4 port differs from Stan's model; its full-sweep test is an expected failure).
+- `Scan` with a loop length known only at run time (#26): `n_steps` and buffer sizes may be
+  any integer expression of input shapes and int64 scalar inputs (`x.shape[0]`, `n`,
+  `min(1, n) + 1`), read when the kernel is called, and the gradient scans work the same way.
+  Output shapes that depend on an int64 input are computed by the Python caller from the
+  input's value. `Shape_i`, and int64 / bool scalar arithmetic over shapes (including the
+  slice-length checks in gradients), are evaluated as Int expressions. `Subtensor` and
+  `set_subtensor` / `inc_subtensor` take such run-time slice bounds and constant steps on
+  run-time-length dims. `missing_ops()` now reports `Scan[n_steps from a computed value]`
+  (a length computed from float data), `Alloc[size from a computed value]`,
+  `Subtensor[symbolic index]` and similar instead of `Scan[dynamic n_steps]`.
 - `Scan` in generated code (`pytensor_mojo/ndcodegen_scan.py`). The inner graph is emitted as
   the body of a Mojo loop by the same code generator, so every supported op works inside it.
   It supports static `n_steps` with float64 states and covers sequences, sit-sot, mit-sot,
@@ -180,6 +190,13 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   `BetaIncInv`) are not planned for now: they appear in quantile functions, not in logp.
 
 ### Fixed
+
+- `pm.AR` as a latent (unobserved) variable failed with `cannot infer loop length` (#26). The
+  cause was not a Scan (PyMC's AR logp is vectorized) but an Elemwise on a length-1 view typed
+  `(?,)`, such as `-q[:1]`, whose only input was skipped as a broadcast dim. Latent AR models
+  now compile and match PyMC's logp and gradient.
+- A `Subtensor` slice bound that was a symbolic variable was read as "no bound" (`x[:n]` gave
+  all of `x`). It is now an Int expression when it can be one, and raises otherwise.
 
 - The gradient is now taken of the stabilized logp, as `pm.Model.dlogp` does
   (`rewrite_pregrad`). `log(softmax(x))` was differentiated as `(1/p) * dsoftmax`, which is

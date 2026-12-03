@@ -210,7 +210,7 @@ def accuracy_spec():
 TENSOR_NOTES = {
     "Elemwise": "N-d broadcasting; 1-D loops fused with producers/consumers and emitted as SIMD (W=8) + scalar tail",
     "DimShuffle": "view (transpose, expand, squeeze); no copy",
-    "Subtensor": "view, constant integer index or slice (step 1; other constant steps when the dim length is known at codegen)",
+    "Subtensor": "view, constant integer index or slice; slice bounds may be integer expressions of shapes and int64 inputs, constant steps on any dim",
     "CheckAndRaise": "CheckParameterValue: failed condition returns status 1",
     "ScalarFromTensor": "view",
     "TensorFromScalar": "view",
@@ -222,7 +222,8 @@ TENSOR_NOTES = {
     "AdvancedIncSubtensor1": "alias of AdvancedIncSubtensor in PyTensor 3",
     "Join": "any constant axis, N-d inputs (copies into strided views)",
     "Reshape": "static target shape (constant or -1); zero-copy view of C-contiguous input, else one copy; lifted through elementwise chains before fusion",
-    "Alloc": "broadcast fill",
+    "Alloc": "broadcast fill; sizes static or integer expressions of shapes and int64 inputs",
+    "Shape_i": "run-time dim length as an Int expression (sizes, loop bounds, shape checks)",
     "Sum": "all axes or given axes; fused as a SIMD accumulator when it consumes a 1-D loop",
     "All": "CAReduce AND; fused as a SIMD bool accumulator",
 }

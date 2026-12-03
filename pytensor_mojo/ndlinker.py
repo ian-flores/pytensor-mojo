@@ -50,9 +50,12 @@ class _Runner:
             for d, nm in enumerate(self.info["in_shape_names"][k]):
                 env[nm] = a.shape[d]
                 shp.append(a.shape[d])
+            iv = self.info["in_int_names"][k]
+            if iv is not None:
+                env[iv] = int(a.reshape(-1)[0])
         outs = []
         for e in self.info["out_shapes"]:
-            shape = tuple(int(eval(s, {"max": max, "Int": int}, env)) for s in e)  # noqa: S307
+            shape = tuple(int(eval(s, {"max": max, "min": min, "Int": int}, env)) for s in e)  # noqa: S307
             outs.append(np.empty(shape, dtype=np.float64))
         bufs = arrs + self.consts + outs
         tab = np.array([b.ctypes.data for b in bufs], dtype=np.int64)

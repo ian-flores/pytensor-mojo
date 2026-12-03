@@ -3,7 +3,7 @@
 | `AdvancedIncSubtensor` | 1-D scatter-add inc_subtensor(a[idx], v); fused as a run-length register accumulator |
 | `AdvancedSubtensor` | 1-D gather a[idx]; inlined into fused loops (splat when all lanes share an index) |
 | `All` | CAReduce AND; fused as a SIMD bool accumulator |
-| `Alloc` | broadcast fill |
+| `Alloc` | broadcast fill; sizes static or integer expressions of shapes and int64 inputs |
 | `CheckAndRaise` | CheckParameterValue: failed condition returns status 1 |
 | `DimShuffle` | view (transpose, expand, squeeze); no copy |
 | `Dot` | 2-D/1-D combinations; mat-vec fused into loops (row dot inlined, X^T w accumulated, also through broadcast-dim views); otherwise SIMD dot / axpy loops, no BLAS |
@@ -12,7 +12,8 @@
 | `MakeVector` | bool vectors folded into All; float vectors materialized |
 | `Reshape` | static target shape (constant or -1); zero-copy view of C-contiguous input, else one copy; lifted through elementwise chains before fusion |
 | `ScalarFromTensor` | view |
-| `Subtensor` | view, constant integer index or slice (step 1; other constant steps when the dim length is known at codegen) |
+| `Shape_i` | run-time dim length as an Int expression (sizes, loop bounds, shape checks) |
+| `Subtensor` | view, constant integer index or slice; slice bounds may be integer expressions of shapes and int64 inputs, constant steps on any dim |
 | `Sum` | all axes or given axes; fused as a SIMD accumulator when it consumes a 1-D loop |
 | `TensorFromScalar` | view |
 | `AdvancedSubtensor / AdvancedIncSubtensor (N-d)` | int index arrays of any rank (0-d included) broadcast together, consecutive or separated by full slices (NumPy placement); get, set and inc, duplicates accumulate; constant indices on every dim become a fused 1-D gather, row gathers x[idx] are read in place and row scatter-adds fuse with their Elemwise producer; a constant bool mask (from data) becomes its `np.nonzero` integer indices, a data-dependent mask is not supported (`ndcodegen_ext`, `fusion_rewrites`) |
@@ -41,7 +42,7 @@
 | `OpFromGraph` | inlined when every inner op is supported (`ndcodegen_ext`) |
 | `PivotToPermutations` | row swaps to a permutation or its inverse (`ndcodegen_ext`) |
 | `SLogDet` | (sign, log |det|) from the LU, as NumPy; (0, -inf) when singular (`ndcodegen_ext`) |
-| `Scan` | static n_steps, float64 states: sequences, sit-sot, mit-sot, mit-mot (gradient scans), nit-sot, non-sequences; inner graph emitted as the loop body (`ndcodegen_scan`) |
+| `Scan` | n_steps static or read at run time from shapes / int64 inputs, float64 states: sequences, sit-sot, mit-sot, mit-mot (gradient scans), nit-sot, non-sequences; inner graph emitted as the loop body (`ndcodegen_scan`) |
 | `Solve` | assume_a gen / sym / her: LU with partial pivoting (sym reads one triangle); pos: Cholesky; 1 or 2-D `b`; NaN when singular / not positive definite, as PyTensor (`ndcodegen_ext`) |
 | `SolveTriangular` | forward / back substitution, lower or upper, unit diagonal, 1 or 2-D `b`; NaN on a zero pivot (`ndcodegen_ext`) |
 | `SortOp` | sort along one axis (axis=None flattens first), float64 or int input, NaN last; stable merge sort (`ndcodegen_ext`) |

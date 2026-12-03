@@ -147,12 +147,17 @@ def _const_int(v):
         return None
 
 
-def _indices_static(x, idx):
-    """True if every index is a constant int or a slice of constants (None allowed)."""
+def _indices_static(x, idx, run_time_bounds=False):
+    """True if every index is a constant int or a slice of constants (None allowed).
+
+    With ``run_time_bounds``, slice start / stop may also be integer expressions of shapes and
+    integer inputs (``ndcodegen.int_expr_ok``), for example the ``:n_steps`` of a Scan buffer.
+    """
     for it in idx:
         if isinstance(it, slice):
-            for b in (it.start, it.stop, it.step):
-                if b is not None and _const_int(b) is None:
+            for k, b in enumerate((it.start, it.stop, it.step)):
+                if b is not None and _const_int(b) is None and not (
+                        run_time_bounds and k < 2 and _nd().int_expr_ok(b)):
                     return False
         elif _const_int(it) is None:
             return False
@@ -208,7 +213,7 @@ def claims(node) -> bool:
     if isinstance(op, IncSubtensor):
         idx = indices_from_subtensor(node.inputs[2:], op.idx_list)
         x = node.inputs[0]
-        return x.type.dtype == "float64" and _indices_static(x, idx) and _stepped_dims_static(x, idx)
+        return x.type.dtype == "float64" and _indices_static(x, idx, run_time_bounds=True)
     if isinstance(op, Subtensor):
         idx = indices_from_subtensor(node.inputs[1:], op.idx_list)
         x = node.inputs[0]
@@ -322,7 +327,16 @@ def _view(cg, val, x, idx):
         stride = val.strides[d]
         if isinstance(it, slice):
             start, stop, step = (_const_int(b) for b in (it.start, it.stop, it.step))
-            if step in (None, 1):
+            sym = [b is not None and _const_int(b) is None for b in (it.start, it.stop)]
+            if any(sym) or (step not in (None, 1) and x.type.shape[d] is None):
+                # run-time bounds or length: Python slice semantics as Int expressions
+                bnd = [cg.size_expr(b, "IncSubtensor") if y else c
+                       for b, y, c in zip((it.start, it.stop), sym, (start, stop))]
+                a, ln = nd.slice_len(bnd[0], bnd[1], step or 1, n)
+                off = nd._add(off, nd._mul(a, stride))
+                shape.append(ln)
+                st.append(nd._mul(str(step or 1), stride))
+            elif step in (None, 1):
                 s0 = "0" if start is None else (str(start) if start >= 0 else f"({n} - {-start})")
                 s1 = n if stop is None else (str(stop) if stop >= 0 else f"({n} - {-stop})")
                 if x.type.shape[d] is not None:
@@ -517,8 +531,7 @@ def _alloc_empty(cg, node):
         if s is not None:
             shape.append(str(s))
         else:
-            c = _const_int(d)
-            shape.append(str(c) if c is not None else f"Int({cg.scalar_of(cg.vals[d])})")
+            shape.append(cg.size_expr(d, "AllocEmpty"))
     ptr = cg.alloc("float64", shape)
     b = nd.Buf(ptr, "float64", shape, cg.c_strides(shape))
     if shape:
