@@ -14,13 +14,13 @@ gallery notebook or test model):
 - censored and truncated regressions;
 - mixtures, including Gaussian, Dirichlet-process and Dirichlet-multinomial;
 - multivariate normals, LKJ correlation priors, exact and HSGP Gaussian processes;
-- time series and ODEs written with `pytensor.scan` over a fixed number of steps.
+- time series and ODEs written with `pytensor.scan` over a fixed number of steps;
+- order statistics and ranks with `pt.sort` / `pt.argsort`, including their gradient.
 
 **Does not work yet:**
 
 - **indexing with a boolean mask** (`x[x > 0]`), which some hand-written missing-data models
   use (PyMC's automatic imputation of `NaN`s in `observed=` does work);
-- **sorting** (`pt.sort`, `pt.argsort`);
 - **CDFs of gamma-family and beta-family distributions** (incomplete gamma and beta functions),
   so censoring or truncation of those likelihoods;
 - Bessel J and K functions, `Ive` with a non-integer or non-constant order, `owens_t` and

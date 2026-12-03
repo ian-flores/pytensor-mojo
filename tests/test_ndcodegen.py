@@ -60,7 +60,7 @@ def test_fused_rowdot_coldot_vs_c_backend():
 def test_unsupported_op_raises_nd():
     x = pt.dvector("x")
     with pytest.raises(NotImplementedError, match="unsupported op"):
-        pytensor.function([x], pt.sort(x), mode=MOJO_ND)
+        pytensor.function([x], x[x > 0], mode=MOJO_ND)     # boolean mask (sort is supported since #25)
 
 
 def _check_model(model, p2d, name, n=24):

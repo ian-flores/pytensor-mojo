@@ -93,7 +93,8 @@ and R-hat should be close to 1.00 for both.
 ## If your model does not compile
 
 `sample` raises `NotImplementedError` naming the first operation it cannot compile, for
-example `MojoND: unsupported op ArgSortOp{...}` for a model that sorts. Then:
+example `MojoND: unsupported op MatrixInverse (MatrixInverse)` for a model that calls
+`pt.linalg.inv`. Then:
 
 - see whether your model is covered by [Supported distributions and ops](reference/supported.md);
 - see [Troubleshooting](guide/troubleshooting.md) for each error message and how to list every

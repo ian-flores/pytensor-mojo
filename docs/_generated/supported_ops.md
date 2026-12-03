@@ -19,6 +19,7 @@
 | `All (N-d)` | AND over a materialized bool array of ndim >= 2 (`ndcodegen_ext`) |
 | `AllocDiag` | zero matrix with a 1-D diagonal, any offset (`ndcodegen_ext`) |
 | `AllocEmpty` | zero-filled workspace (`ndcodegen_ext`) |
+| `ArgSortOp` | argsort along one axis, NumPy's stable order (ties keep input order), NaN last; also the gradient of sort (`ndcodegen_ext`) |
 | `CAReduce[AND] (some axes)` | all() over some axes, as a packed 0/1 buffer (`ndcodegen_ext`) |
 | `CAReduce[Maximum/Minimum]` | max / min over all or some axes (`ndcodegen_ext`) |
 | `CAReduce[Mul/MulWithoutZeros]` | prod over all or some axes; the zero-skipping product of Prod's gradient (`ndcodegen_ext`) |
@@ -31,6 +32,7 @@
 | `OpFromGraph` | inlined when every inner op is supported (`ndcodegen_ext`) |
 | `Scan` | static n_steps, float64 states: sequences, sit-sot, mit-sot, mit-mot (gradient scans), nit-sot, non-sequences; inner graph emitted as the loop body (`ndcodegen_scan`) |
 | `SolveTriangular` | forward / back substitution, lower or upper, unit diagonal, 1 or 2-D `b`; NaN on a zero pivot (`ndcodegen_ext`) |
+| `SortOp` | sort along one axis (axis=None flattens first), float64 or int input, NaN last; stable merge sort (`ndcodegen_ext`) |
 | `SpecifyShape` | no-op view (`ndcodegen_ext`) |
 | `Split` | constant split sizes, as views along the axis (`ndcodegen_scan`) |
 | `Subtensor (stepped)` | non-unit constant step on static dims, as a strided view (`ndcodegen_ext`) |

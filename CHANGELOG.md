@@ -14,6 +14,11 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   inputs and scalars now work in Elemwise arithmetic (they are read as Int64 and converted to
   float64). `pm.VonMises` as a prior compiles (its circular transform needs `arctan2`) when
   kappa is a constant; a free kappa still needs the `I0e` Bessel function.
+- `pt.sort` / `pt.argsort` (`SortOp`, `ArgSortOp`) along one axis (`axis=-1` and `axis=None`
+  included), float64 or integer input, and the gradient of `sort` (closes #25). Each row is
+  sorted by a stable merge sort with NaN last, so `sort` matches NumPy for every `kind` and
+  `argsort` matches NumPy's stable order, which is also `"quicksort"`'s on rows without ties.
+  Fused gathers and scatters read such computed (float64-stored) indices lane by lane.
 - Fused gathers and scatters:
   - advanced indexing with constant index arrays on every dim becomes a 1-D gather or
     scatter-add on a flattened view;

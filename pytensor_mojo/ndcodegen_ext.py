@@ -37,6 +37,13 @@ Linear algebra (Phase 9; MvNormal, LKJCholeskyCov, exact GPs), core 2-D ops only
   ``fill_triangular``);
 - ``OpFromGraph`` (inlined when every inner op is supported) and ``DeepCopyOp`` (a view);
 - the scalar op ``Clip``.
+
+Sorting (issue #25): ``SortOp`` / ``ArgSortOp`` along one constant axis (``axis=None`` is a
+flatten before the op, so it arrives here as axis 0), float64 or integer input. Each row is
+sorted by a stable bottom-up merge sort of an index permutation, NaN last, so ``sort`` matches
+NumPy for every ``kind`` and ``argsort`` matches NumPy's stable order (``kind="stable"``, and
+``"quicksort"`` whenever the row has no ties). The gradient of ``sort`` (argsort of the
+argsort, then advanced indexing) uses the same kernel.
 """
 from __future__ import annotations
 
@@ -52,6 +59,7 @@ from pytensor.tensor.elemwise import CAReduce
 from pytensor.tensor.math import MulWithoutZeros
 from pytensor.tensor.extra_ops import CumOp
 from pytensor.tensor.shape import SpecifyShape
+from pytensor.tensor.sort import ArgSortOp, SortOp
 from pytensor.tensor.linalg.decomposition.cholesky import Cholesky
 from pytensor.tensor.linalg.solvers.triangular import SolveTriangular
 from pytensor.tensor import subtensor as _st
@@ -82,6 +90,8 @@ TENSOR_NOTES = {
     "AdvancedSubtensor / AdvancedIncSubtensor (N-d)": "int index arrays of any rank (0-d included) broadcast together, consecutive or separated by full slices (NumPy placement); get, set and inc, duplicates accumulate; constant indices on every dim become a fused 1-D gather, row gathers x[idx] are read in place and row scatter-adds fuse with their Elemwise producer (`ndcodegen_ext`, `fusion_rewrites`)",
     "OpFromGraph": "inlined when every inner op is supported (`ndcodegen_ext`)",
     "DeepCopyOp": "view (`ndcodegen_ext`)",
+    "SortOp": "sort along one axis (axis=None flattens first), float64 or int input, NaN last; stable merge sort (`ndcodegen_ext`)",
+    "ArgSortOp": "argsort along one axis, NumPy's stable order (ties keep input order), NaN last; also the gradient of sort (`ndcodegen_ext`)",
 }
 
 # ------------------------------------------------------------------ scalar ops
@@ -170,6 +180,9 @@ def claims(node) -> bool:
         return op.dtype == "float64"
     if isinstance(op, SpecifyShape):
         return True
+    if isinstance(op, (SortOp, ArgSortOp)):
+        dt = node.inputs[0].type.dtype
+        return isinstance(op.axis, (int, np.integer)) and (dt == "float64" or dt.startswith(("int", "uint")))
     if isinstance(op, CAReduce) and isinstance(op.scalar_op, (ps.Maximum, ps.Minimum, ps.Mul, MulWithoutZeros)):
         return node.inputs[0].type.dtype == "float64"
     if isinstance(op, CAReduce) and isinstance(op.scalar_op, ps.AND):
@@ -207,6 +220,8 @@ def emit(cg, node):
     if isinstance(op, SpecifyShape):
         cg.vals[node.outputs[0]] = cg.vals[node.inputs[0]]
         return None
+    if isinstance(op, (SortOp, ArgSortOp)):
+        return _sort(cg, node)
     if isinstance(op, CAReduce) and isinstance(op.scalar_op, ps.AND):
         return _reduce_all_nd(cg, node)
     if isinstance(op, CAReduce):
@@ -355,6 +370,78 @@ def _cumop(cg, node):
     cg.emit(f"if {li[ax]} > 0:")
     cg.emit(f"    {ptr}[unsafe_offset={out.index(li)}] {opr} {ptr}[unsafe_offset={out.index(prev)}]")
     cg.ind -= len(oshape)
+    cg.vals[o] = out
+
+
+def _sort(cg, node):
+    """Sort / argsort along ``op.axis``: a stable bottom-up merge sort of an index permutation
+    per row, NaN last (NumPy's order). Results are stored as float64; argsort indices are exact
+    integers, read back with ``Int(...)`` by the indexing ops."""
+    nd = _nd()
+    (x,), (o,) = node.inputs, node.outputs
+    xb = _materialize(cg, x)
+    nd_ = x.type.ndim
+    ax = int(node.op.axis) % nd_
+    shape = [str(s) if s is not None else _sdim(x, xb, d) for d, s in enumerate(o.type.shape)]
+    n = shape[ax]
+    ptr = cg.alloc("float64", shape)
+    out = nd.Buf(ptr, "float64", shape, cg.c_strides(shape))
+    perm, tmp = cg.alloc("float64", [n]), cg.alloc("float64", [n])
+    rest = [d for d in range(nd_) if d != ax]
+    li = _loop(cg, [shape[d] for d in rest])
+    full = [None] * nd_
+    for d, i in zip(rest, li):
+        full[d] = i
+
+    def at(k):                      # x[..., perm[k], ...] as Float64
+        f = list(full)
+        f[ax] = f"Int({perm}[unsafe_offset={k}])"
+        return f"Float64({cg.scalar_of(xb, f)})"
+
+    k, wd, lo, mid, hi, a, b, t, tb, va, vb = (cg.fresh(p) for p in ("k", "wd", "lo", "mid", "hi", "a", "b", "t",
+                                                                     "tb", "va", "vb"))
+    e = cg.emit
+    e(f"for {k} in range({n}):")
+    e(f"    {perm}[unsafe_offset={k}] = Float64({k})")
+    e(f"var {wd} = 1")
+    e(f"while {wd} < {n}:")
+    cg.ind += 1
+    e(f"var {lo} = 0")
+    e(f"while {lo} < {n}:")
+    cg.ind += 1
+    e(f"var {mid} = min({lo} + {wd}, {n})")
+    e(f"var {hi} = min({lo} + 2 * {wd}, {n})")
+    e(f"var {a} = {lo}")
+    e(f"var {b} = {mid}")
+    e(f"for {t} in range({lo}, {hi}):")
+    cg.ind += 1
+    e(f"var {tb} = {a} >= {mid}")
+    e(f"if not {tb} and {b} < {hi}:")
+    e(f"    var {va} = {at(a)}")
+    e(f"    var {vb} = {at(b)}")
+    # take the right run's head only when strictly smaller (stable); NaN sorts last
+    e(f"    {tb} = Bool({vb} < {va}) or (Bool(_isnan[1]({va})) and not Bool(_isnan[1]({vb})))")
+    e(f"if {tb}:")
+    e(f"    {tmp}[unsafe_offset={t}] = {perm}[unsafe_offset={b}]")
+    e(f"    {b} += 1")
+    e("else:")
+    e(f"    {tmp}[unsafe_offset={t}] = {perm}[unsafe_offset={a}]")
+    e(f"    {a} += 1")
+    cg.ind -= 1
+    e(f"{lo} = {hi}")
+    cg.ind -= 1
+    t2 = cg.fresh("t")
+    e(f"for {t2} in range({n}):")
+    e(f"    {perm}[unsafe_offset={t2}] = {tmp}[unsafe_offset={t2}]")
+    e(f"{wd} *= 2")
+    cg.ind -= 1
+    k2 = cg.fresh("k")
+    oi = list(full)
+    oi[ax] = k2
+    e(f"for {k2} in range({n}):")
+    val = f"{perm}[unsafe_offset={k2}]" if isinstance(node.op, ArgSortOp) else at(k2)
+    e(f"    {ptr}[unsafe_offset={out.index(oi)}] = {val}")
+    cg.ind -= len(li)
     cg.vals[o] = out
 
 
