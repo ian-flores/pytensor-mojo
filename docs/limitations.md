@@ -4,7 +4,7 @@
     pytensor-mojo is an experimental, single-maintainer project. It runs only on Apple Silicon
     Macs so far. It compiles most continuous PyMC models (see
     [Will my model run?](reference/supported.md#will-my-model-run)), but not models that need
-    sorting, boolean-mask indexing, gamma or beta CDFs, general matrix solves or discrete
+    boolean-mask indexing, gamma or beta CDFs, general matrix solves or discrete
     variables. Its sampler is nutpie's, so it shares nutpie's weaknesses, plus one open case
     where it fails to adapt and PyMC's own sampler does not. The table below is the detailed
     list; the roadmap after it is what comes next. Every gap has a GitHub issue, collected in

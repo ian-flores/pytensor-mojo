@@ -1290,7 +1290,8 @@ class Codegen:
             if w == "1":
                 return None
             idx = self.vals[idxv]
-            if not (isinstance(idx, Buf) and idx.ndim == 1 and idx.strides[0] == "1"):
+            # int64 storage only: computed indices (argsort) are stored as float64, read per lane
+            if not (isinstance(idx, Buf) and idx.ndim == 1 and idx.strides[0] == "1" and idx.dtype == "int64"):
                 return None
             if idxv not in lane_cache:
                 ivec, same = self.fresh("iv"), self.fresh("same")
