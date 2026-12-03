@@ -49,6 +49,127 @@ from ._lgamma_cheb import CHEB_A, CHEB_B, CHEB_COEFS  # noqa: E402
 from ._psi_cheb import PSI_C0, PSI_COEFS, PSI_T0  # noqa: E402
 # erfcx on [0.25, 1.25] as a polynomial (bench/fit_erfcx.py).
 from ._erfcx_poly import ERFCX_A, ERFCX_B, ERFCX_C0_LO, ERFCX_COEFS, ERFCX_MID  # noqa: E402
+# Large-x kernels of the scaled Bessel functions I0e, I1e (bench/fit_bessel.py).
+from ._bessel_cheb import BESSEL_G0_COEFS, BESSEL_G1_COEFS, BESSEL_T  # noqa: E402
+
+from fractions import Fraction as _Fraction  # noqa: E402
+from math import factorial as _factorial  # noqa: E402
+
+# Taylor terms of I_n(x) / (x/2)^n in y = x^2 / 4 kept below BESSEL_T: at x = 8 (y = 16) term 22
+# is below 2^-60 of the sum for n = 0, 1, 2; two spare terms.
+_BESSEL_TAYLOR_TERMS = 24
+
+
+def _horner_lines(var: str, coefs, acc: str = "acc", indent: str = "    ") -> list:
+    lines = [f"{indent}var {acc} = F({coefs[-1]!r})"]
+    lines += [f"{indent}{acc} = {var}.fma({acc}, F({c!r}))" for c in reversed(coefs[:-1])]
+    return lines
+
+
+def _bessel_src() -> str:
+    """Mojo source of the Bessel I kernels, generated with literal coefficients.
+
+    sive<n>[w](x) = exp(-|x|) I_n(x) and sbi<n>[w](x) = I_n(x) for n = 0, 1, 2:
+    * |x| <= BESSEL_T: Taylor series I_n(a) = (a/2)^n sum_k y^k / (k! (k+n)!), y = a^2/4 (all
+      terms positive, Horner in y), times sexp(-a) for the scaled form.
+    * |x| > BESSEL_T: sqrt(a) exp(-a) I_n(a) = g_n(T / a) with g_0, g_1 fitted polynomials
+      (bench/fit_bessel.py); I_2 = I_0 - (2/a) I_1 (no cancellation for a > T: the ratio is <= 0.77).
+      The unscaled form multiplies by exp(a) as (1 - d) 2^k from _exp_core, so it overflows only
+      where I_n itself does (a ~ 713.98).
+    Odd orders take the sign of x; +-0 in gives +-0 out.
+    """
+    T = repr(float(BESSEL_T))
+    out = ["", "# ---- Bessel I0, I1 (scaled and unscaled; pytensor_mojo/mojo_math.py _bessel_src) ----"]
+    for n in (0, 1, 2):
+        coefs = [float(_Fraction(1, _factorial(k) * _factorial(k + n))) for k in range(_BESSEL_TAYLOR_TERMS)]
+        out += ["", "", "@always_inline",
+                f"def _bessel_taylor{n}[w: Int](a: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:",
+                f"    # I_{n}(a) for 0 <= a <= {T}: Taylor series P(y) in y = a^2 / 4 (all terms positive).",
+                "    # a^2 = p + pl exactly (FMA); P(y + yl) = P(y) + P'(y) yl with P' from the same Horner",
+                "    # pass, which removes the rounding of y (amplified by y P'/P, up to ~3.7 at a = 8)",
+                "    comptime F = SIMD[DType.float64, w]",
+                "    var p = a * a",
+                "    var y = F(0.25) * p",
+                "    var yl = F(0.25) * a.fma(a, -p)",
+                f"    var acc = F({coefs[-1]!r})",
+                "    var dacc = F(0)"]
+        for c in reversed(coefs[:-1]):
+            out += ["    dacc = y.fma(dacc, acc)", f"    acc = y.fma(acc, F({c!r}))"]
+        out.append("    acc = yl.fma(dacc, acc)")
+        if n == 0:
+            out.append("    return acc")
+        elif n == 1:
+            out.append("    return (F(0.5) * a) * acc")
+        else:
+            out += ["    var h = F(0.5) * a", "    return (h * h) * acc"]
+    for n, coefs in ((0, BESSEL_G0_COEFS), (1, BESSEL_G1_COEFS)):
+        out += ["", "", "@always_inline",
+                f"def _bessel_g{n}[w: Int](u: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:",
+                f"    # sqrt(x) exp(-x) I_{n}(x) at u = {T} / x in [0, 1]: Horner in v = u - 1/2",
+                "    comptime F = SIMD[DType.float64, w]",
+                "    var v = u - F(0.5)"]
+        out += _horner_lines("v", [float(c) for c in coefs])
+        out.append("    return acc")
+    for n in (0, 1, 2):
+        large = {0: "_bessel_g0[w](u)", 1: "_bessel_g1[w](u)",
+                 2: "_bessel_g0[w](u) - (F(2) / b) * _bessel_g1[w](u)"}[n]
+        sign = ["    res = (_bitcast[DType.int64, w](x).lt(SIMD[DType.int64, w](0))).select(-res, res)"] if n % 2 else []
+        out += ["", "", "@always_inline",
+                f"def _bessel_large{n}[w: Int](b: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:",
+                f"    # sqrt(b) exp(-b) I_{n}(b) for b > {T} (b = inf gives the limit g(0))",
+                "    comptime F = SIMD[DType.float64, w]",
+                f"    var u = F({T}) / b",
+                f"    return {large}",
+                "", "", "@always_inline",
+                f"def sive{n}[w: Int](x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:",
+                f"    # exp(-|x|) I_{n}(x). Pieces are selected per lane; a piece no lane needs is skipped.",
+                "    comptime F = SIMD[DType.float64, w]",
+                "    var a = abs(x)",
+                f"    var small = a.le(F({T}))",
+                "    var big = ~small",
+                "    var res = F(0)",
+                "    if small.reduce_or():",
+                "        var s = small.select(a, F(0))",
+                f"        res = small.select(_bessel_taylor{n}[w](s) * sexp[w](-s), res)",
+                "    if big.reduce_or():",
+                f"        var b = big.select(a, F({2 * float(BESSEL_T)!r}))",
+                f"        res = big.select(_bessel_large{n}[w](b) / sqrt(b), res)",
+                *sign,
+                "    return _isnan[w](x).select(x, res)",
+                "", "", "@always_inline",
+                f"def sbi{n}[w: Int](x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:",
+                f"    # I_{n}(x); exp(a) = (1 - d) 2^k from _exp_core, applied with one FMA and an exact scaling",
+                "    comptime F = SIMD[DType.float64, w]",
+                "    var a = abs(x)",
+                f"    var small = a.le(F({T}))",
+                "    var big = ~small",
+                "    var res = F(0)",
+                "    if small.reduce_or():",
+                "        var s = small.select(a, F(0))",
+                f"        res = small.select(_bessel_taylor{n}[w](s), res)",
+                "    if big.reduce_or():",
+                "        var b = min(big.select(a, F(16)), F(720))   # I_n(720) overflows; inf below",
+                f"        var p = _bessel_large{n}[w](b) / sqrt(b)",
+                "        var e = _exp_core[w](b, F(0))",
+                "        var r = _scalbn[w]((-e[0]).fma(p, p), e[1])",
+                "        res = big.select(a.gt(F(720)).select(F(POS_INF), r), res)",
+                *sign,
+                "    return _isnan[w](x).select(x, res)"]
+    out += ["", "", "@always_inline",
+            "def sive[w: Int](v: SIMD[DType.float64, w], x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:",
+            "    # Ive(v, x) for integer |v| <= 2 (the code generator only emits constant orders, so one",
+            "    # branch runs); other orders give NaN",
+            "    comptime F = SIMD[DType.float64, w]",
+            "    var n = abs(v)",
+            "    var res = F(NAN)",
+            "    if n.eq(F(0)).reduce_or():",
+            "        res = n.eq(F(0)).select(sive0[w](x), res)",
+            "    if n.eq(F(1)).reduce_or():",
+            "        res = n.eq(F(1)).select(sive1[w](x), res)",
+            "    if n.eq(F(2)).reduce_or():",
+            "        res = n.eq(F(2)).select(sive2[w](x), res)",
+            "    return res"]
+    return "\n".join(out) + "\n"
 
 PRELUDE = r'''
 # ---- Phase 7: vectorized transcendentals (pytensor_mojo/mojo_math.py) -------------------
@@ -707,6 +828,207 @@ def verfcx_libm[w: Int](x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
             r[l] = (_INV_SQRTPI / v) * (1.0 - s * (1.0 - 3.0 * s * (1.0 - 5.0 * s * (1.0 - 7.0 * s * (1.0 - 9.0 * s
                 * (1.0 - 11.0 * s * (1.0 - 13.0 * s * (1.0 - 15.0 * s))))))))
     return r
+
+
+# ---- trigamma, erfinv, erfcinv ---------------------------------------------------------------
+@always_inline
+def _sinpi[w: Int](x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
+    # |sin(pi x)| with the exact reduction of _cotpi (sign dropped: callers square it)
+    comptime F = SIMD[DType.float64, w]
+    var a = abs(x - round(x))
+    var near = a.le(F(0.25))
+    var b = near.select(a, F(0.5) - a)
+    var z = b * F(_PI)
+    var y = b.fma(F(_PI), -z) + b * F(_PI_LO)
+    return near.select(_sin_kernel[w](z, y), _cos_kernel[w](z, y))
+
+
+@always_inline
+def _trigamma_pos[w: Int](x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
+    # psi_1(x), finite x > 0: upward recurrence psi_1(y) = psi_1(y + 1) + 1/y^2 to y >= 12 (all
+    # terms positive), then 1/y + 1/(2y^2) + sum_{k=1..8} B_2k / y^(2k+1) (next term < 2e-18 rel).
+    # The recurrence sum is kept in double-double: each 1/y^2 carries its rounding (y^2 = p + pl
+    # by FMA, the reciprocal's residual by FMA), and TwoSum keeps the additions' errors, since the
+    # largest term comes first.
+    comptime F = SIMD[DType.float64, w]
+    var acc = F(0)
+    var lo = F(0)
+    var y = x
+    var m = y.lt(F(12))
+    while m.reduce_or():
+        var p = y * y
+        var pl = y.fma(y, -p)
+        var t = F(1) / p
+        var tl = t * ((-t).fma(p, F(1)) - t * pl)       # 1/(p + pl) - t to first order
+        var sm = _two_sum[w](acc, t)
+        acc = m.select(sm[0], acc)
+        lo = m.select(lo + (sm[1] + tl), lo)
+        y = m.select(y + F(1), y)
+        m = y.lt(F(12))
+    var r = F(1) / y
+    var r2 = r * r
+    var ser = r2 * (F(1.0 / 6.0) + r2 * (F(-1.0 / 30.0) + r2 * (F(1.0 / 42.0) + r2 * (F(-1.0 / 30.0)
+        + r2 * (F(5.0 / 66.0) + r2 * (F(-691.0 / 2730.0) + r2 * (F(7.0 / 6.0) + r2 * F(-3617.0 / 510.0))))))))
+    return acc + (lo + (r + r * (F(0.5) * r + ser)))
+
+
+@always_inline
+def strigamma[w: Int](x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
+    # trigamma = polygamma(1, x). x <= 0: reflection psi_1(x) = pi^2 / sin^2(pi x) - psi_1(1 - x)
+    # (psi_1(1 - x) <= pi^2/6 < pi^2 / sin^2, so no cancellation). Poles, +-0 and -inf give +inf
+    # (scipy's values).
+    comptime F = SIMD[DType.float64, w]
+    var pos = x.gt(F(0))
+    var xp = pos.select(x, F(1) - x)
+    xp = xp.lt(F(POS_INF)).select(xp, F(2))              # inf and NaN lanes: placeholder
+    var t = _trigamma_pos[w](xp)
+    var res = t
+    if (~pos).reduce_or():
+        var q = F(_PI) / _sinpi[w](x)
+        res = pos.select(t, q * q - t)
+    res = (pos & x.lt(F(1e-150))).select((F(1) / x) / x, res)   # 1/x^2 alone (x^2 may be subnormal)
+    res = x.eq(F(POS_INF)).select(F(0), res)
+    res = (x.le(F(0)) & x.eq(round(x))).select(F(POS_INF), res)   # poles, +-0 and -inf
+    return _isnan[w](x).select(x, res)
+
+
+comptime _SQRTPI_2 = 0.88622692545275801364908374167057259   # sqrt(pi) / 2
+comptime _HALF_LOG_PI = 0.57236494292470008707171367567652935
+
+
+@always_inline
+def _erfinv_small[w: Int](y: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
+    # erfinv(y) for |y| <= 1/2: Maclaurin guess (4 terms, <= 7e-4 rel), then two Halley steps on
+    # erf(x) - y (cubic: <= 4e-12, then below rounding)
+    comptime F = SIMD[DType.float64, w]
+    var y2 = y * y
+    var x = y * (F(_SQRTPI_2) + y2 * (F(0.23201366653465447) + y2 * (F(0.12755617530559793)
+        + y2 * F(0.08655212924154751))))
+    comptime for i in range(2):
+        var u = (serf[w](x) - y) * sexp[w](x * x) * F(_SQRTPI_2)
+        x = x - u / (F(1) + x * u)
+    return x
+
+
+@always_inline
+def _erfcinv_tail[w: Int](z: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
+    # x >= 0 with erfc(x) = z for z in (0, 1/2]. Guess from erfc(x) ~ exp(-x^2) / (x sqrt(pi)):
+    # x^2 = L - log(L)/2 - log(pi)/2, L = -log z (about 16% rel at z = 1/2), then three Halley steps
+    # on erfc(x) - z, written with erfcx so nothing underflows: u = (z exp(x^2) - erfcx(x)) sqrt(pi)/2.
+    # z exp(x^2) is formed as (z 2^64)(1 - d) 2^(k - 64) (x^2 exact as p + pl by FMA), so a subnormal
+    # z keeps its digits and exp(x^2) never overflows.
+    comptime F = SIMD[DType.float64, w]
+    comptime I = SIMD[DType.int64, w]
+    var L = -slog[w](z)
+    var x = sqrt(max(L - F(0.5) * slog[w](L) - F(_HALF_LOG_PI), F(0.01)))
+    var zs = z * F(18446744073709551616.0)
+    comptime for i in range(3):
+        var p = x * x
+        var pl = x.fma(x, -p)
+        var e = _exp_core[w](p, pl)
+        var ze = _scalbn[w]((-e[0]).fma(zs, zs), e[1] - I(64))
+        var u = (ze - serfcx[w](x)) * F(_SQRTPI_2)
+        x = x - u / (F(1) + x * u)
+    return x
+
+
+@always_inline
+def serfinv[w: Int](y: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
+    # inverse of erf on [-1, 1]: Halley on erf for |y| <= 1/2, otherwise erfcinv of the exact
+    # 1 - |y| (Sterbenz) with the sign of y
+    comptime F = SIMD[DType.float64, w]
+    var a = abs(y)
+    var small = a.le(F(0.5))
+    var big = a.gt(F(0.5)) & a.lt(F(1))
+    var res = F(0)
+    if small.reduce_or():
+        res = small.select(_erfinv_small[w](small.select(y, F(0))), res)
+    if big.reduce_or():
+        var t = _erfcinv_tail[w](big.select(F(1) - a, F(0.25)))
+        res = big.select(y.lt(F(0)).select(-t, t), res)
+    res = a.eq(F(1)).select(y.lt(F(0)).select(F(NEG_INF), F(POS_INF)), res)
+    res = a.gt(F(1)).select(F(NAN), res)
+    return _isnan[w](y).select(y, res)
+
+
+@always_inline
+def serfcinv[w: Int](z: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
+    # inverse of erfc on [0, 2]: tail solve for z < 1/2, minus the tail solve at the exact 2 - z
+    # for z > 3/2, and erfinv of the exact 1 - z in between
+    comptime F = SIMD[DType.float64, w]
+    var lo = z.gt(F(0)) & z.lt(F(0.5))
+    var hi = z.gt(F(1.5)) & z.lt(F(2))
+    var mid = z.ge(F(0.5)) & z.le(F(1.5))
+    var res = F(NAN)
+    if (lo | hi).reduce_or():
+        var t = _erfcinv_tail[w](lo.select(z, hi.select(F(2) - z, F(0.25))))
+        res = lo.select(t, hi.select(-t, res))
+    if mid.reduce_or():
+        res = mid.select(_erfinv_small[w](mid.select(F(1) - z, F(0))), res)
+    res = z.eq(F(0)).select(F(POS_INF), z.eq(F(2)).select(F(NEG_INF), res))
+    return _isnan[w](z).select(z, res)
+
+
+# B_2j / (2j)! for j = 1..12 (Euler-Maclaurin tail of the Hurwitz zeta function)
+comptime _PG_BERN = [0.08333333333333333, -0.001388888888888889, 3.306878306878307e-05, -8.267195767195768e-07, 2.08767569878681e-08, -5.284190138687493e-10, 1.3382536530684679e-11, -3.3896802963225827e-13, 8.586062056277845e-15, -2.174868698558062e-16, 5.5090028283602295e-18, -1.3954464685812522e-19]
+
+
+def _polygamma1(n: Float64, x: Float64) -> Float64:
+    # polygamma(n, x) = (-1)^(n+1) n! zeta(n + 1, x) for integer n >= 2 (n = 0, 1: spsi, strigamma).
+    # zeta(s, x) = sum_(k < K) (x + k)^-s + Euler-Maclaurin tail at y = x + K >= s + 20 with 12
+    # Bernoulli terms (each term ratio <= ((s + 24) / (2 pi y))^2 <= 0.04, so the tail is below
+    # 1e-17 relative). Negative non-integer x sums the terms directly from x (at most 1e4 + s + 20
+    # of them; x < -1e4 gives NaN). Poles and -inf give (-1)^(n+1) inf, +inf gives signed 0 (scipy).
+    if _isnan[1](n)[0] or _isnan[1](x)[0]:
+        return NAN
+    if n < 0.0 or n != external_call["floor", Float64](n):
+        return NAN
+    if n == 0.0:
+        return spsi[1](x)
+    if n == 1.0:
+        return strigamma[1](x)
+    var odd = external_call["fmod", Float64](n, 2.0) == 1.0
+    var sgn = 1.0 if odd else -1.0
+    if x == POS_INF:
+        return sgn * 0.0
+    if x <= 0.0 and x == external_call["floor", Float64](x):
+        return sgn * POS_INF
+    if x < -1.0e4:
+        return NAN
+    var s = n + 1.0
+    var fac = 1.0
+    var k = 2.0
+    while k <= n:
+        fac *= k
+        k += 1.0
+    var acc = 0.0
+    var comp = 0.0          # Neumaier compensation: the terms are summed largest first
+    var y = x
+    while y < s + 20.0:
+        var t = external_call["pow", Float64](y, -s)
+        if abs(t) == POS_INF:                 # x within ~1e-300^(1/s) of a pole or 0
+            return sgn * fac * t
+        var sm = acc + t
+        comp += ((acc - sm) + t) if abs(acc) >= abs(t) else ((t - sm) + acc)
+        acc = sm
+        y += 1.0
+    var tail = external_call["pow", Float64](y, 1.0 - s) / (s - 1.0) + 0.5 * external_call["pow", Float64](y, -s)
+    var r2 = 1.0 / (y * y)
+    var term = s * external_call["pow", Float64](y, -s - 1.0)
+    var em = 0.0
+    comptime for i in range(12):
+        comptime b = _PG_BERN[i]
+        em += b * term
+        term *= (s + Float64(2 * i + 1)) * (s + Float64(2 * i + 2)) * r2
+    return sgn * fac * (acc + (comp + (tail + em)))
+
+
+@always_inline
+def vpolygamma[w: Int](n: SIMD[DType.float64, w], x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
+    var r = SIMD[DType.float64, w]()
+    comptime for l in range(w):
+        r[l] = _polygamma1(n[l], x[l])
+    return r
 '''
 
 
@@ -720,18 +1042,26 @@ def prelude() -> str:
             .replace("__PSI_COEFS__", ", ".join(repr(float(c)) for c in PSI_COEFS))
             .replace("__ERFCX_A__", repr(ERFCX_A)).replace("__ERFCX_B__", repr(ERFCX_B))
             .replace("__ERFCX_MID__", repr(ERFCX_MID)).replace("__ERFCX_C0_LO__", repr(ERFCX_C0_LO)).replace("__ERFCX_N__", str(len(ERFCX_COEFS)))
-            .replace("__ERFCX_COEFS__", ", ".join(repr(float(c)) for c in ERFCX_COEFS)))
+            .replace("__ERFCX_COEFS__", ", ".join(repr(float(c)) for c in ERFCX_COEFS))
+            + _bessel_src())
 
 
 # scalar-op name -> (SIMD implementation, libm per-lane fallback). Templates take (w, arg).
 _SIMD = {"exp": "sexp[{w}]({a})", "log": "slog[{w}]({a})", "log1p": "slog1p[{w}]({a})",
          "expm1": "sexpm1[{w}]({a})", "gammaln": "slgamma[{w}]({a})",
          "psi": "spsi[{w}]({a})", "erf": "serf[{w}]({a})", "erfc": "serfc[{w}]({a})",
-         "erfcx": "serfcx[{w}]({a})"}
+         "erfcx": "serfcx[{w}]({a})",
+         "i0e": "sive0[{w}]({a})", "i1e": "sive1[{w}]({a})",
+         "i0": "sbi0[{w}]({a})", "i1": "sbi1[{w}]({a})",
+         "trigamma": "strigamma[{w}]({a})", "erfinv": "serfinv[{w}]({a})", "erfcinv": "serfcinv[{w}]({a})"}
 _LIBM = {"exp": "vexp[{w}]({a})", "log": 'vlibm1["log", {w}]({a})', "log1p": 'vlibm1["log1p", {w}]({a})',
          "expm1": 'vlibm1["expm1", {w}]({a})', "gammaln": "vlgamma[{w}]({a})",
          "psi": "vpsi[{w}]({a})", "erf": 'vlibm1["erf", {w}]({a})', "erfc": 'vlibm1["erfc", {w}]({a})',
-         "erfcx": "verfcx_libm[{w}]({a})"}
+         "erfcx": "verfcx_libm[{w}]({a})",
+         # no libm Bessel I: the vectorized kernels serve both modes
+         "i0e": "sive0[{w}]({a})", "i1e": "sive1[{w}]({a})",
+         "i0": "sbi0[{w}]({a})", "i1": "sbi1[{w}]({a})",
+         "trigamma": "strigamma[{w}]({a})", "erfinv": "serfinv[{w}]({a})", "erfcinv": "serfcinv[{w}]({a})"}
 
 
 def call(name: str, w: str, a: str) -> str:

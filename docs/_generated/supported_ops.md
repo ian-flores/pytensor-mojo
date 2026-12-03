@@ -55,18 +55,27 @@
 | `EQ` | inline SIMD |
 | `Erf` | vectorized fdlibm erf, pieces selected per lane (`mojo_math`) |
 | `Erfc` | vectorized fdlibm erfc, pieces selected per lane, double-double where erfc is small (`mojo_math`) |
+| `Erfcinv` | vectorized erfcinv: asymptotic guess and Halley steps on erfc / erfcx (`mojo_math`) |
 | `Erfcx` | vectorized erfcx: exp(x^2) erfc(x) below 0.25, fitted polynomial to 1.25, fdlibm erfc rationals with the x^2 terms cancelled, asymptotic series (`mojo_math`) |
+| `Erfinv` | vectorized erfinv: series or asymptotic guess and Halley steps on erf / erfc (`mojo_math`) |
 | `Exp` | vectorized fdlibm-style exp (`mojo_math`, <= 1 ulp) |
+| `Exp2` | libm `exp2` per lane |
 | `Expm1` | vectorized fdlibm-style expm1 (`mojo_math`, <= 1 ulp) |
 | `Floor` | libm `floor` per lane |
 | `GE` | inline SIMD |
 | `GT` | inline SIMD |
+| `Gamma` | libm `tgamma` per lane |
 | `GammaLn` | vectorized: Chebyshev kernel at the zeros, recurrence, Stirling (`mojo_math`); libm for x <= 0 |
+| `I0` | vectorized I0: Taylor series below abs(x) = 8, fitted polynomial times a scaled exp above (<= 3 ulp) (`mojo_math`) |
+| `I0e` | vectorized I0e: Taylor series below abs(x) = 8, fitted polynomial in 8/x above (<= 3 ulp) (`mojo_math`) |
+| `I1` | vectorized I1: Taylor series below abs(x) = 8, fitted polynomial times a scaled exp above (<= 4 ulp) (`mojo_math`) |
+| `I1e` | vectorized I1e: Taylor series below abs(x) = 8, fitted polynomial in 8/x above (<= 3 ulp) (`mojo_math`) |
 | `Identity` | inline SIMD |
 | `IntDiv` | libm `floor` / `fmod` per sign case (C backend semantics); integers: exact, zero divisor gives 0 |
 | `Invert` | inline SIMD on bools; on integers, in the integer's own width |
 | `IsInf` | inline SIMD |
 | `IsNan` | inline SIMD |
+| `Ive` | vectorized Ive for constant integer orders -2..2 (order checked at compile time), via the I0e / I1e / I2e kernels (`mojo_math`) |
 | `LE` | inline SIMD |
 | `LT` | inline SIMD |
 | `Log` | vectorized fdlibm-style log (`mojo_math`, <= 1 ulp) |
@@ -81,6 +90,7 @@
 | `NEQ` | inline SIMD |
 | `Neg` | inline SIMD |
 | `OR` | inline SIMD on bools; on integers, in the integer's own width |
+| `PolyGamma` | own per-lane implementation: (-1)^(n+1) n! zeta(n+1, x), compensated sum and Euler-Maclaurin tail; n = 0, 1 use psi, trigamma |
 | `Pow` | libm `pow` per lane |
 | `Psi` | vectorized psi: Horner kernel on [1, 2), compensated recurrence, asymptotic series; vectorized reflection for x <= 0 (`mojo_math`) |
 | `Reciprocal` | inline SIMD |
@@ -98,6 +108,7 @@
 | `Switch` | inline SIMD |
 | `Tan` | libm `tan` per lane |
 | `Tanh` | libm `tanh` per lane |
+| `TriGamma` | vectorized trigamma: double-double recurrence, asymptotic series; reflection for x <= 0 (`mojo_math`) |
 | `TrueDiv` | inline SIMD |
 | `Trunc` | libm `trunc` per lane |
 | `XOR` | inline SIMD on bools; on integers, in the integer's own width |

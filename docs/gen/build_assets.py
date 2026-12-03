@@ -8,6 +8,7 @@ Writes into docs/_generated/:
   kernels7_spec.md      kernel time, libm per lane vs vectorized transcendentals
   accuracy10_spec.md    vectorized psi/erf/erfc/erfcx accuracy (10M points each)
   kernels10_spec.md     kernel time before vs after vectorized psi/erf/erfc/erfcx
+  accuracy_sf_spec.md   Bessel I, trigamma, polygamma, gamma, exp2, erfinv, erfcinv accuracy (200k points each)
   supported_ops.md      tensor and scalar op tables, read from ndcodegen's dispatch and op table
                         (and the extension ops in ndcodegen_ext)
   posteriordb_*.md      posteriordb coverage and missing-op ranking, from bench/posteriordb_results.json
@@ -155,6 +156,16 @@ def accuracy10_spec():
     return "\n".join(lines) + "\n"
 
 
+def accuracy_sf_spec():
+    rows = json.loads((BENCH / "special_fns_accuracy.json").read_text())
+    lines = ["| Parameter | Conditions | n | Mean | Max | Unit | Within 0.5 ulp | Max rel. error |",
+             "|---|---|---:|---:|---:|---|---:|---:|"]
+    for r in rows:
+        lines.append(f"| {r['func']} error | {r['set']} | {r['n']:,} | {r['mean_ulp']:.3f} | {r['max_ulp']:.3f} | ulp | "
+                     f"{100 * r['frac_le_half']:.2f}% | {r['max_rel']:.1e} |")
+    return "\n".join(lines) + "\n"
+
+
 K10_LABEL = {"beta_binomial_G200": "Beta-Binomial G=200 (psi, lgamma)",
              "probit_N5000": "probit regression N=5k (erfc)",
              "censored_normal_N5000": "censored normal N=5k (erfc, erfcx)"}
@@ -228,6 +239,18 @@ def _impl_of(fn, arity):
                   ("serf", "fdlibm erf, pieces selected per lane")):
         if k + "[" in e:
             return f"vectorized {nm} (`mojo_math`)"
+    for k, nm in (("sive[", "Ive for constant integer orders -2..2 (order checked at compile time), via the I0e / I1e / I2e kernels"),
+                  ("sive0", "I0e: Taylor series below abs(x) = 8, fitted polynomial in 8/x above (<= 3 ulp)"),
+                  ("sive1", "I1e: Taylor series below abs(x) = 8, fitted polynomial in 8/x above (<= 3 ulp)"),
+                  ("sbi0", "I0: Taylor series below abs(x) = 8, fitted polynomial times a scaled exp above (<= 3 ulp)"),
+                  ("sbi1", "I1: Taylor series below abs(x) = 8, fitted polynomial times a scaled exp above (<= 4 ulp)"),
+                  ("strigamma", "trigamma: double-double recurrence, asymptotic series; reflection for x <= 0"),
+                  ("serfcinv", "erfcinv: asymptotic guess and Halley steps on erfc / erfcx"),
+                  ("serfinv", "erfinv: series or asymptotic guess and Halley steps on erf / erfc")):
+        if k in e:
+            return f"vectorized {nm} (`mojo_math`)"
+    if "vpolygamma" in e:
+        return "own per-lane implementation: (-1)^(n+1) n! zeta(n+1, x), compensated sum and Euler-Maclaurin tail; n = 0, 1 use psi, trigamma"
     if "vpsi" in e:
         return "own implementation (reflection, root Taylor series, compensated recurrence + asymptotic)"
     if "vlgamma" in e:
@@ -404,6 +427,7 @@ def build():
         "kernels7_spec.md": kernels7_spec(),
         "accuracy10_spec.md": accuracy10_spec(),
         "kernels10_spec.md": kernels10_spec(),
+        "accuracy_sf_spec.md": accuracy_sf_spec(),
         "supported_ops.md": supported_ops(),
         "distributions.md": distributions(),
         **posteriordb_tables(),

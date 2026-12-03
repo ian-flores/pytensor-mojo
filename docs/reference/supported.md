@@ -23,7 +23,8 @@ gallery notebook or test model):
 - **sorting** (`pt.sort`, `pt.argsort`);
 - **CDFs of gamma-family and beta-family distributions** (incomplete gamma and beta functions),
   so censoring or truncation of those likelihoods;
-- the trigamma and Bessel functions, and general matrix solves, inverses and determinants
+- Bessel J and K functions, `Ive` with a non-integer or non-constant order, `owens_t` and
+  `hyp2f1` (not planned for now), and general matrix solves, inverses and determinants
   (triangular solves and Cholesky do work);
 - PyMC helpers built from `OpFromGraph` whose inside uses any of the above;
 - minibatching, variational inference, discrete variables and non-NUTS samplers: these are

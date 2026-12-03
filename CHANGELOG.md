@@ -116,6 +116,24 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 - posteriordb: both exact GPs now compile and match the reference (23 of 28 compile).
   `models.Port.rtol` documents a looser PyMC tolerance for ill-conditioned ports, and
   `sweep.py --merge` re-runs a subset without dropping the other results.
+- Bessel and more special functions (#19, #21), all vectorized in `pytensor_mojo/mojo_math.py`
+  unless noted, with 40-digit `Decimal` references (`bench/hiprec_ref.py`), an accuracy
+  bench (`bench/special_fns_accuracy.py`, 200k points per function) and
+  `tests/test_special_fns.py`:
+  - `I0e`, `I1e` (PyMC's ops, used by `VonMises` and `Rice`), `I0`, `I1`, and `Ive` with a
+    constant integer order in -2..2 (what `grad(I1)` and `grad(Ive)` need; other orders raise
+    and are reported by `missing_ops`). Taylor series below |x| = 8, polynomials in 8/x fitted
+    by `bench/fit_bessel.py` above; <= 3.5 ulp (Ive order 2: <= 4.2). `I0` / `I1` stay finite
+    up to their overflow at |x| = 713.98, and `I0(+-inf)` is `inf` (SciPy gives NaN).
+  - `TriGamma` (double-double recurrence, reflection for x <= 0) and `PolyGamma` (per lane,
+    Hurwitz zeta with an Euler-Maclaurin tail), so `grad(psi)` and `grad(tri_gamma)` compile.
+  - `Erfinv`, `Erfcinv`: Halley steps on the vectorized erf / erfc / erfcx, <= 2.5 ulp,
+    including subnormal `erfcinv` arguments (SciPy returns inf below about 1e-308).
+  - `Gamma` and `Exp2` through libm `tgamma` / `exp2` per lane.
+  - `VonMises` (likelihood) and `Rice` (likelihood and prior) added to the Phase 4 census
+    models; they match PyMC at rtol 1e-10. `VonMises` as a prior also needs `ArcTan2`.
+  - Not planned for now: `Kve`, `J0`, `J1`, `Jv`, `Ive` with non-integer or non-constant
+    order, `Owens_t`, `Hyp2F1`.
 
 ### Fixed
 

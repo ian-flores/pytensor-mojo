@@ -25,6 +25,10 @@ binn = np.full(N, 10)
 bink = rng.binomial(10, 0.3, size=N)
 bern = rng.integers(0, 2, size=N)
 X = rng.normal(size=(N, 2))
+# drawn from a separate generator so the data above stay as they were
+_rng2 = np.random.default_rng(1)
+angles = _rng2.vonmises(0.3, 2.0, size=N)    # circular data in (-pi, pi)
+rice = np.abs(_rng2.normal(3.0, 1.5, size=N)) + 0.05   # positive, up to ~8
 
 
 def obs_models():
@@ -52,6 +56,10 @@ def obs_models():
         "Weibull": m(lambda: pm.Weibull("y", alpha=pm.HalfNormal("a", f64(3)), beta=pm.HalfNormal("b", f64(3)), observed=pos)),
         "Laplace": m(lambda: pm.Laplace("y", mu=pm.Normal("mu", f64(0), f64(2)), b=pm.HalfNormal("b", f64(2)), observed=real)),
         "Cauchy": m(lambda: pm.Cauchy("y", alpha=pm.Normal("mu", f64(0), f64(2)), beta=pm.HalfNormal("b", f64(2)), observed=real)),
+        # I0e / I1e (logp and its kappa gradient); angles in (-pi, pi)
+        "VonMises": m(lambda: pm.VonMises("y", mu=pm.Normal("mu", f64(0), f64(1)), kappa=pm.HalfNormal("k", f64(5)), observed=angles)),
+        # I0e of x nu / sigma^2 over a wide range (Taylor and large-x kernels both used)
+        "Rice": m(lambda: pm.Rice("y", nu=pm.HalfNormal("nu", f64(3)), sigma=pm.HalfNormal("s", f64(2)), observed=rice)),
     }
 
 
@@ -75,6 +83,8 @@ def prior_models():
         "Cauchy": m(lambda: pm.Cauchy("x", alpha=f64(0), beta=f64(1), shape=3)),
         "Uniform (interval)": m(lambda: pm.Uniform("x", lower=f64(-1), upper=f64(2), shape=3)),
         "HalfCauchy": m(lambda: pm.HalfCauchy("x", beta=f64(1), shape=3)),
+        "Rice": m(lambda: pm.Rice("x", nu=f64(2), sigma=f64(1), shape=3)),
+        "VonMises": m(lambda: pm.VonMises("x", mu=f64(0.3), kappa=f64(2), shape=3)),
     }
 
 
