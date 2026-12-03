@@ -19,6 +19,16 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   sorted by a stable merge sort with NaN last, so `sort` matches NumPy for every `kind` and
   `argsort` matches NumPy's stable order, which is also `"quicksort"`'s on rows without ties.
   Fused gathers and scatters read such computed (float64-stored) indices lane by lane.
+- General linear algebra (issue #23): `pt.linalg.solve` (`assume_a` gen, sym and pos),
+  `cho_solve`, `inv`, `det`, `slogdet` and `lu_factor` / `lu_solve`, with the gradients
+  PyTensor builds for them (LU factor, triangular solves and a permutation gather). LU with
+  partial pivoting in LAPACK `getf2` order; values and gradients match the C backend at rtol
+  1e-12. Singular input gives what PyTensor gives (NaN solve, zero det, (0, -inf) slogdet),
+  except `inv`, which is NaN where NumPy raises. `Blockwise` batch dims of all of these and
+  of `Cholesky` / `SolveTriangular`, and `BatchedDot` (the batched Cholesky gradient), so
+  `MvNormal` with a batch of covariances compiles. Four new models (a `det` Potential, a
+  `solve` mean, a hand-written MvNormal with `slogdet`, a batched-covariance MvNormal) match
+  PyMC at rtol 1e-10. The Cholesky is still unblocked.
 - Fused gathers and scatters:
   - advanced indexing with constant index arrays on every dim becomes a 1-D gather or
     scatter-add on a flattened view;

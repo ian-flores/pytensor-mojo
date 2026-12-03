@@ -17,7 +17,7 @@
 | Sampler | nuts-rs with nutpie's settings. On the gallery's `survival_analysis` its chains do not converge (R-hat 5.5) where PyMC's own NUTS does; nutpie fails the same way. Open: [#29](https://github.com/ian-flores/pytensor-mojo/issues/29). |
 | Platform | Built and tested only on macOS / Apple Silicon. Linux should be possible, but the build assumes `.dylib`. |
 | Shapes | Fused loops specialize on static dims, which PyMC models with constant data have. Runtime-shaped graphs use a generic path that does not fuse dots or scatters. |
-| Linear algebra | No BLAS. Mat-vecs are fused into data loops where possible. Unfused `Dot` uses SIMD dot or axpy loops (scalar only for strided layouts); axis reductions are scalar loops. `Cholesky` and `SolveTriangular` are unblocked float64 loops on core 2-D ops (no `Blockwise` batch dims), meant for small-to-moderate N (tested to N = 100; O(N^3) per evaluation). No `Solve`, `MatrixInverse`, `Det` / `SlogDet` or eigen decompositions. With badly conditioned covariances (GP jitter 1e-6 to 1e-10) logp agrees with PyMC only to about cond(K) * eps, as two LAPACKs would. |
+| Linear algebra | No BLAS. Mat-vecs are fused into data loops where possible. Unfused `Dot` uses SIMD dot or axpy loops (scalar only for strided layouts); axis reductions are scalar loops. Float64 only, unblocked O(N^3) loops meant for small-to-moderate N (tested to N = 100): `Cholesky`, `SolveTriangular`, general `Solve` (`assume_a` gen / sym / pos; LU with partial pivoting, or Cholesky for pos), `CholeskySolve`, `MatrixInverse`, `Det`, `SLogDet` and `LUFactor`, with the gradients PyTensor builds for them, and `Blockwise` batch dims of all of these (plus `BatchedDot`). Singular input follows PyTensor where it returns a value (solve: NaN, det: 0, slogdet: (0, -inf)); `inv` of an exactly singular matrix is NaN where NumPy raises. `assume_a="sym"` uses pivoted LU of the mirrored triangle where scipy uses Bunch-Kaufman (same answer to rounding). No eigen, SVD, QR or tridiagonal / banded solves. With badly conditioned covariances (GP jitter 1e-6 to 1e-10) logp agrees with PyMC only to about cond(K) * eps, as two LAPACKs would. |
 | Indexing | Fused gather and scatter are 1-D (`a[idx]`). N-d advanced indexing takes integer index arrays of any rank, 0-d included, broadcast together with full slices elsewhere (`W[i[:, None], i[None, :]]`, `x[idx, k]`, `X[i, :, j]`). Constant index arrays on every dim are flattened to a fused 1-D gather. Row gathers `x[idx]` are read in place, and row scatter-adds are fused with their Elemwise producer. Other patterns are unfused loops, and index arrays of rank > 1 need static shapes. No bool-mask indexing. `set_subtensor` / `inc_subtensor` with basic indices need constant indices and slices. |
 | Special functions | No incomplete gamma or beta, Bessel J or K, `Owens_t` or `Hyp2F1`. Bessel I (`I0`, `I1`, `I0e`, `I1e`, and `Ive` with a constant integer order in -2..2), trigamma, polygamma, gamma, erfinv and erfcinv are supported. |
 | Transcendentals | exp, log, log1p, expm1, lgamma (x > 0), psi, erf, erfc, erfcx, the Bessel I functions, trigamma, erfinv and erfcinv are vectorized. pow, gamma, exp2, trig, hyperbolic and rounding functions are still per-lane libm calls, as are lgamma for x <= 0 and polygamma. |
@@ -39,9 +39,10 @@
    [posteriordb sweep](benchmarks/posteriordb.md) for coverage, the missing-op ranking and
    speed against nutpie. Next: more hierarchical models (most posteriordb hierarchical
    posteriors have no reference draws).
-3. **Linear algebra, first pass done.** Cholesky, triangular solves and diagonal ops: MvNormal,
-   LKJCholeskyCov and exact GPs compile. Next: a blocked or SIMD Cholesky and `Dot` for larger N,
-   `Solve`, `Det` / `SlogDet`, and `Blockwise` batch dims.
+3. **Linear algebra, second pass done.** Cholesky, triangular and general solves, inverse,
+   determinants and diagonal ops, batched through `Blockwise`: MvNormal, LKJCholeskyCov, exact
+   GPs and models using `pt.linalg.solve`, `inv`, `det` and `slogdet` compile. Next: a blocked or
+   SIMD Cholesky and `Dot` for larger N, and eigen / SVD decompositions.
 4. **Scan, first pass done.** Static-length scans and their gradients (ARMA, GARCH, HMM and
    ODE posteriors). Next: dynamic `n_steps`, while-loops, and faster compiles for large bodies.
 5. **Apple GPU many-chain sampler.** float32 batched logp + gradient across many chains. A first

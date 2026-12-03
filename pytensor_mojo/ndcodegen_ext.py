@@ -21,8 +21,8 @@ Ops handled here:
   Bernoulli likelihood with matrix-shaped data (1-D ``All`` is fused by ``ndcodegen``);
 - the scalar op ``Second`` (``second(a, b) = b`` broadcast to ``a``).
 
-Linear algebra (Phase 9; MvNormal, LKJCholeskyCov, exact GPs), core 2-D ops only (no
-``Blockwise`` batch dims), float64, unblocked algorithms:
+Linear algebra (Phase 9; MvNormal, LKJCholeskyCov, exact GPs; issue #23), float64, unblocked
+algorithms:
 
 - ``Cholesky`` (lower or upper): left-looking Cholesky-Crout with a division per entry. A
   non-positive or NaN pivot fills the whole factor with NaN, which is what PyTensor's
@@ -30,6 +30,13 @@ Linear algebra (Phase 9; MvNormal, LKJCholeskyCov, exact GPs), core 2-D ops only
 - ``SolveTriangular`` (lower / upper, unit diagonal, ``b_ndim`` 1 or 2): forward or back
   substitution. An exactly zero diagonal entry fills the result with NaN (LAPACK ``trtrs``
   ``info > 0``);
+- ``Solve`` (assume_a gen / sym / her / pos), ``CholeskySolve``, ``MatrixInverse``, ``Det``,
+  ``SLogDet``, ``LUFactor`` and ``PivotToPermutations``: LU with partial pivoting in LAPACK
+  ``getf2`` order (pos: Cholesky). Singular input gives what PyTensor gives (NaN solve, zero
+  det, (0, -inf) slogdet, NaN LU factor) except ``MatrixInverse``, NaN where NumPy raises.
+  ``ArgSortOp`` of a permutation (the gradient of an LU solve) is its inverse permutation;
+- ``Blockwise`` of all the linear algebra ops here: a loop over the batch dims around the core
+  emitter on strided views (static batch extent 1 broadcasts); and ``BatchedDot``;
 - ``ExtractDiag`` (any offset and axis pair), as a strided view, and ``AllocDiag`` (1-D input);
 - ``AdvancedSubtensor`` / ``AdvancedIncSubtensor`` / ``AdvancedSetSubtensor`` with 1-D integer
   index arrays on consecutive dims and full slices elsewhere, beyond the 1-D gather /
@@ -62,6 +69,13 @@ from pytensor.tensor.shape import SpecifyShape
 from pytensor.tensor.sort import ArgSortOp, SortOp
 from pytensor.tensor.linalg.decomposition.cholesky import Cholesky
 from pytensor.tensor.linalg.solvers.triangular import SolveTriangular
+from pytensor.tensor.linalg.solvers.general import Solve
+from pytensor.tensor.linalg.solvers.psd import CholeskySolve
+from pytensor.tensor.linalg.decomposition.lu import LUFactor, PivotToPermutations
+from pytensor.tensor.linalg.inverse import MatrixInverse
+from pytensor.tensor.linalg.summary import Det, SLogDet
+from pytensor.tensor.blockwise import Blockwise
+from pytensor.tensor.blas import BatchedDot
 from pytensor.tensor import subtensor as _st
 from pytensor.tensor.subtensor import (AdvancedIncSubtensor, AdvancedSubtensor, IncSubtensor, Subtensor,
                                        indices_from_subtensor)
@@ -85,6 +99,16 @@ TENSOR_NOTES = {
     "All (N-d)": "AND over a materialized bool array of ndim >= 2 (`ndcodegen_ext`)",
     "Cholesky": "unblocked left-looking Cholesky, lower or upper; NaN factor when not positive definite, as PyTensor (`ndcodegen_ext`)",
     "SolveTriangular": "forward / back substitution, lower or upper, unit diagonal, 1 or 2-D `b`; NaN on a zero pivot (`ndcodegen_ext`)",
+    "Solve": "assume_a gen / sym / her: LU with partial pivoting (sym reads one triangle); pos: Cholesky; 1 or 2-D `b`; NaN when singular / not positive definite, as PyTensor (`ndcodegen_ext`)",
+    "CholeskySolve": "two triangular solves with the given factor, reads its stated triangle (`ndcodegen_ext`)",
+    "MatrixInverse": "LU with partial pivoting and n right-hand sides; NaN when exactly singular, where NumPy raises (`ndcodegen_ext`)",
+    "Det": "sign * exp(sum log |U[j, j]|) from the LU, as NumPy; 0 when singular (`ndcodegen_ext`)",
+    "SLogDet": "(sign, log |det|) from the LU, as NumPy; (0, -inf) when singular (`ndcodegen_ext`)",
+    "LUFactor": "getrf: unblocked LU with partial pivoting, 0-based swaps; NaN factor on a zero pivot, as PyTensor (`ndcodegen_ext`)",
+    "PivotToPermutations": "row swaps to a permutation or its inverse (`ndcodegen_ext`)",
+    "ArgSortOp (permutation)": "argsort of a `PivotToPermutations` result, its inverse permutation (`ndcodegen_ext`)",
+    "Blockwise (linalg)": "batch dims of Cholesky, SolveTriangular, Solve, CholeskySolve, MatrixInverse, Det, SLogDet, LUFactor, PivotToPermutations, AllocDiag, integer argsort and row gathers: the core op in a loop over the batch (`ndcodegen_ext`)",
+    "BatchedDot": "(k, n, p) x (k, p, m) as row axpys per batch (`ndcodegen_ext`)",
     "ExtractDiag": "strided view, any offset and axis pair (`ndcodegen_ext`)",
     "AllocDiag": "zero matrix with a 1-D diagonal, any offset (`ndcodegen_ext`)",
     "AdvancedSubtensor / AdvancedIncSubtensor (N-d)": "int index arrays of any rank (0-d included) broadcast together, consecutive or separated by full slices (NumPy placement); get, set and inc, duplicates accumulate; constant indices on every dim become a fused 1-D gather, row gathers x[idx] are read in place and row scatter-adds fuse with their Elemwise producer (`ndcodegen_ext`, `fusion_rewrites`)",
@@ -154,6 +178,21 @@ def claims(node) -> bool:
     if isinstance(op, SolveTriangular):
         a, b = node.inputs
         return a.type.ndim == 2 and b.type.ndim == op.b_ndim and a.type.dtype == b.type.dtype == "float64"
+    if isinstance(op, (Solve, CholeskySolve)):
+        a, b = node.inputs
+        if isinstance(op, Solve) and op.assume_a not in ("gen", "sym", "her", "pos"):
+            return False
+        return a.type.ndim == 2 and b.type.ndim == op.b_ndim and a.type.dtype == b.type.dtype == "float64"
+    if isinstance(op, (MatrixInverse, Det, SLogDet, LUFactor)):
+        return node.inputs[0].type.ndim == 2 and node.inputs[0].type.dtype == "float64"
+    if isinstance(op, PivotToPermutations):
+        return node.inputs[0].type.ndim == 1
+    if isinstance(op, ArgSortOp) and _is_perm(node.inputs[0]):
+        return node.inputs[0].type.ndim == 1
+    if isinstance(op, Blockwise):
+        return _bw_claims(node)
+    if isinstance(op, BatchedDot):
+        return all(x.type.dtype == "float64" for x in node.inputs)
     if isinstance(op, ExtractDiag):
         return node.inputs[0].type.ndim >= 2
     if isinstance(op, AllocDiag):
@@ -198,6 +237,26 @@ def emit(cg, node):
         return _cholesky(cg, node)
     if isinstance(op, SolveTriangular):
         return _solve_triangular(cg, node)
+    if isinstance(op, Solve):
+        return _solve_general(cg, node)
+    if isinstance(op, CholeskySolve):
+        return _cholesky_solve(cg, node)
+    if isinstance(op, MatrixInverse):
+        return _matrix_inverse(cg, node)
+    if isinstance(op, Det):
+        return _det(cg, node)
+    if isinstance(op, SLogDet):
+        return _slogdet(cg, node)
+    if isinstance(op, LUFactor):
+        return _lu_factor(cg, node)
+    if isinstance(op, PivotToPermutations):
+        return _pivot_to_perm(cg, node)
+    if isinstance(op, ArgSortOp) and _is_perm(node.inputs[0]):
+        return _argsort_perm(cg, node)
+    if isinstance(op, Blockwise):
+        return _blockwise(cg, node)
+    if isinstance(op, BatchedDot):
+        return _batched_dot(cg, node)
     if isinstance(op, ExtractDiag):
         return _extract_diag(cg, node)
     if isinstance(op, AllocDiag):
@@ -233,6 +292,11 @@ def emit(cg, node):
 def _nd():
     from . import ndcodegen as nd
     return nd
+
+
+def _mm():
+    from . import mojo_math as mm
+    return mm
 
 
 def _materialize(cg, var):
@@ -708,6 +772,533 @@ def _solve_triangular(cg, node):
     _fill(cg, X, nd._mul(n, m), "NAN")
     cg.ind -= 1
     cg.vals[o] = nd.Buf(X, "float64", [n], ["1"]) if op.b_ndim == 1 else Xb
+
+
+# ------------------------------------------------------------------ LU-based linear algebra (issue #23)
+def _alloc_i64(cg, shape):
+    """An Int64 workspace carved out of the float64 arena (same element size)."""
+    p = cg.alloc("float64", shape)
+    q = cg.fresh("wi")
+    cg.emit(f"var {q} = {p}.unsafe_bitcast[Int64]()")
+    return q
+
+
+def _lu_core(cg, A, n, sym_lower=None):
+    """Emit LU with partial pivoting of the n x n view ``A`` (LAPACK ``getf2`` order).
+
+    Returns ``(LU, LUb, piv, info)``: a fresh row-major factor (unit lower L below the diagonal,
+    U on and above it), an Int64 buffer of 0-based row swaps (row j was swapped with piv[j], as
+    ``getrf`` / ``scipy.linalg.lu_factor``), and an Int variable that is 0, or j + 1 for the
+    first exactly zero pivot U[j, j] (``getrf`` ``info > 0``; elimination carries on, as in
+    LAPACK). The pivot is the first entry of largest magnitude in the column (``idamax``).
+    With ``sym_lower`` True / False only the lower / upper triangle of A is read and mirrored
+    (``assume_a="sym"``; LAPACK ``sysv`` reads one triangle too).
+    """
+    nd = _nd()
+    LU = cg.alloc("float64", [n, n])
+    LUb = nd.Buf(LU, "float64", [n, n], [n, "1"])
+    piv = _alloc_i64(cg, [n])
+    rd = cg.scalar_of
+    if sym_lower is None:
+        cg.copy_into(LUb, A, [n, n])
+    else:
+        r, c = cg.fresh("j"), cg.fresh("j")
+        cg.emit(f"for {r} in range({n}):")
+        cg.emit(f"    for {c} in range({n}):")
+        cond = f"{r} >= {c}" if sym_lower else f"{r} <= {c}"
+        cg.emit(f"        if {cond}:")
+        cg.emit(f"            {LU}[unsafe_offset={LUb.index([r, c])}] = {rd(A, [r, c])}")
+        cg.emit("        else:")
+        cg.emit(f"            {LU}[unsafe_offset={LUb.index([r, c])}] = {rd(A, [c, r])}")
+    info, j, p, mx, i, v, c2, t, d, rc, l = (cg.fresh(x) for x in ("info", "j", "p", "s", "j", "s", "j", "s", "s", "s", "s"))
+    at = lambda a, b: f"{LU}[unsafe_offset={LUb.index([a, b])}]"  # noqa: E731
+    cg.emit(f"var {info} = 0")
+    cg.emit(f"for {j} in range({n}):")
+    cg.ind += 1
+    cg.emit(f"var {p} = {j}")
+    cg.emit(f"var {mx} = abs({at(j, j)})")
+    cg.emit(f"for {i} in range({j} + 1, {n}):")
+    cg.emit(f"    var {v} = abs({at(i, j)})")
+    cg.emit(f"    if Bool({v} > {mx}):")
+    cg.emit(f"        {mx} = {v}")
+    cg.emit(f"        {p} = {i}")
+    cg.emit(f"{piv}[unsafe_offset={j}] = Int64({p})")
+    cg.emit(f"if Bool({at(p, j)} != 0.0):")
+    cg.ind += 1
+    cg.emit(f"if {p} != {j}:")
+    cg.emit(f"    for {c2} in range({n}):")
+    cg.emit(f"        var {t} = {at(j, c2)}")
+    cg.emit(f"        {at(j, c2)} = {at(p, c2)}")
+    cg.emit(f"        {at(p, c2)} = {t}")
+    cg.emit(f"var {d} = {at(j, j)}")
+    # getf2: multiply by the reciprocal unless the pivot is tiny (then divide)
+    cg.emit(f"if Bool(abs({d}) >= 2.2250738585072014e-308):")
+    cg.emit(f"    var {rc} = 1.0 / {d}")
+    cg.emit(f"    for {i} in range({j} + 1, {n}):")
+    cg.emit(f"        {at(i, j)} = {at(i, j)} * {rc}")
+    cg.emit("else:")
+    cg.emit(f"    for {i} in range({j} + 1, {n}):")
+    cg.emit(f"        {at(i, j)} = {at(i, j)} / {d}")
+    cg.ind -= 1
+    cg.emit(f"elif {info} == 0:")
+    cg.emit(f"    {info} = {j} + 1")
+    i2 = cg.fresh("j")
+    cg.emit(f"for {i2} in range({j} + 1, {n}):")
+    cg.ind += 1
+    cg.emit(f"var {l} = {at(i2, j)}")
+    _row_loop(cg, LU, LUb.index([i2, f"({j} + 1)"]), LUb.index([j, f"({j} + 1)"]), f"({n} - {j} - 1)", l, "axpy")
+    cg.ind -= 2
+    return LU, LUb, piv, info
+
+
+def _tri_inplace(cg, X, Xb, T, Tb, n, m, lower, unit):
+    """X <- T^-1 X in place for the stated triangle of the row-major n x n factor T (X is a
+    row-major n x m buffer). Same row-axpy order as ``_solve_triangular``."""
+    ii, i, k, dv = cg.fresh("j"), cg.fresh("i"), cg.fresh("j"), cg.fresh("s")
+    cg.emit(f"for {ii} in range({n}):")
+    cg.ind += 1
+    cg.emit(f"var {i} = {ii}" if lower else f"var {i} = {n} - 1 - {ii}")
+    cg.emit(f"for {k} in range({i}):" if lower else f"for {k} in range({i} + 1, {n}):")
+    cg.ind += 1
+    _row_loop(cg, X, Xb.index([i, "0"]), Xb.index([k, "0"]), m, f"{T}[unsafe_offset={Tb.index([i, k])}]", "axpy")
+    cg.ind -= 1
+    if not unit:
+        cg.emit(f"var {dv} = {T}[unsafe_offset={Tb.index([i, i])}]")
+        _row_loop(cg, X, Xb.index([i, "0"]), None, m, dv, "div")
+    cg.ind -= 1
+
+
+def _rhs_copy(cg, B, n, m, b_ndim):
+    """A fresh row-major n x m copy of the right-hand side (m = 1 for a vector)."""
+    nd = _nd()
+    X = cg.alloc("float64", [n, m])
+    Xb = nd.Buf(X, "float64", [n, m], [m, "1"] if m != "1" else ["1", "0"])
+    if b_ndim == 1:
+        cg.copy_into(nd.Buf(X, "float64", [n], ["1"]), B, [n])
+    else:
+        cg.copy_into(Xb, B, [n, m])
+    return X, Xb
+
+
+def _lu_solve_inplace(cg, LU, LUb, piv, X, Xb, n, m):
+    """X <- A^-1 X from getrf's factor: row swaps, unit-lower forward, upper back substitution."""
+    j, p, c, t = cg.fresh("j"), cg.fresh("p"), cg.fresh("j"), cg.fresh("s")
+    cg.emit(f"for {j} in range({n}):")
+    cg.emit(f"    var {p} = Int({piv}[unsafe_offset={j}])")
+    cg.emit(f"    if {p} != {j}:")
+    cg.emit(f"        for {c} in range({m}):")
+    cg.emit(f"            var {t} = {X}[unsafe_offset={Xb.index([j, c])}]")
+    cg.emit(f"            {X}[unsafe_offset={Xb.index([j, c])}] = {X}[unsafe_offset={Xb.index([p, c])}]")
+    cg.emit(f"            {X}[unsafe_offset={Xb.index([p, c])}] = {t}")
+    _tri_inplace(cg, X, Xb, LU, LUb, n, m, lower=True, unit=True)
+    _tri_inplace(cg, X, Xb, LU, LUb, n, m, lower=False, unit=False)
+
+
+def _nan_if(cg, cond, ptr, size):
+    cg.emit(f"if {cond}:")
+    cg.ind += 1
+    _fill(cg, ptr, size, "NAN")
+    cg.ind -= 1
+
+
+def _solve_general(cg, node):
+    """``Solve`` (assume_a gen / sym / her / pos), ``b_ndim`` 1 or 2.
+
+    gen: LU with partial pivoting (``gesv``); sym / her (real, so the same): LU with partial
+    pivoting of the matrix mirrored from the ``lower`` triangle (scipy uses ``sysv``,
+    Bunch-Kaufman; the two agree to rounding on well-conditioned systems); pos: Cholesky of the
+    ``lower`` triangle and two triangular solves (``posv``). When scipy raises LinAlgError
+    (an exactly zero pivot; a non positive definite matrix for pos) PyTensor's ``perform``
+    returns NaN, and so does this.
+    """
+    nd = _nd()
+    a, b = node.inputs
+    o = node.outputs[0]
+    op = node.op
+    A, B = _materialize(cg, a), _materialize(cg, b)
+    n = _sdim(a, A, 0)
+    m = "1" if op.b_ndim == 1 else _sdim(o, B, 1)
+    if op.assume_a == "pos":
+        return _cho_solve_emit(cg, node, A, B, n, m, op.lower, factor=True)
+    LU, LUb, piv, info = _lu_core(cg, A, n, None if op.assume_a == "gen" else bool(op.lower))
+    X, Xb = _rhs_copy(cg, B, n, m, op.b_ndim)
+    _lu_solve_inplace(cg, LU, LUb, piv, X, Xb, n, m)
+    _nan_if(cg, f"{info} != 0", X, nd._mul(n, m))
+    cg.vals[o] = nd.Buf(X, "float64", [n], ["1"]) if op.b_ndim == 1 else Xb
+
+
+def _cho_factor_emit(cg, A, n, lower):
+    """Row-major lower Cholesky factor of the ``lower`` (or upper) triangle of A, and an ok flag
+    (same recurrence as ``_cholesky``)."""
+    nd = _nd()
+    if not lower:
+        A = _T(A)
+    L = cg.alloc("float64", [n, n])
+    Lb = nd.Buf(L, "float64", [n, n], [n, "1"])
+    _fill(cg, L, nd._mul(n, n), "0.0")
+    ok, j, k, i, s, t, d = (cg.fresh(p) for p in ("ok", "j", "j", "j", "s", "s", "s"))
+    rd = cg.scalar_of
+    cg.emit(f"var {ok} = True")
+    cg.emit(f"for {j} in range({n}):")
+    cg.ind += 1
+    cg.emit(f"var {s} = {rd(A, [j, j])}")
+    cg.emit(f"for {k} in range({j}):")
+    cg.emit(f"    {s} -= {L}[unsafe_offset={Lb.index([j, k])}] * {L}[unsafe_offset={Lb.index([j, k])}]")
+    cg.emit(f"if not Bool({s} > 0.0):")
+    cg.emit(f"    {ok} = False")
+    cg.emit("    break")
+    cg.emit(f"var {d} = sqrt({s})")
+    cg.emit(f"{L}[unsafe_offset={Lb.index([j, j])}] = {d}")
+    cg.emit(f"for {i} in range({j} + 1, {n}):")
+    cg.ind += 1
+    cg.emit(f"var {t} = {rd(A, [i, j])}")
+    cg.emit(f"for {k} in range({j}):")
+    cg.emit(f"    {t} -= {L}[unsafe_offset={Lb.index([i, k])}] * {L}[unsafe_offset={Lb.index([j, k])}]")
+    cg.emit(f"{L}[unsafe_offset={Lb.index([i, j])}] = {t} / {d}")
+    cg.ind -= 2
+    return L, Lb, ok
+
+
+def _cho_solve_emit(cg, node, A, B, n, m, lower, factor):
+    """x = (C C^T)^-1 b. ``factor``: C is the Cholesky factor of A (Solve pos), else A already is
+    the factor C (lower) or C^T (upper), as ``CholeskySolve`` / ``potrs``; only that triangle
+    is read."""
+    nd = _nd()
+    o = node.outputs[0]
+    b_ndim = node.op.b_ndim
+    if factor:
+        L, Lb, ok = _cho_factor_emit(cg, A, n, lower)
+    else:
+        Cv = A if lower else _T(A)
+        L = cg.alloc("float64", [n, n])
+        Lb = nd.Buf(L, "float64", [n, n], [n, "1"])
+        r, c = cg.fresh("j"), cg.fresh("j")
+        cg.emit(f"for {r} in range({n}):")
+        cg.emit(f"    for {c} in range({n}):")
+        cg.emit(f"        {L}[unsafe_offset={Lb.index([r, c])}] = {cg.scalar_of(Cv, [r, c])} if {r} >= {c} else 0.0")
+        ok = None
+    X, Xb = _rhs_copy(cg, B, n, m, b_ndim)
+    _tri_inplace(cg, X, Xb, L, Lb, n, m, lower=True, unit=False)
+    LT = nd.Buf(L, "float64", [n, n], ["1", n])     # L^T as a view
+    _tri_inplace(cg, X, Xb, L, LT, n, m, lower=False, unit=False)
+    if ok is not None:
+        _nan_if(cg, f"not {ok}", X, nd._mul(n, m))
+    cg.vals[o] = nd.Buf(X, "float64", [n], ["1"]) if b_ndim == 1 else Xb
+
+
+def _cholesky_solve(cg, node):
+    a, b = node.inputs
+    o = node.outputs[0]
+    A, B = _materialize(cg, a), _materialize(cg, b)
+    n = _sdim(a, A, 0)
+    m = "1" if node.op.b_ndim == 1 else _sdim(o, B, 1)
+    _cho_solve_emit(cg, node, A, B, n, m, node.op.lower, factor=False)
+
+
+def _matrix_inverse(cg, node):
+    """inv(A) by LU and n right-hand sides of the identity (``np.linalg.inv`` uses ``gesv`` the
+    same way). An exactly zero pivot makes numpy raise LinAlgError; here the result is NaN."""
+    nd = _nd()
+    (a,), (o,) = node.inputs, node.outputs
+    A = _materialize(cg, a)
+    n = _sdim(a, A, 0)
+    LU, LUb, piv, info = _lu_core(cg, A, n)
+    X = cg.alloc("float64", [n, n])
+    Xb = nd.Buf(X, "float64", [n, n], [n, "1"])
+    nn = nd._mul(n, n)
+    _fill(cg, X, nn, "0.0")
+    q = cg.fresh("j")
+    cg.emit(f"for {q} in range({n}):")
+    cg.emit(f"    {X}[unsafe_offset={Xb.index([q, q])}] = 1.0")
+    _lu_solve_inplace(cg, LU, LUb, piv, X, Xb, n, n)
+    _nan_if(cg, f"{info} != 0", X, nn)
+    cg.vals[o] = Xb
+
+
+def _slogdet_core(cg, A, n):
+    """(sign, logabsdet) variables as numpy's ``slogdet``: from getrf's factor, the sign of the
+    permutation times the signs of U's diagonal, and the sum of log |U[j, j]|; an exactly zero
+    pivot gives (0, -inf)."""
+    LU, LUb, piv, info = _lu_core(cg, A, n)
+    sg, ld, j, u = cg.fresh("s"), cg.fresh("s"), cg.fresh("j"), cg.fresh("s")
+    cg.emit(f"var {sg} = Float64(1.0)")
+    cg.emit(f"var {ld} = Float64(0.0)")
+    cg.emit(f"for {j} in range({n}):")
+    cg.emit(f"    if Int({piv}[unsafe_offset={j}]) != {j}:")
+    cg.emit(f"        {sg} = -{sg}")
+    cg.emit(f"    var {u} = {LU}[unsafe_offset={LUb.index([j, j])}]")
+    cg.emit(f"    if Bool({u} < 0.0):")
+    cg.emit(f"        {sg} = -{sg}")
+    cg.emit(f"    {ld} += {_mm().call('log', '1', f'abs({u})')}")
+    cg.emit(f"if {info} != 0:")
+    cg.emit(f"    {sg} = 0.0")
+    cg.emit(f"    {ld} = NEG_INF")
+    return sg, ld
+
+
+def _det(cg, node):
+    """det(A) = sign * exp(logabsdet), which is how numpy's ``det`` computes it."""
+    nd = _nd()
+    (a,), (o,) = node.inputs, node.outputs
+    A = _materialize(cg, a)
+    sg, ld = _slogdet_core(cg, A, _sdim(a, A, 0))
+    r = cg.fresh("s")
+    cg.emit(f"var {r} = {sg} * {_mm().call('exp', '1', ld)}")
+    cg.vals[o] = nd.Scal(r, "float64")
+
+
+def _slogdet(cg, node):
+    nd = _nd()
+    (a,) = node.inputs
+    A = _materialize(cg, a)
+    sg, ld = _slogdet_core(cg, A, _sdim(a, A, 0))
+    cg.vals[node.outputs[0]] = nd.Scal(sg, "float64")
+    cg.vals[node.outputs[1]] = nd.Scal(ld, "float64")
+
+
+def _lu_factor(cg, node):
+    """``LUFactor``: (LU, pivots) as ``getrf``; the factor is all NaN when a pivot is exactly zero,
+    as PyTensor's ``perform``. Pivots are held as Int64 (PyTensor types them int32)."""
+    nd = _nd()
+    (a,) = node.inputs
+    A = _materialize(cg, a)
+    n = _sdim(a, A, 0)
+    LU, LUb, piv, info = _lu_core(cg, A, n)
+    _nan_if(cg, f"{info} != 0", LU, nd._mul(n, n))
+    cg.vals[node.outputs[0]] = LUb
+    cg.vals[node.outputs[1]] = nd.Buf(piv, "int64", [n], ["1"])
+
+
+def _pivot_to_perm(cg, node):
+    """Row swaps -> permutation: apply the swaps to arange(n) (``inverse=True``) and invert that
+    for ``inverse=False`` (PyTensor uses argsort; for a permutation that is the inverse)."""
+    nd = _nd()
+    (p,), (o,) = node.inputs, node.outputs
+    P = cg.vals[p]
+    n = _sdim(p, P, 0)
+    q = _alloc_i64(cg, [n])
+    j, k, t = cg.fresh("j"), cg.fresh("p"), cg.fresh("p")
+    cg.emit(f"for {j} in range({n}):")
+    cg.emit(f"    {q}[unsafe_offset={j}] = Int64({j})")
+    cg.emit(f"for {j} in range({n}):")
+    cg.emit(f"    var {k} = Int({cg.scalar_of(P, [j])})")
+    cg.emit(f"    var {t} = {q}[unsafe_offset={j}]")
+    cg.emit(f"    {q}[unsafe_offset={j}] = {q}[unsafe_offset={k}]")
+    cg.emit(f"    {q}[unsafe_offset={k}] = {t}")
+    if not node.op.inverse:
+        q = _invert_perm(cg, q, n)
+    cg.vals[o] = nd.Buf(q, "int64", [n], ["1"])
+
+
+def _invert_perm(cg, q, n):
+    r = _alloc_i64(cg, [n])
+    j = cg.fresh("j")
+    cg.emit(f"for {j} in range({n}):")
+    cg.emit(f"    {r}[unsafe_offset=Int({q}[unsafe_offset={j}])] = Int64({j})")
+    return r
+
+
+def _is_perm(v):
+    """Whether ``v`` is the output of ``PivotToPermutations`` (batched or not)."""
+    if v.owner is None:
+        return False
+    op = v.owner.op
+    return isinstance(op, PivotToPermutations) or (isinstance(op, Blockwise) and isinstance(op.core_op, PivotToPermutations))
+
+
+def _argsort_perm(cg, node):
+    """argsort of a permutation (from ``PivotToPermutations``) is its inverse."""
+    nd = _nd()
+    (p,), (o,) = node.inputs[:1], node.outputs
+    P = cg.vals[p]
+    n = _sdim(p, P, 0)
+    src = P.ptr if (P.strides == ["1"] and P.offset == "0" and P.dtype == "int64") else None
+    if src is None:
+        src = _alloc_i64(cg, [n])
+        j = cg.fresh("j")
+        cg.emit(f"for {j} in range({n}):")
+        cg.emit(f"    {src}[unsafe_offset={j}] = Int64(Int({cg.scalar_of(P, [j])}))")
+    cg.vals[o] = nd.Buf(_invert_perm(cg, src, n), "int64", [n], ["1"])
+
+
+# ------------------------------------------------------------------ Blockwise (batched) linear algebra
+_BATCHABLE = (Cholesky, SolveTriangular, Solve, CholeskySolve, MatrixInverse, Det, SLogDet, LUFactor,
+              PivotToPermutations, AllocDiag, ArgSortOp, AdvancedSubtensor)
+
+
+def _bw_core(node):
+    """``(core_node, batch_ndims, in_dims, out_dims)`` for a Blockwise node: the core op applied
+    to dummy inputs of the core type (static core extents kept), the number of leading batch
+    dims of the output, and the gufunc dim names per input / output."""
+    from pytensor.tensor.type import TensorType
+    from pytensor.tensor.utils import _parse_gufunc_signature
+    op = node.op
+    in_dims, out_dims = _parse_gufunc_signature(op.signature)
+    core_in = [TensorType(x.type.dtype, shape=x.type.shape[x.type.ndim - len(d):])()
+               for x, d in zip(node.inputs, in_dims)]
+    core = op.core_op.make_node(*core_in)
+    nb = node.outputs[0].type.ndim - len(out_dims[0])
+    return core, nb, in_dims, out_dims
+
+
+def _bw_claims(node):
+    if not isinstance(node.op.core_op, _BATCHABLE):
+        return False
+    try:
+        core, nb, in_dims, out_dims = _bw_core(node)
+    except Exception:  # noqa: BLE001 (core op refuses the core types)
+        return False
+    if isinstance(core.op, ArgSortOp):          # 1-D integer argsort (permutation inverses)
+        x = core.inputs[0]
+        if not (x.type.ndim == 1 and x.type.dtype.startswith(("int", "uint")) and core.op.axis in (0, -1)
+                and _is_perm(node.inputs[0])):
+            return False
+    elif isinstance(core.op, AdvancedSubtensor):  # x[perm] on the leading core dim
+        if not _row_gather_ok(core):
+            return False
+    elif not claims(core):
+        return False
+    # every core output dim is named by some input or static (AllocDiag's n + |offset|)
+    named = {n for d in in_dims for n in d}
+    return nb >= 1 and all(n in named or co.type.shape[j] is not None
+                           for co, d in zip(core.outputs, out_dims) for j, n in enumerate(d))
+
+
+def _blockwise(cg, node):
+    """Loop over the batch dims and emit the core op once inside the loop, on strided views of
+    the inputs; each core result is copied into its slice of the batched output. Batch dims
+    of static extent 1 broadcast; other batch dims are taken as equal across inputs
+    (PyTensor's Blockwise does not broadcast at runtime either)."""
+    nd = _nd()
+    core, nb, in_dims, out_dims = _bw_core(node)
+    vals = [_materialize(cg, x) for x in node.inputs]
+    dimexpr = {}
+    for x, v, d in zip(node.inputs, vals, in_dims):
+        k = x.type.ndim - len(d)
+        for j, name in enumerate(d):
+            dimexpr.setdefault(name, _sdim(x, v, k + j))
+    o0 = node.outputs[0]
+    bshape = []
+    for d in range(nb):
+        e = str(o0.type.shape[d]) if o0.type.shape[d] is not None else None
+        if e is None:
+            for x, v, din in zip(node.inputs, vals, in_dims):
+                pad = nb - (x.type.ndim - len(din))
+                if d >= pad and x.type.shape[d - pad] != 1:
+                    e = v.shape[d - pad]
+                    break
+        bshape.append(e or "1")
+    outs = []
+    for o, co, d in zip(node.outputs, core.outputs, out_dims):
+        cshape = [dimexpr[n] if n in dimexpr else str(co.type.shape[j]) for j, n in enumerate(d)]
+        shape = bshape + cshape
+        if o.type.dtype == "float64":
+            ptr = cg.alloc("float64", shape)
+        else:
+            ptr = _alloc_i64(cg, shape)
+        outs.append(nd.Buf(ptr, "float64" if o.type.dtype == "float64" else "int64", shape, cg.c_strides(shape)))
+    bi = _loop(cg, bshape)
+    for x, v, din, cv in zip(node.inputs, vals, in_dims, core.inputs):
+        k = x.type.ndim - len(din)
+        pad = nb - k
+        off = v.offset
+        for d in range(k):
+            if x.type.shape[d] != 1:
+                off = nd._add(off, nd._mul(bi[pad + d], v.strides[d]))
+        cg.vals[cv] = nd.Buf(v.ptr, v.dtype, v.shape[k:], v.strides[k:], off, mask=v.mask)
+    if isinstance(core.op, ArgSortOp):
+        _argsort_int_stable(cg, core)
+    elif isinstance(core.op, AdvancedSubtensor):
+        _row_gather(cg, core)
+    else:
+        emit(cg, core)
+    for co, ob in zip(core.outputs, outs):
+        cval = cg.vals[co]
+        off = "0"
+        for d in range(nb):
+            off = nd._add(off, nd._mul(bi[d], ob.strides[d]))
+        dst = nd.Buf(ob.ptr, ob.dtype, ob.shape[nb:], ob.strides[nb:], off)
+        cg.copy_into(dst, cval, ob.shape[nb:])
+    cg.ind -= nb
+    for o, ob in zip(node.outputs, outs):
+        cg.vals[o] = ob
+
+
+def _batched_dot(cg, node):
+    """``BatchedDot`` (k, n, p) x (k, p, m) -> (k, n, m) (the gradient of batched Cholesky): per
+    batch, out[i, :] = sum_q x[i, q] * y[q, :], q ascending, as row axpys."""
+    nd = _nd()
+    (x, y), (o,) = node.inputs, node.outputs
+    X, Y = _materialize(cg, x), _materialize(cg, y)
+    k = next((s for s in (o.type.shape[0], x.type.shape[0], y.type.shape[0]) if s not in (None, 1)), None)
+    k = str(k) if k is not None else (X.shape[0] if x.type.shape[0] != 1 else Y.shape[0])
+    n, p, m = _sdim(x, X, 1), _sdim(x, X, 2), _sdim(y, Y, 2)
+    ptr = cg.alloc("float64", [k, n, m])
+    ob = nd.Buf(ptr, "float64", [k, n, m], cg.c_strides([k, n, m]))
+    _fill(cg, ptr, nd._mul(k, nd._mul(n, m)), "0.0")
+    b, i, q, c, s = cg.fresh("j"), cg.fresh("j"), cg.fresh("j"), cg.fresh("j"), cg.fresh("s")
+    xb = "0" if x.type.shape[0] == 1 else b
+    yb = "0" if y.type.shape[0] == 1 else b
+    cg.emit(f"for {b} in range({k}):")
+    cg.emit(f"    for {i} in range({n}):")
+    cg.emit(f"        for {q} in range({p}):")
+    cg.emit(f"            var {s} = {cg.scalar_of(X, [xb, i, q])}")
+    cg.emit(f"            for {c} in range({m}):")
+    cg.emit(f"                {ptr}[unsafe_offset={ob.index([b, i, c])}] += {s} * {cg.scalar_of(Y, [yb, q, c])}")
+    cg.vals[o] = ob
+
+
+def _argsort_int_stable(cg, node):
+    """Stable insertion argsort of a 1-D integer vector (inside a batched ``Blockwise``, where
+    the input's producer is not visible). On distinct values, a permutation from
+    ``PivotToPermutations`` included, this is exactly NumPy's argsort; O(n^2) worst case."""
+    nd = _nd()
+    (x,), (o,) = node.inputs, node.outputs
+    X = cg.vals[x]
+    n = _sdim(x, X, 0)
+    q = _alloc_i64(cg, [n])
+    i, j, key, kv = cg.fresh("j"), cg.fresh("j"), cg.fresh("p"), cg.fresh("p")
+    cg.emit(f"for {i} in range({n}):")
+    cg.emit(f"    {q}[unsafe_offset={i}] = Int64({i})")
+    cg.emit(f"for {i} in range(1, {n}):")
+    cg.emit(f"    var {key} = {q}[unsafe_offset={i}]")
+    cg.emit(f"    var {kv} = Int64({cg.scalar_of(X, [f'Int({key})'])})")
+    cg.emit(f"    var {j} = {i} - 1")
+    cg.emit(f"    while {j} >= 0 and Int64({cg.scalar_of(X, [f'Int({q}[unsafe_offset={j}])'])}) > {kv}:")
+    cg.emit(f"        {q}[unsafe_offset={j} + 1] = {q}[unsafe_offset={j}]")
+    cg.emit(f"        {j} -= 1")
+    cg.emit(f"    {q}[unsafe_offset={j} + 1] = {key}")
+    cg.vals[o] = nd.Buf(q, "int64", [n], ["1"])
+
+
+def _row_gather_ok(node):
+    r = _adv_parse(node, inc=False)
+    if r is None:
+        return False
+    x, ents = r
+    return (x.type.dtype == "float64" and ents[0] is not None and ents[0].type.ndim == 1
+            and all(e is None for e in ents[1:]))
+
+
+def _row_gather(cg, node):
+    """out[i, ...] = x[idx[i], ...] (negative indices wrap), the core of a batched permutation."""
+    nd = _nd()
+    x, ents = _adv_parse(node, inc=False)
+    idx = ents[0]
+    o = node.outputs[0]
+    X, I = _materialize(cg, x), cg.vals[idx]
+    rows = _sdim(idx, I, 0)
+    shape = [rows] + [_sdim(x, X, d) for d in range(1, x.type.ndim)]
+    ptr = cg.alloc("float64", shape)
+    ob = nd.Buf(ptr, "float64", shape, cg.c_strides(shape))
+    li = _loop(cg, shape)
+    q = cg.fresh("q")
+    cg.emit(f"var {q} = Int({cg.scalar_of(I, [li[0]])})")
+    cg.emit(f"if {q} < 0:")
+    cg.emit(f"    {q} += {_sdim(x, X, 0)}")
+    cg.emit(f"{ptr}[unsafe_offset={ob.index(li)}] = {cg.scalar_of(X, [q] + li[1:])}")
+    cg.ind -= len(shape)
+    cg.vals[o] = ob
 
 
 def _extract_diag(cg, node):
