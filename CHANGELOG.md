@@ -21,6 +21,39 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
     site-packages.
 
   Getting started and the README describe installing into your own pixi project.
+- `sample()` takes `pm.sample`'s arguments ([#30](https://github.com/ian-flores/pytensor-mojo/issues/30)),
+  so an existing `pm.sample(...)` call switches by changing the function: `random_seed`
+  (`seed` stays as an alias), `var_names`, `initvals`, `idata_kwargs` (`log_likelihood`,
+  `include_transformed`, `coords`, `dims`), `progressbar`, `quiet`,
+  `compute_convergence_checks`, `nuts={...}` / `nuts_sampler_kwargs`, `max_treedepth`,
+  `model=` (or the model context) and `draws` as the first positional argument. The result
+  has the model's coords and dims, `observed_data` and `constant_data`, and
+  `sampling_time` / `tuning_steps` on `posterior` and `sample_stats`; after sampling, PyMC's
+  convergence checks log the usual divergence / R-hat / ESS warnings. Models with `pm.Data`
+  are frozen before compiling (they failed before). Arguments with no counterpart are
+  ignored with a warning (`step`, `n_init`, `mp_ctx`, ...) or rejected with a message
+  (`return_inferencedata=False`, `discard_tuned_samples=False`, `trace`, `callback`,
+  per-chain `initvals`). PyMC 6.4 has no extension point for `nuts_sampler`, so
+  `pm.sample(nuts_sampler="mojo")` is not provided. Existing calls give the same draws:
+  without a seed the seed is still 1.
+- Full per-draw sampler statistics ([#31](https://github.com/ian-flores/pytensor-mojo/issues/31)).
+  `mojo-nuts` writes the statistics nuts-rs already computes under `chains[i].stats`, and
+  `sample()` / `raw_to_datatree` put them in `sample_stats` under `pm.sample`'s names and
+  dtypes: `lp`, `energy`, `energy_error`, `max_energy_error`, `acceptance_rate`,
+  `step_size`, `step_size_bar`, `tree_depth`, `reached_max_treedepth` and
+  `index_in_trajectory`, next to `diverging` and `n_steps`. ArviZ's BFMI and energy plot
+  work on the result.
+- NUTS settings: `mojo-nuts --maxdepth N --max-energy-error X --mass-matrix diag|low-rank`
+  and `sample(maxdepth=10, max_energy_error=1000.0, mass_matrix="diag" | "low_rank")`.
+  `low_rank` uses nutpie's `LowRank` defaults (checked against nutpie like the diagonal
+  ones). nuts-rs 0.18.3 has no dense mass matrix. The defaults are unchanged: a given seed
+  gives the same draws as before.
+- `mojo-nuts --mass-matrix draw` / `sample(mass_matrix="draw")`: diagonal mass matrix
+  estimated from the draw variance, as PyMC and Stan do (nutpie's `adaptation="draw_diag"`),
+  instead of nuts-rs's default `sqrt(var(draws) / var(gradients))`. The default estimate
+  blows up on posteriors with flat exponential tails (log-scale rates under
+  `Gamma(0.01, 0.01)` priors) and freezes the chains; on the gallery's `survival_analysis`
+  max R-hat goes from 4.5 to 1.009 (PyMC 1.007). The default is unchanged (#29).
 - Boolean-mask indexing with a constant mask, as in hand-written missing-data models
   (`x[~np.isnan(data)]`, `pt.set_subtensor(x[mask], v)`, 2-D masks, a mask on one axis):
   `fusion_rewrites.const_mask_to_index` turns the mask into the integer indices of
@@ -33,8 +66,8 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   the sign of the divisor, floor division), exact on integers; bitwise `&`, `|`, `^`, `~` on
   integers in their own width, and `^` on bools; `Cast` inside an Elemwise. Integer `int64`
   inputs and scalars now work in Elemwise arithmetic (they are read as Int64 and converted to
-  float64). `pm.VonMises` as a prior compiles (its circular transform needs `arctan2`) when
-  kappa is a constant; a free kappa still needs the `I0e` Bessel function.
+  float64). `pm.VonMises` as a prior compiles (its circular transform needs `arctan2`), also
+  with a free kappa now that the `I0e` Bessel function is supported (#19).
 - `pt.sort` / `pt.argsort` (`SortOp`, `ArgSortOp`) along one axis (`axis=-1` and `axis=None`
   included), float64 or integer input, and the gradient of `sort` (closes #25). Each row is
   sorted by a stable merge sort with NaN last, so `sort` matches NumPy for every `kind` and

@@ -104,3 +104,105 @@ def test_deterministic_wrapping_a_named_variable_keeps_its_own_name():
     assert post["std_T"].shape == (nc, nd, 2) and post["rho_stds"].shape == (nc, nd, 2)
     np.testing.assert_allclose(post["std_T"].values, post["rho_stds"].values)
     assert post["rho_corr"].shape == (nc, nd, 2, 2)
+
+
+def _normal_model(name="st"):
+    y = np.random.default_rng(4).normal(1.0, 2.0, size=100)
+    with pm.Model(name=name) as m:
+        mu = pm.Normal("mu", np.float64(0), np.float64(10))
+        sigma = pm.HalfNormal("sigma", np.float64(5))
+        pm.Normal("y", mu, sigma, observed=y)
+    return m
+
+
+@pytest.mark.skipif(not HAVE, reason="build sampler: pixi run build-sampler")
+def test_sample_stats_have_pymc_names_dtypes_and_work_with_arviz():
+    from pytensor_mojo.sample import STAT_DTYPES
+    m = _normal_model()
+    idata = sample(m, chains=2, tune=300, draws=200, seed=5)
+    ss = idata["sample_stats"]
+    assert set(ss.data_vars) == set(STAT_DTYPES)
+    for k, dt in STAT_DTYPES.items():
+        assert ss[k].shape == (2, 200), k
+        assert ss[k].dtype == np.dtype(dt), (k, ss[k].dtype)
+    assert ((ss["acceptance_rate"] >= 0) & (ss["acceptance_rate"] <= 1)).all()
+    assert (ss["tree_depth"] >= 1).all() and not ss["reached_max_treedepth"].any()
+    assert (ss["step_size"] > 0).all() and np.isfinite(ss["energy"]).all()
+    # lp is the model's log density (with Jacobian) at the draw
+    post = idata["posterior"]
+    logp = m.compile_logp()
+    for c, t in ((0, 0), (1, 199), (0, 77)):
+        pt = {"st::mu": post["st::mu"].values[c, t],
+              "st::sigma_log__": np.log(post["st::sigma"].values[c, t])}
+        np.testing.assert_allclose(float(ss["lp"].values[c, t]), logp(pt), rtol=1e-9)
+    # ArviZ diagnostics that need the energy
+    import arviz_stats as azs
+    b = azs.bfmi(idata)
+    b = np.asarray(b["energy"] if hasattr(b, "data_vars") else b)
+    assert b.shape == (2,) and np.all((b > 0.3) & (b < 3)), b
+    import matplotlib
+    matplotlib.use("Agg")
+    import arviz_plots as azp
+    azp.plot_energy(idata, backend="matplotlib")
+
+
+@pytest.mark.skipif(not HAVE, reason="build sampler: pixi run build-sampler")
+def test_default_settings_unchanged_and_new_options_reach_the_sampler():
+    m = _normal_model("opt")
+    a = sample(m, chains=2, tune=200, draws=100, seed=9, return_raw=True)
+    b = sample(m, chains=2, tune=200, draws=100, seed=9, maxdepth=10, max_energy_error=1000.0,
+               mass_matrix="diag", return_raw=True)
+    assert [c["draws"] for c in a["chains"]] == [c["draws"] for c in b["chains"]]
+    assert a["settings"]["maxdepth"] == 10 and a["settings"]["max_energy_error"] == 1000.0
+    assert "use_grad_based_estimate" in a["settings"]["adapt_options"]["mass_matrix_options"]
+    lr = sample(m, chains=2, tune=200, draws=100, seed=9, mass_matrix="low_rank", maxdepth=3,
+                max_energy_error=500.0, return_raw=True)
+    assert "eigval_cutoff" in lr["settings"]["adapt_options"]["mass_matrix_options"]
+    assert lr["settings"]["maxdepth"] == 3 and lr["settings"]["max_energy_error"] == 500.0
+    assert max(max(c["stats"]["tree_depth"]) for c in lr["chains"]) <= 3
+    idata = sample(m, chains=2, tune=300, draws=200, seed=9, mass_matrix="low_rank")
+    assert abs(float(idata["posterior"]["opt::mu"].mean()) - 1.0) < 0.8
+    for bad in (dict(mass_matrix="dense"), dict(maxdepth=0), dict(maxdepth=2.5),
+                dict(max_energy_error=0.0)):
+        with pytest.raises(ValueError):
+            sample(m, chains=1, tune=10, draws=10, **bad)
+
+
+def _flat_tail_model(k=20, exposure=50.0):
+    # Issue #29 in miniature: Gamma(0.01, 0.01) rates with no events. On the log scale each
+    # posterior is log Gamma(0.01, 0.01 + exposure): sd sqrt(trigamma(0.01)) ~ 100, a long
+    # exponential left tail where the gradient is constant (0.01).
+    with pm.Model(name="flattail") as m:
+        lam = pm.Gamma("lam", np.float64(0.01), np.float64(0.01), shape=k)
+        pm.Poisson("y", np.full(k, exposure) * lam, observed=np.zeros(k, dtype="int64"))
+    return m
+
+
+def _unconstrained(raw):
+    return np.stack([np.asarray(c["draws"]).reshape(c["n_draws"], raw["dim"]) for c in raw["chains"]])
+
+
+@pytest.mark.skipif(not HAVE, reason="build sampler: pixi run build-sampler")
+def test_draw_mass_matrix_samples_flat_exponential_tails():
+    import arviz_stats as azs
+    from scipy.special import digamma, polygamma
+    m = _flat_tail_model()
+    raw = sample(m, chains=2, tune=1000, draws=1000, seed=3, mass_matrix="draw", return_raw=True)
+    assert raw["settings"]["adapt_options"]["mass_matrix_options"]["use_grad_based_estimate"] is False
+    U = _unconstrained(raw)
+    assert min(c["step_size"] for c in raw["chains"]) > 1e-3
+    assert max(float(azs.rhat(U[..., j])) for j in range(U.shape[-1])) < 1.1
+    assert abs(U.mean() - (digamma(0.01) - np.log(50.01))) < 10      # exact -104.5
+    assert abs(U.std() - np.sqrt(polygamma(1, 0.01))) < 15             # exact 100.0
+
+
+@pytest.mark.skipif(not HAVE, reason="build sampler: pixi run build-sampler")
+def test_default_diag_mass_matrix_collapses_on_flat_tails():
+    # Documents the nuts-rs behaviour behind issue #29 (same seed as the test above): the
+    # gradient-based estimate sqrt(var(draws) / var(grads)) blows up when a warmup window sees
+    # only the constant tail gradient, and the step size collapses. If this starts failing,
+    # nuts-rs has changed: recheck #29 and the `mass_matrix` docs.
+    m = _flat_tail_model()
+    raw = sample(m, chains=2, tune=1000, draws=1000, seed=3, return_raw=True)
+    assert raw["settings"]["adapt_options"]["mass_matrix_options"]["use_grad_based_estimate"] is True
+    assert min(c["step_size"] for c in raw["chains"]) < 1e-4

@@ -79,7 +79,7 @@ with pm.Model() as model:
     b = pm.Normal("b", 0, 1, shape=5)
     pm.Poisson("y", mu=pm.math.exp(a + X @ b), observed=y)
 
-idata = sample(model, chains=4, tune=1000, draws=1000, seed=1)
+idata = sample(model, chains=4, tune=1000, draws=1000, random_seed=1)
 ```
 
 The first call takes a couple of seconds longer than later ones: the model is turned into
@@ -94,8 +94,55 @@ print(azs.summary(idata))                     # means, sds, R-hat, ESS
 print(idata.attrs["sampling_time"], "s")      # sampling time, compile excluded
 ```
 
-`sample` takes `chains`, `tune`, `draws`, `seed`, `target_accept` and `init` like
-`pm.sample` does; see the [Python API](reference/api.md).
+`idata["sample_stats"]` has the per-draw statistics `pm.sample` reports (`diverging`,
+`energy`, `lp`, `step_size`, `tree_depth`, ...), so `azs.bfmi(idata)` and ArviZ's energy
+plot work.
+
+## Switch an existing `pm.sample` call
+
+`sample` takes `pm.sample`'s arguments, so an existing call keeps working when you change
+the function and nothing else:
+
+```python
+from pytensor_mojo.sample import sample
+
+with model:
+    # was: idata = pm.sample(draws=1000, tune=1000, chains=4, random_seed=1, ...)
+    idata = sample(draws=1000, tune=1000, chains=4, random_seed=1,
+                   target_accept=0.9, var_names=["a", "b"],
+                   initvals={"a": 1.0}, idata_kwargs={"log_likelihood": True})
+```
+
+The result is laid out like `pm.sample`'s: `posterior` (with deterministics, and the
+model's coords and dims), `sample_stats`, `observed_data`, `constant_data`, and
+`log_likelihood` when asked for. After sampling, `sample` runs PyMC's own convergence
+checks and logs the same warnings (divergences, R-hat, effective sample size, tree depth);
+`quiet=True` or `compute_convergence_checks=False` turns them off. Models with `pm.Data`
+work: `sample` freezes the data and dims into the compiled code.
+
+What is different:
+
+- **No `pm.sample(nuts_sampler="mojo")`.** PyMC 6.4 picks its external samplers from a
+  fixed list (`"nutpie"`, `"numpyro"`, `"blackjax"`) and has no way to add one, so you call
+  `sample` instead. pytensor-mojo does not patch PyMC to add the name.
+- **Without a seed the result is reproducible.** With neither `random_seed` nor `seed`,
+  the seed is 1 (as before `random_seed` existed); pass `random_seed=None` for a fresh seed
+  each run, as `pm.sample` does by default. `seed=` still works as another name for
+  `random_seed`. The seed used is in `idata.attrs["random_seed"]`.
+- **One start point.** `initvals` must be one dict for all chains (each chain still gets
+  its own jitter), as with nutpie.
+- **Rejected:** `return_inferencedata=False`, `discard_tuned_samples=False` (warmup draws
+  are not returned), `trace=` and `callback=` (as `pm.sample` does for nutpie), and inits
+  other than `"jitter+adapt_diag"` / `"auto"`, `"adapt_diag"` and `"uniform"`.
+- **Ignored with a warning:** `step`, and, when set to anything but their defaults,
+  `n_init`, `jitter_max_retries`, `mp_ctx`, `blas_cores`, `backend`, `compile_kwargs`,
+  `keep_warning_stat`, `progressbar_theme`. `progressbar` is accepted, but there is no
+  progress bar.
+
+NUTS options go in as keywords or in `nuts={...}` as with `pm.sample`: `target_accept`,
+`max_treedepth` (or `maxdepth`), plus `max_energy_error` and
+`mass_matrix="diag" | "draw" | "low_rank"`. See the [Python API](reference/api.md) for every
+argument.
 
 ## Check it against PyMC
 

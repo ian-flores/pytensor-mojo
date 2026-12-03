@@ -14,8 +14,8 @@ use arrow::array::{Array, AsArray, RecordBatch};
 use arrow::compute::cast;
 use arrow::datatypes::{DataType, Float64Type};
 use nuts_rs::{
-    ArrowConfig, CpuLogpFunc, CpuMath, CpuMathError, DiagNutsSettings, LogpError, Model, Sampler,
-    SamplerWaitResult,
+    ArrowConfig, CpuLogpFunc, CpuMath, CpuMathError, DiagNutsSettings, LogpError,
+    LowRankNutsSettings, Model, Sampler, SamplerWaitResult, Settings,
 };
 use nuts_storable::HasDims;
 use rand::{Rng, RngExt};
@@ -222,6 +222,34 @@ pub struct ChainOut {
     pub diverging: Vec<bool>,
     /// Per post-warmup draw: leapfrog steps.
     pub n_steps: Vec<u64>,
+    /// Further per post-warmup draw statistics, under ArviZ / PyMC names.
+    pub stats: DrawStats,
+}
+
+/// Per post-warmup draw sampler statistics, named as in `pm.sample`'s `sample_stats`
+/// (nuts-rs name in brackets where it differs).
+#[derive(Serialize, Default)]
+pub struct DrawStats {
+    /// Log density at the draw [logp].
+    pub lp: Vec<f64>,
+    /// Hamiltonian at the draw (for the energy plot and BFMI).
+    pub energy: Vec<f64>,
+    /// Energy change from the start of the trajectory to the draw.
+    pub energy_error: Vec<f64>,
+    /// Largest absolute energy change in the trajectory.
+    pub max_energy_error: Vec<f64>,
+    /// Mean Metropolis acceptance probability over the trajectory [mean_tree_accept].
+    pub acceptance_rate: Vec<f64>,
+    /// Step size used for the draw.
+    pub step_size: Vec<f64>,
+    /// Dual-averaging step size [step_size_bar].
+    pub step_size_bar: Vec<f64>,
+    /// Tree depth [depth].
+    pub tree_depth: Vec<u64>,
+    /// Whether the tree hit maxdepth [maxdepth_reached].
+    pub reached_max_treedepth: Vec<bool>,
+    /// Position of the draw in its trajectory.
+    pub index_in_trajectory: Vec<i64>,
 }
 
 #[derive(Serialize)]
@@ -252,6 +280,129 @@ pub fn nutpie_like_settings(chains: usize, tune: u64, draws: u64, seed: u64) -> 
     s
 }
 
+/// Mass-matrix adaptation: diagonal (nutpie's `Diag`, the default, estimated as
+/// sqrt(var(draws) / var(gradients))), diagonal from the draw variance only (nutpie's
+/// `adaptation="draw_diag"`, as PyMC and Stan), or low-rank plus diagonal (nutpie's
+/// `LowRank`, `low_rank_modified_mass_matrix=True`). nuts-rs 0.18.3 has no dense one.
+///
+/// `Draw` is for posteriors with flat exponential tails (log-scale rates under
+/// Gamma(0.01, 0.01) priors), where the gradient is nearly constant, the `Diag` estimate
+/// blows up early in warmup and the chains freeze (issue #29).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MassMatrix {
+    #[default]
+    Diag,
+    Draw,
+    LowRank,
+}
+
+impl std::str::FromStr for MassMatrix {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "diag" => Ok(Self::Diag),
+            "draw" => Ok(Self::Draw),
+            "low-rank" | "low_rank" => Ok(Self::LowRank),
+            _ => Err(anyhow!(
+                "mass matrix must be diag, draw or low-rank, got {s:?}"
+            )),
+        }
+    }
+}
+
+/// Settings matching nutpie 0.16.11 `PyNutsSettings.LowRank` defaults (checked via `as_dict()`).
+pub fn nutpie_like_low_rank_settings(
+    chains: usize,
+    tune: u64,
+    draws: u64,
+    seed: u64,
+) -> LowRankNutsSettings {
+    let mut s = LowRankNutsSettings {
+        num_chains: chains,
+        num_tune: tune,
+        num_draws: draws,
+        seed,
+        maxdepth: 10,
+        max_energy_error: 1000.0,
+        ..Default::default()
+    };
+    s.adapt_options.step_size_settings.target_accept = 0.8;
+    s
+}
+
+/// Everything the CLI can set. [`Default`] is nutpie's diagonal defaults (4 chains, 1000 + 1000).
+#[derive(Clone, Debug)]
+pub struct NutsOptions {
+    pub chains: usize,
+    pub tune: u64,
+    pub draws: u64,
+    pub seed: u64,
+    pub target_accept: f64,
+    pub maxdepth: u64,
+    pub max_energy_error: f64,
+    pub mass_matrix: MassMatrix,
+}
+
+impl Default for NutsOptions {
+    fn default() -> Self {
+        Self {
+            chains: 4,
+            tune: 1000,
+            draws: 1000,
+            seed: 1,
+            target_accept: 0.8,
+            maxdepth: 10,
+            max_energy_error: 1000.0,
+            mass_matrix: MassMatrix::Diag,
+        }
+    }
+}
+
+impl NutsOptions {
+    /// Reject values nuts-rs would misbehave on.
+    pub fn validate(&self) -> Result<()> {
+        if !(self.target_accept > 0.0 && self.target_accept < 1.0) {
+            return Err(anyhow!("target_accept must be in (0, 1)"));
+        }
+        if !(1..=30).contains(&self.maxdepth) {
+            return Err(anyhow!("maxdepth must be in 1..=30"));
+        }
+        if self.max_energy_error.is_nan() || self.max_energy_error <= 0.0 {
+            return Err(anyhow!("max_energy_error must be > 0"));
+        }
+        Ok(())
+    }
+}
+
+/// Validate `opts`, build the matching nuts-rs settings and run them.
+pub fn run_options(
+    lib: Arc<MojoLib>,
+    opts: &NutsOptions,
+    cores: usize,
+    init: Init,
+) -> Result<RunOut> {
+    opts.validate()?;
+    let (c, t, d, s) = (opts.chains, opts.tune, opts.draws, opts.seed);
+    match opts.mass_matrix {
+        MassMatrix::Diag | MassMatrix::Draw => {
+            let mut st = nutpie_like_settings(c, t, d, s);
+            st.adapt_options.mass_matrix_options.use_grad_based_estimate =
+                opts.mass_matrix == MassMatrix::Diag;
+            st.adapt_options.step_size_settings.target_accept = opts.target_accept;
+            st.maxdepth = opts.maxdepth;
+            st.max_energy_error = opts.max_energy_error;
+            run_with_init(lib, st, cores, init)
+        }
+        MassMatrix::LowRank => {
+            let mut st = nutpie_like_low_rank_settings(c, t, d, s);
+            st.adapt_options.step_size_settings.target_accept = opts.target_accept;
+            st.maxdepth = opts.maxdepth;
+            st.max_energy_error = opts.max_energy_error;
+            run_with_init(lib, st, cores, init)
+        }
+    }
+}
+
 /// Read a column as flat f64 values (scalar columns, or list columns flattened row-major).
 fn get_f64(batch: &RecordBatch, k: &str) -> Result<Vec<f64>> {
     let col = batch.column_by_name(k).ok_or_else(|| {
@@ -279,9 +430,9 @@ pub fn run(lib: Arc<MojoLib>, settings: DiagNutsSettings, cores: usize) -> Resul
 }
 
 /// [`run`] with an explicit starting-point strategy.
-pub fn run_with_init(
+pub fn run_with_init<S: Settings>(
     lib: Arc<MojoLib>,
-    settings: DiagNutsSettings,
+    settings: S,
     cores: usize,
     init: Init,
 ) -> Result<RunOut> {
@@ -324,6 +475,31 @@ pub fn run_with_init(
             return Err(anyhow!("draws len {} != {} x {}", draws.len(), total, dim));
         }
         let keep: Vec<usize> = (0..total).filter(|&i| tuning[i] == 0.0).collect();
+        let pick = |k: &str| -> Result<Vec<f64>> {
+            let v = get_f64(st, k)?;
+            if v.len() != total {
+                return Err(anyhow!("stat {k} has {} values, expected {total}", v.len()));
+            }
+            Ok(keep.iter().map(|&i| v[i]).collect())
+        };
+        let stats = DrawStats {
+            lp: pick("logp")?,
+            energy: pick("energy")?,
+            energy_error: pick("energy_error")?,
+            max_energy_error: pick("max_energy_error")?,
+            acceptance_rate: pick("mean_tree_accept")?,
+            step_size: pick("step_size")?,
+            step_size_bar: pick("step_size_bar")?,
+            tree_depth: pick("depth")?.iter().map(|&x| x as u64).collect(),
+            reached_max_treedepth: pick("maxdepth_reached")?
+                .iter()
+                .map(|&x| x != 0.0)
+                .collect(),
+            index_in_trajectory: pick("index_in_trajectory")?
+                .iter()
+                .map(|&x| x as i64)
+                .collect(),
+        };
         let mut out = Vec::with_capacity(keep.len() * dim);
         for &i in &keep {
             out.extend_from_slice(&draws[i * dim..(i + 1) * dim]);
@@ -336,6 +512,7 @@ pub fn run_with_init(
             step_size: keep.last().map(|&i| step[i]).unwrap_or(f64::NAN),
             diverging: keep.iter().map(|&i| diverging[i] != 0.0).collect(),
             n_steps: keep.iter().map(|&i| n_steps[i] as u64).collect(),
+            stats,
             draws: out,
         });
     }
