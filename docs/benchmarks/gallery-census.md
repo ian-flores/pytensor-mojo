@@ -1,4 +1,15 @@
-# PyMC gallery census
+# PyMC example gallery
+
+!!! summary "In short"
+    We ran all 151 notebooks of the PyMC example gallery on one laptop.
+    92 no longer run on current PyMC (old PyMC3, Theano or ArviZ code). Of the rest,
+    41 have models that pytensor-mojo compiles in full. Across their 199 sampler calls,
+    **183 give the same posterior as PyMC**. The other 16 are explained
+    [below](#correctness-of-our-backend-phase-2); one of them (`survival_analysis`) is a real
+    sampler problem that nutpie shares. Speed across the whole gallery has not been timed on a
+    quiet machine yet (the next phase); a first 10-notebook pilot measured a median 3.5x
+    over nutpie. Terms: [glossary](../glossary.md).
+
 
 A census of the [PyMC example gallery](https://www.pymc.io/projects/examples/en/latest/gallery.html):
 every notebook in pymc-examples at a pinned commit, plus the core notebooks hosted on the
