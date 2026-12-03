@@ -1,5 +1,13 @@
 # Sampling performance
 
+!!! summary "In short"
+    Five models, sampled with pytensor-mojo and with nutpie using the same NUTS core and
+    settings, timed on an Apple M1 Pro. On the four models with a lot of data (5,000 to 10,000
+    observations, or 200 groups) pytensor-mojo is 2.1x to 5.5x faster, with the same
+    effective sample size. On eight schools (8 data points) it is slightly slower (0.86x),
+    because the model is so cheap that the sampler's own work dominates. Terms:
+    [glossary](glossary.md).
+
 ## Methodology
 
 <div class="ds-conditions" markdown>

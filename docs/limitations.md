@@ -1,9 +1,19 @@
 # Limitations and roadmap
 
+!!! summary "In short"
+    pytensor-mojo is an experimental, single-maintainer project. It runs only on Apple Silicon
+    Macs so far. It compiles most continuous PyMC models (see
+    [Will my model run?](reference/supported.md#will-my-model-run)), but not models that need
+    sorting, boolean-mask indexing, gamma or beta CDFs, general matrix solves or discrete
+    variables. Its sampler is nutpie's, so it shares nutpie's weaknesses, plus one open case
+    where it fails to adapt and PyMC's own sampler does not. The table below is the detailed
+    list; the roadmap after it is what comes next.
+
 ## Current limitations
 
 | Area | Limitation |
 |---|---|
+| Sampler | nuts-rs with nutpie's settings. On the gallery's `survival_analysis` it fails to adapt (every step hits the maximum tree depth) where PyMC's own NUTS converges; nutpie fails the same way. Open. |
 | Platform | Built and tested only on macOS / Apple Silicon. Linux should be possible, but the build assumes `.dylib`. |
 | Shapes | Fused loops specialize on static dims, which PyMC models with constant data have. Runtime-shaped graphs use a generic path that does not fuse dots or scatters. |
 | Linear algebra | No BLAS. Mat-vecs are fused into data loops where possible. Unfused `Dot` uses SIMD dot or axpy loops (scalar only for strided layouts); axis reductions are scalar loops. `Cholesky` and `SolveTriangular` are unblocked float64 loops on core 2-D ops (no `Blockwise` batch dims), meant for small-to-moderate N (tested to N = 100; O(N^3) per evaluation). No `Solve`, `MatrixInverse`, `Det` / `SlogDet` or eigen decompositions. With badly conditioned covariances (GP jitter 1e-6 to 1e-10) logp agrees with PyMC only to about cond(K) * eps, as two LAPACKs would. |
@@ -14,7 +24,7 @@
 | Data types | Computation is float64. Integer and bool data are packed as float64, which is exact for these values. |
 | Python path | `MOJO_ND` through `pytensor.function` pays PyTensor's per-call overhead. Sampling should go through the C ABI. |
 | Shapes (reshape) | `Reshape` needs a static target shape. |
-| Coverage | 27 single-distribution census models, four linear-algebra models (MvNormal, LKJ, two GPs), five benchmarked models and a 28-posterior posteriordb sweep ([results](benchmarks/posteriordb.md)). |
+| Coverage | 27 single-distribution census models, four linear-algebra models (MvNormal, LKJ, two GPs), five benchmarked models, a 28-posterior posteriordb sweep ([results](benchmarks/posteriordb.md)), and 199 sampler calls from the PyMC example gallery ([results](benchmarks/gallery-census.md)). |
 
 ## Roadmap
 
@@ -36,3 +46,9 @@
 5. **Apple GPU many-chain sampler.** float32 batched logp + gradient across many chains. A first
    check gave about 1e-7 typical error, so the GPU suits massively parallel chains rather than
    single-chain NUTS.
+6. **PyMC example gallery benchmark, correctness done.** All 151 notebooks classified, and
+   183 of 199 sampler calls reproduce PyMC's posterior
+   ([results](benchmarks/gallery-census.md)). Next: timing every notebook on an otherwise
+   idle machine, against PyMC, nutpie and NumPyro.
+7. **Sampler adaptation.** Find out why nuts-rs fails on `survival_analysis` while PyMC's
+   sampler succeeds, and fix it here or upstream.

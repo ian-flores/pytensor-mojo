@@ -17,7 +17,7 @@ place, so each model is also sampled and its posterior compared with PyMC's:
 
 | Test set | Models | Same posterior as the reference | Details |
 |---|---:|---:|---|
-| PyMC example gallery: every sampler call in the notebooks that run | 199 calls | 183 | [Gallery](benchmarks/gallery-census.md#correctness-of-our-backend-phase-2) |
+| PyMC example gallery: every sampler call in the notebooks that run | 199 calls | 183 | [Gallery](benchmarks/gallery-census.md#does-it-give-the-same-answers-as-pymc) |
 | posteriordb: Stan models with published reference posteriors | 28 | 25 | [posteriordb](benchmarks/posteriordb.md) |
 
 "Same posterior" means every parameter's posterior mean and standard deviation agree within

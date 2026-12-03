@@ -43,7 +43,7 @@ New to the terms used on this site? See the [glossary](glossary.md).
 
 - Compiles a PyMC model's logp and gradient, taken from PyTensor's own optimized graph, into one Mojo source file and a shared library
 - Fuses every pass over the data into a single 8-wide SIMD loop, including gathers, mat-vecs, reductions and the scatter-add of the gradient
-- Exports a four-function C ABI; the bundled `mojo-nuts` driver samples it with nuts-rs, the NUTS core of nutpie, with nutpie's default settings
+- Exports a three-function C ABI; the bundled `mojo-nuts` driver samples it with nuts-rs, the NUTS core of nutpie, with nutpie's default settings
 - Has no Python in the per-gradient loop
 - Supports common likelihoods and priors with their default transforms; see [Supported distributions and ops](reference/supported.md)
 - Has special functions accuracy-tested against 40-digit references

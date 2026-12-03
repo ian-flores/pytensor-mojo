@@ -1,97 +1,110 @@
 # Getting started
 
-## Requirements
+This page takes you from a fresh clone to a sampled PyMC model, checked against PyMC, in
+about ten minutes. Terms you may not know are in the [glossary](glossary.md).
 
-| Requirement | Version tested | Notes |
+## Check that your machine can run it
+
+pytensor-mojo has only been built and tested on **macOS with Apple Silicon** (M1 or later).
+You need:
+
+| What | Why | Version tested |
 |---|---|---|
-| macOS on Apple Silicon | macOS 27.2, M1 Pro | The only platform built and tested so far |
-| [pixi](https://pixi.sh) | 0.85 | Installs Mojo, Python and the scientific stack from conda channels |
-| Rust toolchain (`cargo`) | 1.92 | Builds the `mojo-nuts` sampler driver |
-| Xcode command-line tools | 16 or later | Provide the system linker used by `mojo build` |
+| [pixi](https://pixi.sh) | installs Mojo, Python, PyMC and everything else into a project-local environment | 0.85 |
+| Rust (`cargo`) | builds the sampler | 1.92 |
+| Xcode command-line tools (`xcode-select --install`) | provide the linker Mojo uses | 16 or later |
 
-pixi installs Mojo 1.2 (Modular conda channel), Python 3.12, PyMC 6.4, PyTensor 3.3, nutpie
-and pytest.
+You do not need to install Mojo or PyMC yourself: pixi does it (Mojo 1.2, Python 3.12,
+PyMC 6.4, PyTensor 3.3, nutpie).
 
 ## Install and build
 
 ```bash
 git clone https://github.com/ian-flores/pytensor-mojo.git
 cd pytensor-mojo
-pixi install               # environment from pixi.toml / pixi.lock
-pixi run build             # hand-written baseline kernels (optional for users)
-pixi run build-sampler     # cargo build --release of sampler/ -> sampler/target/release/mojo-nuts
-pixi run test              # full pytest suite
+pixi install            # create the environment
+pixi run build-sampler  # build the sampler
 ```
 
-Generated kernels are compiled on demand the first time a model is used, in about 1.2 s. They
-are cached under `pytensor_mojo/__mojocache__/` by a hash of the generated source; the
-`PYTENSOR_MOJO_CACHE` variable moves the cache.
+The package is not installed into your Python environment. Run your scripts from the
+repository root with `PYTHONPATH=.`:
 
-The package is not installed into the environment. Run Python from the repository root with
-`PYTHONPATH=.`, for example `PYTHONPATH=. pixi run python my_script.py`.
+```bash
+PYTHONPATH=. pixi run python my_script.py
+```
 
-## A first model, end to end
+Optional: `pixi run test` runs the full test suite (about 7 minutes) and confirms everything
+works on your machine.
 
-### Define the model in PyMC
+## Sample a model
+
+Write an ordinary PyMC model, then call `sample` instead of `pm.sample`:
 
 ```python
 import numpy as np
 import pymc as pm
+from pytensor_mojo.sample import sample
 
+# 10,000 counts that depend on 5 predictors
 rng = np.random.default_rng(0)
 X = rng.normal(scale=0.3, size=(10_000, 5))
 y = rng.poisson(np.exp(1.0 + X @ rng.normal(scale=0.5, size=5)))
 
 with pm.Model() as model:
-    a = pm.Normal("a", np.float64(0), np.float64(2))
-    b = pm.Normal("b", np.float64(0), np.float64(1), shape=5)
+    a = pm.Normal("a", 0, 2)
+    b = pm.Normal("b", 0, 1, shape=5)
     pm.Poisson("y", mu=pm.math.exp(a + X @ b), observed=y)
-```
-
-Pass scale parameters as `np.float64` when you compare against an exact reference. PyTensor
-stores Python float literals such as `5.0` as float32 constants; see
-[Upstream issues](upstream-issues.md).
-
-### Sample it and get an ArviZ object
-
-```python
-from pytensor_mojo.sample import sample
 
 idata = sample(model, chains=4, tune=1000, draws=1000, seed=1)
-idata["posterior"]          # constrained variables and deterministics, (chain, draw, ...)
-idata["sample_stats"]       # diverging, n_steps per draw
-idata.attrs["sampling_time"]
 ```
 
-`sample` does the steps described in the next section and returns an ArviZ `DataTree`.
-`arviz_stats` and `arviz_plots` work on it directly.
+The first call takes a couple of seconds longer than later ones: the model is turned into
+Mojo code and compiled, and the result is cached for the next run.
 
-### What `sample` does, step by step
+`idata` is the same kind of object `pm.sample` returns (an ArviZ `DataTree`), so the usual
+tools work on it:
 
 ```python
-from pytensor_mojo.ndlinker import compile_model_capi
-
-so_path, data, dim, info = compile_model_capi(model, "poisson")   # -> lib<name>_<hash>.dylib
-data.astype("<f8").tofile("poisson.f64")                           # model data for the driver
+import arviz_stats as azs
+print(azs.summary(idata))                     # means, sds, R-hat, ESS
+print(idata.attrs["sampling_time"], "s")      # sampling time, compile excluded
 ```
 
-```bash
-sampler/target/release/mojo-nuts --lib <so_path> --model poisson --data poisson.f64 \
-    --chains 4 --tune 1000 --draws 1000 --seed 1 --out trace.json
-```
+`sample` takes `chains`, `tune`, `draws`, `seed`, `target_accept` and `init` like
+`pm.sample` does; see the [Python API](reference/api.md).
+
+## Check it against PyMC
+
+The project's tests compare every supported model with PyMC, but it is worth checking your
+own model once:
 
 ```python
-import json
-from pytensor_mojo.sample import raw_to_datatree
-
-idata = raw_to_datatree(model, json.load(open("trace.json")))
+ref = pm.sample(model=model, chains=4, tune=1000, draws=1000, random_seed=1,
+                nuts_sampler="pymc")
+print(azs.summary(ref))
 ```
 
-`trace.json` holds the unconstrained draws, per-draw `diverging` and `n_steps`, and the
-sampling time. Its format is described in [The mojo-nuts sampler](guide/sampler-cli.md).
+`nuts_sampler="pymc"` asks for PyMC's own sampler; without it, PyMC uses nutpie when nutpie
+is installed, as it is here.
+
+The posterior means should agree within their Monte Carlo error (the `mcse_mean` column),
+and R-hat should be close to 1.00 for both.
+
+## If your model does not compile
+
+`sample` raises `NotImplementedError` naming the first operation it cannot compile, for
+example `MojoND: unsupported op ArgSortOp{...}` for a model that sorts. Then:
+
+- see whether your model is covered by [Supported distributions and ops](reference/supported.md);
+- see [Troubleshooting](guide/troubleshooting.md) for each error message and how to list every
+  missing operation at once;
+- keep using `pm.sample` (or nutpie) for that model: nothing in your model needs to change.
+
+Models that need discrete variables, or a sampler other than NUTS, are not supported.
 
 ## Next
 
-- [Compiling models](guide/compiling.md): what `compile_model_capi` produces.
-- [Supported distributions and ops](reference/supported.md): check that your model compiles.
-- [Troubleshooting](guide/troubleshooting.md): what to do when an op is missing.
+- [Results](results.md): how well it matches PyMC and how fast it is.
+- [Compiling models](guide/compiling.md): what happens inside `sample`, and how to use the
+  compiled model without Python.
+- [Limitations and roadmap](limitations.md): what does not work yet.
