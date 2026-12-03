@@ -6,6 +6,14 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Added
 
+- Elementwise ops from issue #22: `tan`, `sinh`, `cosh`, `arcsin`, `arccos`, `arctan`,
+  `arctan2`, `arcsinh`, `arccosh`, `arctanh` (libm per lane); `round` (half to even and half
+  away from zero) and `trunc`; `%` and `//` with PyTensor's C-backend semantics (result takes
+  the sign of the divisor, floor division), exact on integers; bitwise `&`, `|`, `^`, `~` on
+  integers in their own width, and `^` on bools; `Cast` inside an Elemwise. Integer `int64`
+  inputs and scalars now work in Elemwise arithmetic (they are read as Int64 and converted to
+  float64). `pm.VonMises` as a prior compiles (its circular transform needs `arctan2`) when
+  kappa is a constant; a free kappa still needs the `I0e` Bessel function.
 - Fused gathers and scatters:
   - advanced indexing with constant index arrays on every dim becomes a 1-D gather or
     scatter-add on a flattened view;
