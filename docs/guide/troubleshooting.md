@@ -25,7 +25,7 @@ them. Common ones and where they come from:
 |---|---|---|
 | `AdvancedSubtensor[bool mask]`, `AdvancedIncSubtensor[bool mask]` | indexing with a boolean mask, such as `x[x > 0]` or `x[~np.isnan(data)]` (some hand-written missing-data models do this) | not supported; PyMC's automatic imputation of `NaN`s in `observed=` does work |
 | `GammaInc`, `GammaIncC`, `BetaInc`, `ScalarLoop` | `pm.Censored` or `pm.Truncated` of gamma-family or beta-family distributions (their CDFs) | not supported |
-| `Solve`, `MatrixInverse`, `Det` | `pt.linalg.solve`, `inv`, `det` | not supported; triangular solves and Cholesky are |
+| `Eig`, `Eigh`, `SVD`, `QR` | `pt.linalg.eigh`, `svd`, `qr` | not supported; Cholesky, solves, `inv`, `det` and `slogdet` are |
 | `OpFromGraph` | some PyMC helpers wrap a subgraph in one op | supported when everything inside it is |
 | `MinibatchIndexRV` | `pm.Minibatch` | out of scope |
 

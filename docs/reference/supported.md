@@ -24,8 +24,8 @@ gallery notebook or test model):
 - **CDFs of gamma-family and beta-family distributions** (incomplete gamma and beta functions),
   so censoring or truncation of those likelihoods;
 - Bessel J and K functions, `Ive` with a non-integer or non-constant order, `owens_t` and
-  `hyp2f1` (not planned for now), and general matrix solves, inverses and determinants
-  (triangular solves and Cholesky do work);
+  `hyp2f1` (not planned for now), and eigen, SVD and QR decompositions (Cholesky, solves,
+  inverses and determinants do work);
 - PyMC helpers built from `OpFromGraph` whose inside uses any of the above;
 - minibatching, variational inference, discrete variables and non-NUTS samplers: these are
   outside the project's scope; use PyMC directly for them.
@@ -52,6 +52,9 @@ Multivariate models with linear algebra (`bench/phase9_linalg.py`,
 - `MvNormal` with a fixed covariance, and with `chol` from `LKJCholeskyCov`;
 - exact GPs: `pm.gp.Marginal` (marginal likelihood) and `pm.gp.Latent` (non-centred prior),
   with `ExpQuad` covariances.
+- `pt.linalg.det` in a `Potential`, a likelihood whose mean is `pt.linalg.solve(M, b)`, a
+  hand-written MvNormal logp with `slogdet` and a positive-definite solve, and `MvNormal` with a
+  batch of covariances (`Blockwise` Cholesky).
 
 The marginal GP and the LKJ model are also sampled and checked against nutpie.
 

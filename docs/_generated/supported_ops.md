@@ -20,17 +20,27 @@
 | `AllocDiag` | zero matrix with a 1-D diagonal, any offset (`ndcodegen_ext`) |
 | `AllocEmpty` | zero-filled workspace (`ndcodegen_ext`) |
 | `ArgSortOp` | argsort along one axis, NumPy's stable order (ties keep input order), NaN last; also the gradient of sort (`ndcodegen_ext`) |
+| `ArgSortOp (permutation)` | argsort of a `PivotToPermutations` result, its inverse permutation (`ndcodegen_ext`) |
+| `BatchedDot` | (k, n, p) x (k, p, m) as row axpys per batch (`ndcodegen_ext`) |
+| `Blockwise (linalg)` | batch dims of Cholesky, SolveTriangular, Solve, CholeskySolve, MatrixInverse, Det, SLogDet, LUFactor, PivotToPermutations, AllocDiag, integer argsort and row gathers: the core op in a loop over the batch (`ndcodegen_ext`) |
 | `CAReduce[AND] (some axes)` | all() over some axes, as a packed 0/1 buffer (`ndcodegen_ext`) |
 | `CAReduce[Maximum/Minimum]` | max / min over all or some axes (`ndcodegen_ext`) |
 | `CAReduce[Mul/MulWithoutZeros]` | prod over all or some axes; the zero-skipping product of Prod's gradient (`ndcodegen_ext`) |
 | `CAReduce[OR]` | any() over all axes (`ndcodegen_scan`) |
 | `Cholesky` | unblocked left-looking Cholesky, lower or upper; NaN factor when not positive definite, as PyTensor (`ndcodegen_ext`) |
+| `CholeskySolve` | two triangular solves with the given factor, reads its stated triangle (`ndcodegen_ext`) |
 | `CumOp` | cumsum / cumprod along one axis or flattened (`ndcodegen_ext`) |
 | `DeepCopyOp` | view (`ndcodegen_ext`) |
+| `Det` | sign * exp(sum log |U[j, j]|) from the LU, as NumPy; 0 when singular (`ndcodegen_ext`) |
 | `ExtractDiag` | strided view, any offset and axis pair (`ndcodegen_ext`) |
 | `IncSubtensor` | set/inc into a copy of the base, constant int indices and constant slices (`ndcodegen_ext`) |
+| `LUFactor` | getrf: unblocked LU with partial pivoting, 0-based swaps; NaN factor on a zero pivot, as PyTensor (`ndcodegen_ext`) |
+| `MatrixInverse` | LU with partial pivoting and n right-hand sides; NaN when exactly singular, where NumPy raises (`ndcodegen_ext`) |
 | `OpFromGraph` | inlined when every inner op is supported (`ndcodegen_ext`) |
+| `PivotToPermutations` | row swaps to a permutation or its inverse (`ndcodegen_ext`) |
+| `SLogDet` | (sign, log |det|) from the LU, as NumPy; (0, -inf) when singular (`ndcodegen_ext`) |
 | `Scan` | static n_steps, float64 states: sequences, sit-sot, mit-sot, mit-mot (gradient scans), nit-sot, non-sequences; inner graph emitted as the loop body (`ndcodegen_scan`) |
+| `Solve` | assume_a gen / sym / her: LU with partial pivoting (sym reads one triangle); pos: Cholesky; 1 or 2-D `b`; NaN when singular / not positive definite, as PyTensor (`ndcodegen_ext`) |
 | `SolveTriangular` | forward / back substitution, lower or upper, unit diagonal, 1 or 2-D `b`; NaN on a zero pivot (`ndcodegen_ext`) |
 | `SortOp` | sort along one axis (axis=None flattens first), float64 or int input, NaN last; stable merge sort (`ndcodegen_ext`) |
 | `SpecifyShape` | no-op view (`ndcodegen_ext`) |
