@@ -1,4 +1,30 @@
-# Concepts
+# How it works
+
+## The idea in plain words
+
+A PyMC model is, underneath, one function: given values for the parameters, return how
+plausible they are (the log-probability) and which direction makes them more plausible (the
+gradient). NUTS calls that function for every step it takes, typically tens of thousands of
+times per run, and for a model with a lot of data each call walks over all of it.
+
+PyMC and nutpie run that function through PyTensor's general-purpose C or Numba backends.
+These merge simple elementwise steps, but sums, matrix products, lookups by group index and
+their gradients each still make their own pass over the data, with intermediate arrays in
+memory in between.
+pytensor-mojo instead writes one specialised program for your model, in Mojo, that:
+
+- **walks over the data once** per call, doing every piece of the log-probability and the
+  gradient in that single pass, instead of once per operation;
+- **works on 8 numbers at a time** with SIMD instructions;
+- **is called directly by the sampler**, with no Python in between.
+
+The first two are where the speed comes from on large models. On small models, the function
+is already so cheap that the sampler's own bookkeeping dominates, and there is little to gain.
+
+None of this changes what is computed: the program is generated from PyTensor's own optimized
+graph, and every test compares it with PyMC to 10 significant digits.
+
+The rest of this page explains the pieces for readers who want the details.
 
 ## Architecture
 
@@ -9,8 +35,10 @@
 
 1. **PyMC to a graph.** PyMC builds `logp(jacobian=True)` over the model's value variables, and
    `pytensor.grad` adds the gradient as more graph. Both are written over one flat vector `q`.
-2. **Rewrites.** PyTensor's backend-neutral rewrites run, including elementwise fusion into
-   Composites.
+2. **Rewrites.** The log-probability is first stabilized as `pm.Model.dlogp` does (for
+   example `log(softmax(x))` becomes `log_softmax(x)`), so the gradient stays finite where
+   probabilities underflow. Then PyTensor's backend-neutral rewrites run, including
+   elementwise fusion into Composites.
 3. **Code generation.** `ndcodegen` emits one Mojo source file for the whole graph, compiled
    into a shared library with a [C ABI](guide/c-abi.md).
 4. **Sampling.** `mojo-nuts` (Rust, nuts-rs) calls `logp_grad` in-process from its worker threads.

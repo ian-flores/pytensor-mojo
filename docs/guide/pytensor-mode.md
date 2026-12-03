@@ -1,5 +1,8 @@
 # The MOJO_ND PyTensor mode
 
+For PyTensor users who want to run their own computation graphs, not PyMC models, through
+the Mojo code generator. If you only sample PyMC models, you do not need this page.
+
 The code generator also works as an ordinary PyTensor backend:
 
 ```python

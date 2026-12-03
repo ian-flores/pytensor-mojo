@@ -1,5 +1,35 @@
 # Compiling models
 
+`sample()` compiles your model and samples it in one call. This page is for when you want the
+compiled model on its own: to call it from another program, to sample it with `mojo-nuts`
+directly, or to look at the generated Mojo code.
+
+## What `sample()` does, step by step
+
+```python
+from pytensor_mojo.ndlinker import compile_model_capi
+
+so_path, data, dim, info = compile_model_capi(model, "poisson")   # build lib<name>_<hash>.dylib
+data.astype("<f8").tofile("poisson.f64")                           # the model's data, for the sampler
+```
+
+```bash
+sampler/target/release/mojo-nuts --lib <so_path> --model poisson --data poisson.f64 \
+    --chains 4 --tune 1000 --draws 1000 --seed 1 --out trace.json
+```
+
+```python
+import json
+from pytensor_mojo.sample import raw_to_datatree
+
+idata = raw_to_datatree(model, json.load(open("trace.json")))   # back to PyMC's variables
+```
+
+`trace.json` holds the draws in the unconstrained space (where every parameter can take any
+real value), per-draw divergence flags and step counts, and the sampling time. Its format is
+described in [The mojo-nuts sampler](sampler-cli.md). `raw_to_datatree` maps the draws back to
+the model's own variables. (`sample()` also passes PyMC's initial point with `--init`.)
+
 ## From a PyMC model to a shared library
 
 ```python

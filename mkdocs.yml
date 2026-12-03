@@ -78,30 +78,33 @@ validation:
   anchors: warn
 
 nav:
-  - Home: index.md
-  - Getting started: getting-started.md
+  - Start here:
+      - Home: index.md
+      - Results: results.md
+      - Getting started: getting-started.md
+      - Glossary: glossary.md
   - User guide:
       - Compiling models: guide/compiling.md
-      - The C ABI: guide/c-abi.md
       - The mojo-nuts sampler: guide/sampler-cli.md
-      - The MOJO_ND PyTensor mode: guide/pytensor-mode.md
-      - Environment flags: guide/flags.md
       - Troubleshooting: guide/troubleshooting.md
+      - Environment flags: guide/flags.md
+      - The C ABI: guide/c-abi.md
+      - The MOJO_ND PyTensor mode: guide/pytensor-mode.md
   - Reference:
       - Supported distributions and ops: reference/supported.md
       - Python API: reference/api.md
-  - Concepts: concepts.md
-  - Benchmarks:
+      - How it works: concepts.md
+  - Benchmark details:
       - Sampling performance: benchmarks.md
+      - posteriordb: benchmarks/posteriordb.md
+      - PyMC gallery: benchmarks/gallery-census.md
       - Special-function accuracy: accuracy.md
-      - posteriordb sweep: benchmarks/posteriordb.md
-      - PyMC gallery census: benchmarks/gallery-census.md
   - Project:
       - Limitations and roadmap: limitations.md
-      - "Plan: PyMC gallery benchmark": plans/pymc-gallery-benchmark.md
-      - Upstream issues: upstream-issues.md
-      - Contributing: contributing.md
       - Revision history: changelog.md
-  - Research log:
-      - Findings, phases 1-4: FINDINGS.md
+      - Contributing: contributing.md
+      - Upstream issues: upstream-issues.md
+  - Development notes:
+      - "Plan: PyMC gallery benchmark": plans/pymc-gallery-benchmark.md
+      - Research log, phases 1-4: FINDINGS.md
       - Backend interface notes: backend_interface.md

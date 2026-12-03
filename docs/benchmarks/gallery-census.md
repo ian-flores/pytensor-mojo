@@ -1,12 +1,123 @@
-# PyMC gallery census
+# PyMC example gallery
 
-A census of the [PyMC example gallery](https://www.pymc.io/projects/examples/en/latest/gallery.html):
-every notebook in pymc-examples at a pinned commit, plus the core notebooks hosted on the
-PyMC docs site, run as written on one Apple M1 Pro. This is Phase 1 of the
-[gallery benchmark plan](../plans/pymc-gallery-benchmark.md). It classifies each notebook and
-measures how long it takes; it is not a benchmark.
+!!! summary "In short"
+    We ran all 151 notebooks of the PyMC example gallery on one laptop.
+    92 no longer run on current PyMC (old PyMC3, Theano or ArviZ code). Of the rest,
+    41 have models that pytensor-mojo compiles in full. Across their 199 sampler calls,
+    **183 give the same posterior as PyMC**. The other 16 are explained
+    [below](#does-it-give-the-same-answers-as-pymc); one of them (`survival_analysis`) is a real
+    sampler problem that nutpie shares. Speed across the whole gallery has not been timed on a
+    quiet machine yet (the next phase); a first 10-notebook pilot measured a median 3.5x
+    over nutpie. Terms: [glossary](../glossary.md).
+
+## What we did
+
+The [PyMC example gallery](https://www.pymc.io/projects/examples/en/latest/gallery.html) is
+PyMC's own collection of worked examples: 151 Jupyter notebooks covering regression,
+hierarchical models, Gaussian processes, time series, mixtures and more. They are a fair
+sample of how people really use PyMC, so we use them as a test set.
+
+We ran every notebook as written, on one Apple M1 Pro, with a harness that intercepts each
+call to `pm.sample`. For each call it compiles the model with pytensor-mojo, checks the
+compiled function against PyMC, then samples the model three ways: with PyMC's own sampler
+(the reference), with nutpie, and with pytensor-mojo. The notebook then carries on with PyMC's
+result, so it runs as its authors intended.
+
+This page has the results first and the method at the end. It is part of a larger
+[gallery benchmark plan](../plans/pymc-gallery-benchmark.md); timing every notebook is the
+next step.
+
+## Does it give the same answers as PyMC?
+
+--8<-- "gallery_correctness_summary.md"
+
+How to read this:
+
+- **pass**: same posterior as PyMC. Every parameter's mean and standard deviation agree within
+  Monte Carlo error, and the chains converged about as well as PyMC's and nutpie's did;
+- **pass (nutpie)**: agrees with nutpie but not with PyMC, where nutpie also disagrees with
+  PyMC (so PyMC's run is the odd one out), or where PyMC's own run crashed;
+- **unconverged**: no sampler, PyMC included, gets chains that agree. There is no reliable
+  answer to compare with, so these are not judged;
+- **fail**: does not match. **fail (nutpie too)**: does not match, and nutpie fails the same
+  way, which points at the sampler both share rather than at the compiled model;
+- **not-reached**: the notebook ran out of time before our sampler's turn.
+
+Why the four failures fail:
+
+- **conditional_autoregressive_priors, call 2: chance.** Its convergence score (R-hat) came out
+  at 1.053, just over the line. Re-run with a different random seed, it passes (1.009), as do
+  the notebook's other two calls.
+- **empirical-approx-overview, call 0: no sampler can do this one reliably.** The posterior
+  has two separate peaks, far apart. Every sampler only occasionally jumps between them, so
+  whether a run passes is luck. Over 8 runs of 40,000 draws each, pytensor-mojo jumped a median
+  of 10 times per run and nutpie 9, and both estimated the size of the smaller peak about
+  equally well.
+- **putting_workflow, call 2: every sampler breaks.** PyMC, nutpie and pytensor-mojo all report
+  1,000 to 2,000 divergences, a sign the results cannot be trusted. pytensor-mojo's answer agrees
+  with PyMC's; it counts as a fail only because nutpie's convergence score happened to look
+  better.
+- **survival_analysis, call 0: a real, open problem in the sampler.** PyMC's own sampler
+  handles this model. The sampler that nutpie and pytensor-mojo share (nuts-rs) does not: it
+  takes the longest trajectory it is allowed on every step, a sign that its tuning failed,
+  and its chains disagree (R-hat 5.5 for pytensor-mojo, 13.2 for nutpie). The compiled
+  model is not the cause: its output matches PyMC's to 10 digits. For now, sample this model
+  with PyMC's own sampler.
+
+Every call that did not pass outright:
+
+--8<-- "gallery_correctness_calls.md"
+
+Results per notebook:
+
+--8<-- "gallery_correctness_notebooks.md"
+
+## Which notebooks run?
+
+--8<-- "gallery_census_summary.md"
+
+Most of the gallery (92 notebooks, tier **X**) no longer runs on current PyMC at all: the
+notebooks still use PyMC3 or Theano, or ArviZ functions that have since been removed. That is
+a problem in the gallery, not in pytensor-mojo; those notebooks fail the same way with plain
+`pm.sample`. Of the rest:
+
+- **tier A** (41): every sampler call compiles with pytensor-mojo;
+- **tier B** (5): some call needs an operation pytensor-mojo does not have yet (listed below);
+- **tier C** (12): some call does not use NUTS (discrete variables, BART, explicit step
+  methods), which pytensor-mojo does not replace.
+
+These counts come from the census run of 1 Dec 2026. Some tier-B gaps have been closed since:
+the [Phase 2 results](#does-it-give-the-same-answers-as-pymc) above are newer.
+
+### Missing operations
+
+Notebooks needing each op, and notebooks that the op alone would move to tier A.
+
+--8<-- "gallery_census_ranking.md"
+
+### Per notebook
+
+The columns are:
+
+- **calls A/B/C**: the sampler calls the run reached, by tier;
+- **logp match**: tier-A calls whose logp and gradient match PyMC;
+- **plain s**: wall time of the plain run;
+- **PyMC / nutpie / NumPyro s**: the summed wall time of each baseline over the notebook's
+  calls, compile included;
+- **Phase 3 h**: the projection above. A `+` marks a lower bound, for a timed-out notebook.
+
+--8<-- "gallery_census_notebooks.md"
+
+!!! note
+    The **logp match** column is from the census of 1 Dec 2026. GLM-discrete-choice_models
+    shows 1/4 there because of a gradient bug fixed the next day; it now matches in all 4
+    calls (see the Phase 2 results above).
+
+--8<-- "gallery_census_notebooks.md"
 
 ## Method
+
+### The census
 
 <div class="ds-conditions" markdown>
 `bench/gallery/harness.py --census` runs each notebook headless with nbclient, one at a time,
@@ -40,49 +151,20 @@ the calls the run reached, or **?** when the run reached none.
 The times were measured while other test suites ran on the same machine. They are for
 budgeting the later phases only, not for comparing samplers.
 
-## Summary
-
---8<-- "gallery_census_summary.md"
+The census times were measured while other test suites ran on the same machine. They are for
+budgeting the later phases only, not for comparing samplers.
 
 The Phase 3 projection assumes 5 backends, 5 reps, and two settings (the notebook's own and
 the normalized 4 x 1000 + 1000), with the notebook run once. Mojo is taken to cost the same
 as nutpie and BlackJAX the same as NumPyro, because neither was timed here. The normalized
 run is scaled from the measured one by total draws.
 
-## Missing ops (tier B)
+### The correctness run
 
-Notebooks needing each op, and notebooks that the op alone would move to tier A.
+`harness.py --correctness` sampled every tier-A call again on three samplers:
 
---8<-- "gallery_census_ranking.md"
-
-## Per notebook
-
-The columns are:
-
-- **calls A/B/C**: the sampler calls the run reached, by tier;
-- **logp match**: tier-A calls whose logp and gradient match PyMC;
-- **plain s**: wall time of the plain run;
-- **PyMC / nutpie / NumPyro s**: the summed wall time of each baseline over the notebook's
-  calls, compile included;
-- **Phase 3 h**: the projection above. A `+` marks a lower bound, for a timed-out notebook.
-
---8<-- "gallery_census_notebooks.md"
-
-## Data read through the cache
-
-Data files served by the harness's data shim: from the pinned checkout, or downloaded once
-into the content-addressed cache. Files are kept in the git-ignored `.cache/` and are not
-redistributed.
-
---8<-- "gallery_census_data.md"
-
-## Correctness of our backend (Phase 2)
-
-Every sampler call that the census found to be tier A was sampled again, by
-`harness.py --correctness`, on three samplers:
-
-- PyMC default NUTS, the reference;
-- nutpie, which uses the same nuts-rs sampler as ours;
+- PyMC's default NUTS, the reference;
+- nutpie, which uses the same nuts-rs sampler as pytensor-mojo;
 - `pytensor_mojo.sample`, with 4 chains, PyMC's initial point plus jitter, and the notebook's
   own tune, draws and target_accept.
 
@@ -109,28 +191,10 @@ same nuts-rs sampler as ours, so these point at the sampler rather than the gene
 
 This is one run on a shared machine: it checks correctness, not speed.
 
---8<-- "gallery_correctness_summary.md"
+### Data
 
-What the calls that still fail come down to:
+Data files served by the harness's data shim: from the pinned checkout, or downloaded once
+into the content-addressed cache. Files are kept in the git-ignored `.cache/` and are not
+redistributed.
 
-- **conditional_autoregressive_priors call 2** (R-hat 1.053): noise. Rerun with a second
-  seed, all three of the notebook's calls pass (R-hat 1.009).
-- **empirical-approx-overview call 0** (R-hat about 1.05 on two seeds): a two-component
-  mixture whose modes are 8 sd apart. No sampler mixes on it: over 8 seeds and 4 x 10,000
-  draws, ours switches mode a median 10 times per run and nutpie 9, with the same scatter in
-  the left mode's weight around its true 0.2. Which run passes is luck.
-- **putting_workflow call 2**: every sampler is broken here (1,000 to 2,000 divergences
-  each, PyMC R-hat 1.54). Ours agrees with PyMC on means and sds (z 1.1 and 0.9); only
-  nutpie's R-hat of 1.019 makes it a fail.
-- **survival_analysis call 0** (fail, nutpie too): nuts-rs, which both nutpie and our
-  backend use, does not adapt to this piecewise-exponential model. Every transition hits max
-  tree depth and R-hat is 5.5 (13.2 for nutpie), while PyMC's own NUTS converges. This is a
-  sampler issue, not a code generation one.
-
-Calls that did not pass outright:
-
---8<-- "gallery_correctness_calls.md"
-
-Per notebook:
-
---8<-- "gallery_correctness_notebooks.md"
+--8<-- "gallery_census_data.md"

@@ -1,5 +1,12 @@
 # Special-function accuracy
 
+!!! summary "In short"
+    Functions such as `exp`, `log`, `lgamma`, `digamma` and `erf` are reimplemented in Mojo
+    so they can run 8 values at a time. Measured against 40-digit reference values on up to
+    10 million points each, `exp`, `log`, `log1p`, `expm1` and `erf` are within 1 unit in the
+    last place of a float64 (the best a float64 can usually do), `erfc` and `erfcx` within 2,
+    and `lgamma` and `digamma` within 4, which is comparable to the system math library.
+
 ## Method
 
 <div class="ds-conditions" markdown>

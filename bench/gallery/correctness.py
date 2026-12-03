@@ -106,8 +106,8 @@ def _judge(m, by):
         return ("pass (nutpie)" if not rs else "fail"), rs
     rhats = [r.get("rhat_max") for r in (pymc, nut) if _baseline_ok(r) and r.get("rhat_max") is not None]
     if rhats and min(rhats) >= UNCONVERGED:
-        return "unconverged", [f"every baseline has R-hat >= {UNCONVERGED} "
-                               f"(min {min(rhats):.3f}); ours {m.get('rhat_max') or float('nan'):.3f}"]
+        return "unconverged", [f"no sampler converges: best R-hat {min(rhats):.2f}, "
+                               f"ours {m.get('rhat_max') or float('nan'):.2f}"]
     rs = _reasons(m, by)
     if not rs:
         return "pass", rs
@@ -181,13 +181,13 @@ def table_summary(vs) -> str:
     for v in vs:
         nbs[v["notebook"]][v["verdict"]] += 1
     all_pass = sum(1 for c in nbs.values() if set(c) <= {"pass", "pass (nutpie)"})
-    t = ["| measure | value |", "|---|---:|", f"| tier-A calls (census or this run) | {len(vs)} |"]
+    t = ["| measure | value |", "|---|---:|", f"| sampler calls checked | {len(vs)} |"]
     for k in VERDICTS:
         if n.get(k):
             t.append(f"| {k} | {n[k]} |")
     sampled = [v for v in vs if v["verdict"] in ("pass", "pass (nutpie)", "fail", "fail (nutpie too)", "unconverged")]
-    t.append(f"| calls our backend sampled | {len(sampled)} |")
-    t.append(f"| notebooks with every sampled call passing | {all_pass} / {len(nbs)} |")
+    t.append(f"| calls pytensor-mojo sampled | {len(sampled)} |")
+    t.append(f"| notebooks where every sampled call passes | {all_pass} / {len(nbs)} |")
     return "\n".join(t) + "\n"
 
 

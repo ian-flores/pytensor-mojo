@@ -1,5 +1,9 @@
 # The C ABI
 
+For people who want to call a compiled model from C, C++, Rust or any other language that can
+load a shared library. A Python user does not need this page: `sample()` uses it internally.
+The [mojo-nuts sampler](sampler-cli.md) is a complete example of a caller.
+
 Every library built by `compile_model_capi(model, "m")` exports three C functions. The
 hand-written baselines in `mojo_capi/` export the first two.
 

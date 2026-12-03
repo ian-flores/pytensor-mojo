@@ -1,4 +1,13 @@
-# posteriordb sweep
+# posteriordb
+
+!!! summary "In short"
+    28 Stan models from posteriordb, ported to PyMC by hand. All 28 compile and match PyMC's
+    log-probability and gradient to 10 digits. Sampled with pytensor-mojo, 25 reproduce
+    Stan's published reference posterior; the other 3 are explained under
+    [Results](../results.md#does-it-give-the-same-answers-as-pymc). These models are mostly
+    small, so pytensor-mojo is about as fast as nutpie on them; the speed numbers below are
+    from 26 Nov 2026 and predate later speed-ups. Terms: [glossary](../glossary.md).
+
 
 A coverage sweep over [posteriordb](https://github.com/stan-dev/posteriordb). It uses 28
 posteriors that have reference posterior draws, covering GLMs, linear regressions,

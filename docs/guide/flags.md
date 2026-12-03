@@ -1,5 +1,9 @@
 # Environment flags
 
+You do not need any of these to use pytensor-mojo. They are for debugging (for example,
+checking whether a result changes when the fast special functions are swapped for the system
+math library), for benchmarking, and for moving the cache or the sampler binary.
+
 Flags are read when `pytensor_mojo` is imported and change the generated source, so they
 also change the cache key.
 
