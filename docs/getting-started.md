@@ -1,6 +1,6 @@
 # Getting started
 
-This page takes you from a fresh clone to a sampled PyMC model, checked against PyMC, in
+This page takes you from a fresh install to a sampled PyMC model, checked against PyMC, in
 about ten minutes. Terms you may not know are in the [glossary](glossary.md).
 
 ## Check that your machine can run it
@@ -11,13 +11,38 @@ You need:
 | What | Why | Version tested |
 |---|---|---|
 | [pixi](https://pixi.sh) | installs Mojo, Python, PyMC and everything else into a project-local environment | 0.85 |
-| Rust (`cargo`) | builds the sampler | 1.92 |
+| Rust (`cargo`) | builds the sampler (only when installing from source) | 1.92 |
 | Xcode command-line tools (`xcode-select --install`) | provide the linker Mojo uses | 16 or later |
 
 You do not need to install Mojo or PyMC yourself: pixi does it (Mojo 1.2, Python 3.12,
 PyMC 6.4, PyTensor 3.3, nutpie).
 
-## Install and build
+## Install
+
+Mojo is not on PyPI, so it always comes from conda (the `https://conda.modular.com/max`
+channel), through pixi or conda. pytensor-mojo itself is a normal Python package: `pip
+install` puts the Python code and a ready-built `mojo-nuts` sampler (macOS arm64) into the
+environment. It is not on PyPI yet, so install it from a clone (this builds the sampler,
+which needs Rust once) or from a wheel built with `maturin build --release`.
+
+### Into your own project
+
+```bash
+pixi init my-project && cd my-project
+pixi workspace channel add https://conda.modular.com/max
+pixi add "mojo>=1.2,<1.3" "python=3.12.*" "pymc>=6.4,<7" pip
+git clone https://github.com/ian-flores/pytensor-mojo.git ../pytensor-mojo
+pixi run python -m pip install ../pytensor-mojo     # or: pip install pytensor_mojo-*.whl
+pixi run python my_script.py                        # from any directory
+```
+
+`pip` installs `mojo-nuts` into the environment's `bin/`, where `pytensor_mojo.sample` finds
+it; compiled models are cached in `~/Library/Caches/pytensor-mojo`. A plain venv made from the
+pixi or conda Python (`python -m venv --system-site-packages`) also works: `mojo` is found in
+the base environment even when it is not on `PATH`. See
+[Environment flags](guide/flags.md) to point at a different `mojo`, sampler or cache.
+
+### From a source checkout (for development)
 
 ```bash
 git clone https://github.com/ian-flores/pytensor-mojo.git
@@ -26,8 +51,7 @@ pixi install            # create the environment
 pixi run build-sampler  # build the sampler
 ```
 
-The package is not installed into your Python environment. Run your scripts from the
-repository root with `PYTHONPATH=.`:
+Without `pip install`, run your scripts from the repository root with `PYTHONPATH=.`:
 
 ```bash
 PYTHONPATH=. pixi run python my_script.py

@@ -1,0 +1,72 @@
+"""pytensor_mojo._paths: where the mojo compiler, mojo-nuts and the cache are found,
+in a checkout and in an installed (site-packages) layout."""
+import os
+import pathlib
+import sys
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from pytensor_mojo import _paths  # noqa: E402
+
+
+def _exe(path: pathlib.Path) -> pathlib.Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n")
+    path.chmod(0o755)
+    return path
+
+
+@pytest.fixture
+def installed(monkeypatch, tmp_path):
+    """Pretend the package was imported from site-packages: no repo next to it, nothing on PATH."""
+    for v in ("PYTENSOR_MOJO_CACHE", "PYTENSOR_MOJO_SAMPLER", "PYTENSOR_MOJO_COMPILER", "MODULAR_HOME"):
+        monkeypatch.delenv(v, raising=False)
+    site = tmp_path / "venv" / "lib" / "site-packages"
+    monkeypatch.setattr(_paths, "PACKAGE_DIR", site / "pytensor_mojo")
+    monkeypatch.setattr(_paths, "REPO", site)
+    monkeypatch.setattr(_paths.shutil, "which", lambda name: None)
+    bindir = tmp_path / "venv" / "bin"
+    monkeypatch.setattr(_paths, "_env_bin_dirs", lambda: [bindir])
+    return tmp_path
+
+
+def test_checkout_defaults_unchanged(monkeypatch):
+    monkeypatch.delenv("PYTENSOR_MOJO_CACHE", raising=False)
+    assert _paths.in_checkout()
+    assert _paths.default_cache_dir() == ROOT / "pytensor_mojo" / "__mojocache__"
+
+
+def test_env_overrides(monkeypatch, tmp_path):
+    monkeypatch.setenv("PYTENSOR_MOJO_CACHE", str(tmp_path / "c"))
+    monkeypatch.setenv("PYTENSOR_MOJO_SAMPLER", str(tmp_path / "s"))
+    monkeypatch.setenv("PYTENSOR_MOJO_COMPILER", str(tmp_path / "m"))
+    assert _paths.default_cache_dir() == tmp_path / "c"
+    assert _paths.find_sampler() == tmp_path / "s"
+    assert _paths.find_mojo() == str(tmp_path / "m")
+
+
+def test_installed_layout(installed, monkeypatch):
+    assert not _paths.in_checkout()
+    cache = _paths.default_cache_dir()
+    assert "site-packages" not in str(cache) and cache.name == "pytensor-mojo"
+    with pytest.raises(FileNotFoundError, match="mojo-nuts not found"):
+        _paths.find_sampler()
+    with pytest.raises(FileNotFoundError, match="conda.modular.com"):
+        _paths.find_mojo()
+    nuts = _exe(installed / "venv" / "bin" / "mojo-nuts")
+    mojo = _exe(installed / "venv" / "bin" / "mojo")
+    assert _paths.find_sampler() == nuts
+    assert _paths.find_mojo() == str(mojo)
+
+
+def test_mojo_env_sets_modular_home(installed, monkeypatch):
+    mojo = _exe(installed / "env" / "bin" / "mojo")
+    assert _paths.mojo_env(str(mojo)) is None            # not a conda prefix: inherit
+    (installed / "env" / "share" / "max").mkdir(parents=True)
+    env = _paths.mojo_env(str(mojo))
+    assert env["MODULAR_HOME"] == str((installed / "env" / "share" / "max").resolve())
+    assert env["PATH"] == os.environ["PATH"]
+    monkeypatch.setenv("MODULAR_HOME", "/already/set")
+    assert _paths.mojo_env(str(mojo)) is None

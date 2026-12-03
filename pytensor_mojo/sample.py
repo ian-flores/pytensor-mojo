@@ -8,41 +8,19 @@ idata = sample(model, chains=4, tune=1000, draws=1000, seed=1)
 from __future__ import annotations
 
 import json
-import os
 import pathlib
 import re
-import shutil
 import subprocess
 import tempfile
 
 import numpy as np
 
+from ._paths import find_sampler
 from .ndlinker import compile_model_capi, value_shapes
 
 __all__ = ["sample", "find_sampler", "raw_to_datatree", "initial_point"]
 
 INITS = ("jitter+adapt_diag", "adapt_diag", "uniform")
-
-_REPO = pathlib.Path(__file__).resolve().parents[1]
-
-
-def find_sampler() -> pathlib.Path:
-    """Locate the mojo-nuts binary.
-
-    Order: the ``PYTENSOR_MOJO_SAMPLER`` environment variable, ``mojo-nuts`` on ``PATH``,
-    then ``sampler/target/release/mojo-nuts`` in this repository (``pixi run build-sampler``).
-    """
-    env = os.environ.get("PYTENSOR_MOJO_SAMPLER")
-    if env:
-        return pathlib.Path(env)
-    on_path = shutil.which("mojo-nuts")
-    if on_path:
-        return pathlib.Path(on_path)
-    local = _REPO / "sampler" / "target" / "release" / "mojo-nuts"
-    if local.exists():
-        return local
-    raise FileNotFoundError("mojo-nuts not found: run `pixi run build-sampler` or set PYTENSOR_MOJO_SAMPLER")
-
 
 def _symbol(model) -> str:
     base = re.sub(r"[^a-z0-9]", "", (model.name or "model").lower()) or "model"

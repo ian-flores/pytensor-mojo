@@ -81,8 +81,21 @@ Details are on the [Concepts](https://ian-flores.github.io/pytensor-mojo/concept
 
 ## Quickstart
 
-Requires macOS on Apple Silicon (macOS 15+, Xcode Command Line Tools 16+),
-[pixi](https://pixi.sh) and a Rust toolchain.
+Requires macOS on Apple Silicon (macOS 15+, Xcode Command Line Tools 16+). Mojo is not on
+PyPI: it comes from the `https://conda.modular.com/max` conda channel, so use
+[pixi](https://pixi.sh) (or conda). Building from source also needs a Rust toolchain.
+
+Install into your own pixi project (not on PyPI yet, so from a clone or a built wheel):
+
+```bash
+pixi init my-project && cd my-project
+pixi workspace channel add https://conda.modular.com/max
+pixi add "mojo>=1.2,<1.3" "python=3.12.*" "pymc>=6.4,<7" pip
+git clone https://github.com/ian-flores/pytensor-mojo.git ../pytensor-mojo
+pixi run python -m pip install ../pytensor-mojo   # Python package + mojo-nuts sampler
+```
+
+Or work in the repository itself:
 
 ```bash
 git clone https://github.com/ian-flores/pytensor-mojo.git
@@ -92,8 +105,7 @@ pixi run build-sampler      # builds the Rust mojo-nuts driver
 pixi run test               # optional: full test suite
 ```
 
-Save this as `example.py` in the repo root. The package isn't installed, so it runs from
-there.
+Save this as `example.py`.
 
 ```python
 import numpy as np
@@ -112,7 +124,8 @@ print(idata["posterior"]["mu"].mean().item())
 ```
 
 ```bash
-PYTHONPATH=. pixi run python example.py
+pixi run python example.py               # installed with pip
+PYTHONPATH=. pixi run python example.py  # repository checkout, not installed
 ```
 
 The first call compiles the model in about a second, and later calls are served from a

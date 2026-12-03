@@ -6,6 +6,21 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Added
 
+- Installable package (#32): `pyproject.toml` (maturin, `bindings = "bin"`), so
+  `pip install .` or a wheel from `maturin build --release` installs `pytensor_mojo` and the
+  `mojo-nuts` sampler (into the environment's `bin/`). Version `0.2.0.dev0`; the wheel is
+  tagged macOS arm64. Mojo is not on PyPI and stays a conda prerequisite
+  (`https://conda.modular.com/max`). New `pytensor_mojo/_paths.py` finds things from an
+  installed location as well as from a checkout:
+  - `mojo`: new `PYTENSOR_MOJO_COMPILER`, then `PATH`, then the running Python's environment
+    (also the base env of a venv). `MODULAR_HOME` is set for the build when unset;
+  - `mojo-nuts`: `PYTENSOR_MOJO_SAMPLER`, `PATH`, the environment's `bin/`, then
+    `sampler/target/release` in a checkout;
+  - cache: `PYTENSOR_MOJO_CACHE`, `pytensor_mojo/__mojocache__` in a checkout (unchanged),
+    otherwise `~/Library/Caches/pytensor-mojo` (or `$XDG_CACHE_HOME/pytensor-mojo`) instead of
+    site-packages.
+
+  Getting started and the README describe installing into your own pixi project.
 - Boolean-mask indexing with a constant mask, as in hand-written missing-data models
   (`x[~np.isnan(data)]`, `pt.set_subtensor(x[mask], v)`, 2-D masks, a mask on one axis):
   `fusion_rewrites.const_mask_to_index` turns the mask into the integer indices of

@@ -1,6 +1,8 @@
 # environments and build outputs
 .pixi/
 sampler/target/
+dist/
+*.whl
 __mojocache__/
 __pycache__/
 .pytest_cache/

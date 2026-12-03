@@ -50,6 +50,7 @@ from pytensor.scalar import math as psm
 from pytensor.scalar.loop import ScalarLoop
 
 from . import mojo_math as mm
+from ._paths import default_cache_dir, find_mojo, mojo_env
 from pytensor.tensor.basic import Alloc, Join, MakeVector, ScalarFromTensor, TensorFromScalar
 from pytensor.tensor.elemwise import CAReduce, DimShuffle, Elemwise
 from pytensor.tensor.math import Dot, Sum
@@ -61,7 +62,7 @@ from pytensor.tensor.subtensor import AdvancedIncSubtensor, AdvancedSubtensor, S
 AdvancedSubtensor1 = getattr(_st, "AdvancedSubtensor1", AdvancedSubtensor)
 AdvancedIncSubtensor1 = getattr(_st, "AdvancedIncSubtensor1", AdvancedIncSubtensor)
 
-CACHE = pathlib.Path(os.environ.get("PYTENSOR_MOJO_CACHE", pathlib.Path(__file__).parent / "__mojocache__"))
+CACHE = default_cache_dir()
 W = int(os.environ.get("PYTENSOR_MOJO_SIMD", "8"))
 COLDOT_MAX_K = 64   # max SIMD accumulators of one fused column-dot (X^T @ w)
 # Opt-in: x / splat(s) -> x * splat(1 / s) inside SIMD loops (changes rounding by <= 1-2 ulp).
@@ -2308,8 +2309,9 @@ def {name}_logp_grad(
     srcf = CACHE / f"{name}_{digest}.mojo"
     if not so.exists():
         srcf.write_text(src)
-        r = subprocess.run(["mojo", "build", str(srcf), "--emit", "shared-lib", "-o", str(so)],
-                           capture_output=True, text=True)
+        mojo = find_mojo()
+        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(so)],
+                           capture_output=True, text=True, env=mojo_env(mojo))
         if r.returncode != 0 or not so.exists():
             raise RuntimeError(f"mojo build failed for {srcf}:\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}")
     consts = [(c, cg.const_order.get(c, "C"), cg.const_dtype[c]) for c in cg.consts]
