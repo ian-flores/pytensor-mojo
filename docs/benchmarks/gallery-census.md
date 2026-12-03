@@ -58,9 +58,10 @@ Why the four failures fail:
   with PyMC's; it counts as a fail only because nutpie's convergence score happened to look
   better.
 - **survival_analysis, call 0: a real, open problem in the sampler.** PyMC's own sampler
-  handles this model. The sampler that nutpie and pytensor-mojo share (nuts-rs) does not: it
-  takes the longest trajectory it is allowed on every step, a sign that its tuning failed,
-  and its chains disagree (R-hat 5.5 for pytensor-mojo, 13.2 for nutpie). The compiled
+  handles this model. The sampler that nutpie and pytensor-mojo share (nuts-rs) does not: its
+  chains end up disagreeing (R-hat 5.5 for pytensor-mojo, 13.2 for nutpie), although all three
+  samplers take similarly long trajectories. Tracked in
+  [#29](https://github.com/ian-flores/pytensor-mojo/issues/29). The compiled
   model is not the cause: its output matches PyMC's to 10 digits. For now, sample this model
   with PyMC's own sampler.
 

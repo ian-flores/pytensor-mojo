@@ -7,13 +7,14 @@
     sorting, boolean-mask indexing, gamma or beta CDFs, general matrix solves or discrete
     variables. Its sampler is nutpie's, so it shares nutpie's weaknesses, plus one open case
     where it fails to adapt and PyMC's own sampler does not. The table below is the detailed
-    list; the roadmap after it is what comes next.
+    list; the roadmap after it is what comes next. Every gap has a GitHub issue, collected in
+    the [tracking issue #36](https://github.com/ian-flores/pytensor-mojo/issues/36).
 
 ## Current limitations
 
 | Area | Limitation |
 |---|---|
-| Sampler | nuts-rs with nutpie's settings. On the gallery's `survival_analysis` it fails to adapt (every step hits the maximum tree depth) where PyMC's own NUTS converges; nutpie fails the same way. Open. |
+| Sampler | nuts-rs with nutpie's settings. On the gallery's `survival_analysis` its chains do not converge (R-hat 5.5) where PyMC's own NUTS does; nutpie fails the same way. Open: [#29](https://github.com/ian-flores/pytensor-mojo/issues/29). |
 | Platform | Built and tested only on macOS / Apple Silicon. Linux should be possible, but the build assumes `.dylib`. |
 | Shapes | Fused loops specialize on static dims, which PyMC models with constant data have. Runtime-shaped graphs use a generic path that does not fuse dots or scatters. |
 | Linear algebra | No BLAS. Mat-vecs are fused into data loops where possible. Unfused `Dot` uses SIMD dot or axpy loops (scalar only for strided layouts); axis reductions are scalar loops. `Cholesky` and `SolveTriangular` are unblocked float64 loops on core 2-D ops (no `Blockwise` batch dims), meant for small-to-moderate N (tested to N = 100; O(N^3) per evaluation). No `Solve`, `MatrixInverse`, `Det` / `SlogDet` or eigen decompositions. With badly conditioned covariances (GP jitter 1e-6 to 1e-10) logp agrees with PyMC only to about cond(K) * eps, as two LAPACKs would. |
