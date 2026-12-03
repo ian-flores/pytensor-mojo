@@ -15,6 +15,8 @@
 | Weibull | likelihood (observed) | Log | supported |
 | Laplace | likelihood (observed) | Log | supported |
 | Cauchy | likelihood (observed) | Log | supported |
+| VonMises | likelihood (observed) | Log | supported |
+| Rice | likelihood (observed) | Log | supported |
 | StudentT | prior | - | supported |
 | Gamma | prior | Log | supported |
 | Beta | prior | LogOdds | supported |
@@ -27,3 +29,4 @@
 | Cauchy | prior | - | supported |
 | Uniform (interval) | prior | Interval | supported |
 | HalfCauchy | prior | Log | supported |
+| Rice | prior | Log | supported |

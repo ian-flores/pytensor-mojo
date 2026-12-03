@@ -222,6 +222,61 @@ def _truediv(w):
     return f
 
 
+def _ive(w, v, a):
+    """Ive(v, x): the order is checked at compile time by ``ive_order_problem`` (a constant
+    integer with |v| <= 2), so every lane carries the same order and sive runs one kernel."""
+    return f"sive[{w}]({v}, {a})"
+
+
+def _const_scalar(x):
+    """Value of a constant (scalar or tensor whose elements are all equal), else None."""
+    if isinstance(x, Constant):
+        d = np.asarray(x.data)
+        if d.size >= 1 and np.all(d == d.flat[0]):
+            return float(d.flat[0])
+    return None
+
+
+def _order_ok(val):
+    return val is not None and val == int(val) and abs(val) <= 2
+
+
+def ive_order_problem(node):
+    """Description of an unsupported Ive order in Elemwise ``node``, or None if all are fine.
+
+    Ive(v, x) is emitted only for a compile-time constant integer order |v| <= 2 (I_-n = I_n).
+    Inside a Composite the order is either an inner constant or an outer input that is a constant.
+    """
+    sop = getattr(node.op, "scalar_op", None)
+    if isinstance(sop, psm.Ive):
+        return None if _order_ok(_const_scalar(node.inputs[0])) else "Ive[order not a constant integer in -2..2]"
+    if not isinstance(sop, ps.Composite):
+        return None
+    outer = dict(zip(sop.fgraph.inputs, node.inputs))
+    for nd in sop.fgraph.apply_nodes:
+        if isinstance(nd.op, ps.Composite):
+            acc = set()
+            _scalar_ops_of(nd.op, acc)
+            if psm.Ive in acc:
+                return "Ive[inside a nested Composite]"
+        if isinstance(nd.op, psm.Ive):
+            v = nd.inputs[0]
+            val = float(v.data) if isinstance(v, ps.ScalarConstant) else _const_scalar(outer.get(v))
+            if not _order_ok(val):
+                return "Ive[order not a constant integer in -2..2]"
+    return None
+
+
+def _pymc_bessel(w):
+    """PyMC's own scaled Bessel scalar ops (pymc.distributions.dist_math.I0e / I1e), used by the
+    VonMises and Rice logp. Keyed by class, so only present when PyMC is importable."""
+    try:
+        from pymc.distributions import dist_math as _dm
+    except ImportError:   # pragma: no cover - PyMC is a test dependency
+        return {}
+    return {_dm.I0e: lambda a: mm.call("i0e", w, a), _dm.I1e: lambda a: mm.call("i1e", w, a)}
+
+
 def _sop_table(w):
     F = f"SIMD[DType.float64, {w}]"
     return {
@@ -258,6 +313,16 @@ def _sop_table(w):
         psm.Erf: lambda a: mm.call("erf", w, a),
         psm.Erfc: lambda a: mm.call("erfc", w, a),
         psm.Erfcx: lambda a: mm.call("erfcx", w, a),
+        psm.I0: lambda a: mm.call("i0", w, a),
+        psm.I1: lambda a: mm.call("i1", w, a),
+        psm.Ive: lambda v, a: _ive(w, v, a),
+        psm.TriGamma: lambda a: mm.call("trigamma", w, a),
+        psm.PolyGamma: lambda n, a: f"vpolygamma[{w}]({n}, {a})",
+        psm.Erfinv: lambda a: mm.call("erfinv", w, a),
+        psm.Erfcinv: lambda a: mm.call("erfcinv", w, a),
+        psm.Gamma: lambda a: f'vlibm1["tgamma", {w}]({a})',
+        ps.Exp2: lambda a: f'vlibm1["exp2", {w}]({a})',
+        **_pymc_bessel(w),
         ps.Expm1: lambda a: mm.call("expm1", w, a),
         psm.Log1mexp: lambda a: f"vlog1mexp[{w}]({a})",
         ps.Pow: lambda a, b: f"vpow[{w}]({a}, {b})",
@@ -761,6 +826,11 @@ class Codegen:
     # ------------------------------------------------------------ main
     def generate(self):
         fg = self.fg
+        for g in [fg] + _scan.inner_graphs(fg):
+            for node in g.apply_nodes:
+                bad = ive_order_problem(node)
+                if bad:
+                    raise NotImplementedError(f"MojoND: unsupported scalar op {bad}")
         self.plan()
         # tab layout: inputs, array constants, outputs
         consts = []
@@ -2068,6 +2138,9 @@ def missing_ops(fgraph):
             acc = set()
             _scalar_ops_of(op.scalar_op, acc)
             miss_s |= {t.__name__ for t in acc - known_scalar}
+            bad = ive_order_problem(node)
+            if bad:
+                miss_s.add(bad)
     return sorted(miss_t), sorted(miss_s)
 
 

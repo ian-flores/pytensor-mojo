@@ -85,8 +85,11 @@ def test_pow_gradients_both_args():
         np.testing.assert_allclose(a, b, rtol=1e-12)
 
 
-def test_psi_gradient_needs_trigamma_and_raises_clearly():
-    """grad(psi) = tri_gamma; NUTS needs only first order, so TriGamma is not implemented."""
+def test_psi_gradient_is_trigamma():
+    """grad(psi) = tri_gamma (vectorized since issue #21; accuracy in tests/test_special_fns.py).
+    Compared with SciPy: PyTensor's C TriGamma is only ~1e-9 accurate."""
+    import scipy.special as sp
     x = pt.dvector("x")
-    with pytest.raises(NotImplementedError, match="TriGamma"):
-        pytensor.function([x], pytensor.grad(pt.sum(pt.psi(x)), x), mode=MOJO_ND)
+    f = pytensor.function([x], pytensor.grad(pt.sum(pt.psi(x)), x), mode=MOJO_ND)
+    xv = np.concatenate([np.exp(np.random.default_rng(4).uniform(-5, 5, 61)), [-2.5, -0.3]])
+    np.testing.assert_allclose(f(xv), sp.polygamma(1, xv), rtol=1e-14)

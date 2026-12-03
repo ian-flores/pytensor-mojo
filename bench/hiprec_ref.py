@@ -3,6 +3,7 @@
 Shift x up to y >= 30 with the recurrences, then use the Stirling / asymptotic series with
 exact Bernoulli numbers through B_40. Truncation error at y >= 30 is below 1e-40.
 """
+import math
 from decimal import Decimal, getcontext, localcontext
 from fractions import Fraction
 
@@ -253,3 +254,178 @@ def psi_D(x: float) -> Decimal:
         return _psi_dec_pos(d)
     s, c = _sincos_pi(d)
     return _psi_dec_pos(1 - d) - _PI * c / s
+
+
+# ---- Bessel I_n, trigamma, gamma, exp2, erfinv, erfcinv references (Decimal-valued) ------
+def _bessel_i_taylor_D(n: int, d: Decimal) -> Decimal:
+    """I_n(d) = sum (d/2)^(2k+n) / (k! (k+n)!) for d >= 0. All terms are positive, so the sum
+    keeps the working precision; used for d <= 60 (about 200 terms)."""
+    with localcontext() as ctx:
+        ctx.prec = 60
+        y = d * d / 4
+        term = (d / 2) ** n
+        for j in range(1, n + 1):
+            term /= j
+        s, k = Decimal(0), 0
+        while True:
+            s += term
+            k += 1
+            term *= y / (k * (k + n))
+            if term < s * Decimal(10) ** -55:
+                return s + term
+
+
+def _bessel_ie_asym_D(n: int, d: Decimal) -> Decimal:
+    """exp(-d) I_n(d) for d > 60 by the asymptotic series
+    1/sqrt(2 pi d) sum_k (-1)^k prod_{j=1..k} (4n^2 - (2j-1)^2) / (k! (8d)^k).
+    Summed to its smallest term; the truncation error and the omitted exp(-2d) term are below
+    exp(-120) relative."""
+    with localcontext() as ctx:
+        ctx.prec = 60
+        mu = 4 * n * n
+        s, term, k = Decimal(0), Decimal(1), 0
+        while True:
+            s += term
+            k += 1
+            nxt = -term * (mu - (2 * k - 1) ** 2) / (k * 8 * d)
+            if abs(nxt) >= abs(term) or abs(nxt) < abs(s) * Decimal(10) ** -55:
+                break
+            term = nxt
+        return s / (2 * _PI_75 * d).sqrt()
+
+
+def bessel_ie_D(n: int, x: float) -> Decimal:
+    """exp(-|x|) I_n(x) (scipy.special.ive for integer order n >= 0)."""
+    d = Decimal(x)
+    a = abs(d)
+    if a == 0:
+        return Decimal(1) if n == 0 else Decimal(0)
+    if a <= 60:
+        with localcontext() as ctx:
+            ctx.prec = 60
+            r = _bessel_i_taylor_D(n, a) * (-a).exp()
+    else:
+        r = _bessel_ie_asym_D(n, a)
+    return -r if (d < 0 and n % 2 == 1) else r
+
+
+def bessel_i_D(n: int, x: float) -> Decimal:
+    """I_n(x) for integer n >= 0 (may exceed the double range; the caller compares to inf)."""
+    d = Decimal(x)
+    a = abs(d)
+    if a <= 60:
+        r = _bessel_i_taylor_D(n, a)
+    else:
+        with localcontext() as ctx:
+            ctx.prec = 60
+            r = _bessel_ie_asym_D(n, a) * a.exp()
+    return -r if (d < 0 and n % 2 == 1) else r
+
+
+def _trigamma_dec_pos(y: Decimal) -> Decimal:
+    # psi_1(y) = psi_1(y + 1) + 1/y^2; asymptotic 1/y + 1/(2y^2) + sum B_2k / y^(2k+1) at y >= 30
+    acc = Decimal(0)
+    while y < SHIFT:
+        acc += 1 / (y * y)
+        y += 1
+    s = 1 / y + 1 / (2 * y * y)
+    for k, b in _B2K:
+        s += b / y ** (2 * k + 1)
+    return s + acc
+
+
+def trigamma_D(x: float) -> Decimal:
+    """psi_1(x) = polygamma(1, x); x <= 0 by reflection psi_1(x) = pi^2 / sin^2(pi x) - psi_1(1 - x)."""
+    d = Decimal(x)
+    if d > 0:
+        return _trigamma_dec_pos(d)
+    s, _ = _sincos_pi(d)
+    return _PI * _PI / (s * s) - _trigamma_dec_pos(1 - d)
+
+
+def gamma_D(x: float) -> Decimal:
+    """Gamma(x); x <= 0 by reflection Gamma(x) = pi / (sin(pi x) Gamma(1 - x))."""
+    d = Decimal(x)
+    if d > 0:
+        return _lgamma_dec_pos(d).exp()
+    s, _ = _sincos_pi(d)
+    return _PI / (s * _lgamma_dec_pos(1 - d).exp())
+
+
+def exp2_D(x: float) -> Decimal:
+    with localcontext() as ctx:
+        ctx.prec = 60
+        return (Decimal(x) * Decimal(2).ln()).exp()
+
+
+def _erfc_newton_D(z: Decimal, x0: float) -> Decimal:
+    """Solve erfc(x) = z (0 < z < 2) by Newton's method in Decimal from a double guess."""
+    with localcontext() as ctx:
+        ctx.prec = 62
+        x = Decimal(x0)
+        c = 2 / _PI_75.sqrt()
+        for _ in range(60):
+            dx = (_erfc_any_D(x) - z) / (c * (-(x * x)).exp())
+            x += dx
+            if abs(dx) <= abs(x) * Decimal(10) ** -50 or dx == 0:
+                return x
+        raise RuntimeError(f"erfc Newton did not converge for z={z}")
+
+
+def erfcinv_D(z: float) -> Decimal:
+    """Inverse of erfc on (0, 2)."""
+    import scipy.special as _sp
+    d = Decimal(z)
+    if d == 1:
+        return Decimal(0)
+    if d == 0 or d == 2:
+        return Decimal("Infinity") if d == 0 else Decimal("-Infinity")
+    x0 = float(_sp.erfcinv(z))
+    if not math.isfinite(x0):
+        x0 = 27.0 if z < 1 else -27.0
+    return _erfc_newton_D(d, x0)
+
+
+def erfinv_D(y: float) -> Decimal:
+    """Inverse of erf on (-1, 1): erfinv(y) = erfcinv(1 - y), with 1 - y exact in Decimal."""
+    import scipy.special as _sp
+    d = Decimal(y)
+    if d == 0:
+        return Decimal(0)
+    if abs(d) == 1:
+        return Decimal("Infinity") if d > 0 else Decimal("-Infinity")
+    if abs(d) < Decimal("1e-5"):
+        # erfinv(y) = (sqrt(pi)/2)(y + pi y^3/12 + 7 pi^2 y^5/480 + ...); the omitted y^7 term is
+        # below 1e-30 relative here
+        with localcontext() as ctx:
+            ctx.prec = 60
+            p = _PI_75
+            return p.sqrt() / 2 * (d + p * d ** 3 / 12 + 7 * p * p * d ** 5 / 480)
+    x0 = float(_sp.erfinv(y))
+    return _erfc_newton_D(1 - d, x0)
+
+
+def polygamma_D(n: int, x: float) -> Decimal:
+    """polygamma(n, x) = (-1)^(n+1) n! zeta(n + 1, x) for integer n >= 1 and non-pole x: the
+    terms (x + k)^-(n+1) summed directly up to y = x + K >= n + 60, then the Euler-Maclaurin
+    tail with exact Bernoulli numbers through B_40 (truncation below 1e-40 relative)."""
+    with localcontext() as ctx:
+        ctx.prec = 60
+        s = n + 1
+        y = Decimal(x)
+        acc = Decimal(0)
+        while y < s + 60:
+            acc += 1 / y ** s
+            y += 1
+        tail = 1 / ((s - 1) * y ** (s - 1)) + 1 / (2 * y ** s)
+        rise = Decimal(s)          # s (s + 1) ... (s + 2j - 2)
+        fact = Decimal(2)          # (2j)!
+        for j, b in _B2K:
+            tail += b / fact * rise / y ** (s + 2 * j - 1)
+            rise *= (s + 2 * j - 1) * (s + 2 * j)
+            fact *= (2 * j + 1) * (2 * j + 2)
+        f = 1
+        for k in range(2, n + 1):
+            f *= k
+        r = f * (acc + tail)
+        return r if n % 2 == 1 else -r

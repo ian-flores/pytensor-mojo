@@ -76,6 +76,45 @@ above; psi by recurrence, the asymptotic series and reflection). Command:
   (`bench/phase10_psi_negative_libm.json`).
 </div>
 
+## Bessel I, trigamma, polygamma, gamma, exp2, erfinv, erfcinv
+
+Added for issues #19 and #21. Same method, with 200k points per function (`pixi run python
+bench/special_fns_accuracy.py`; raw data in `bench/special_fns_accuracy.json`) against 40-digit
+`Decimal` references in `bench/hiprec_ref.py`: Bessel I by its Taylor series (all terms
+positive) up to |x| = 60 and the asymptotic series above; trigamma and polygamma by direct
+sums with an Euler-Maclaurin or asymptotic tail and exact Bernoulli numbers; erfinv and erfcinv
+by Newton's method on the `Decimal` erfc.
+
+- **I0e, I1e, I0, I1** (`mojo_math`, vectorized): Taylor series in y = x^2/4 below |x| = 8,
+  with the rounding of y corrected through the derivative; above it, sqrt(x) exp(-x) I_n(x) as
+  a polynomial in 8/x fitted by `bench/fit_bessel.py`. The unscaled forms multiply by a scaled
+  exp, so they stay finite up to their true overflow at |x| = 713.98. `Ive` takes a constant
+  integer order in -2..2; order 2 is I0 - (2/x) I1 above 8.
+- **trigamma** (vectorized): recurrence to x >= 12 summed in double-double, then the
+  asymptotic series; reflection through an exactly reduced sin(pi x) for x <= 0.
+- **polygamma(n, x)** (per lane): (-1)^(n+1) n! zeta(n + 1, x), terms summed with
+  compensation up to x + K >= n + 21, then 12 Euler-Maclaurin terms.
+- **erfinv, erfcinv** (vectorized): a series or asymptotic first guess and two or three Halley
+  steps on the vectorized erf, erfc and erfcx.
+- **gamma, exp2**: libm `tgamma` and `exp2` per lane.
+
+<div class="ds-spec" markdown>
+
+--8<-- "accuracy_sf_spec.md"
+
+</div>
+
+<div class="ds-conditions" markdown>
+- **Negative arguments of trigamma, polygamma and gamma** are bounded in relative terms.
+  polygamma(2, x) has zeros between its poles (next to the half-integers), where the sum of
+  terms of both signs cancels: the worst point, x = -14.49999, is 1.1e-12 relative.
+- **Ive order 2 at tiny x** underflows (x^2 / 8); the relative error there is not meaningful.
+- **exp2 at very negative x** has subnormal results, so the relative error is not meaningful.
+- **SciPy differs** at a few edges: `i0(+-inf)` and `ive(n, x)` for x above about 1e300 are NaN
+  in SciPy (here inf and 1 / sqrt(2 pi x)), `i0(713.9)` is inf in SciPy (here 1.648e308), and
+  `erfcinv` of subnormal arguments is inf in SciPy (here up to 27.21).
+</div>
+
 ## All special functions
 
 <div class="ds-spec" markdown>
@@ -97,6 +136,12 @@ above; psi by recurrence, the asymptotic series and reflection). Command:
 | psi, x > 0 (vectorized) | 4 ulp (Phase 10 subset); 20 ulp in the older Phase 4 grid test | Measured below 2 ulp over 10M points |
 | erfcx (vectorized) | 2 ulp | Including large x |
 | Negative arguments | 2e-13 relative | Condition number grows near the poles; grids stay at least 1e-3 from them |
+| I0e, I1e, I0, I1 (vectorized) | 4 ulp | Measured max 3.46 ulp over 200k points each |
+| Ive, order 2 | 5 ulp | Measured max 4.20 ulp; the I_2 Taylor series near x = 8 |
+| trigamma, x > 0 (vectorized) | 3 ulp | Measured max 1.98 ulp; negative x: 2e-15 relative (measured 6.3e-16) |
+| polygamma, x > 0 | 8 ulp | Measured max 4.88 ulp (order 5); negative x: 1e-11 relative (cancellation at the zeros, measured 1.1e-12) |
+| gamma, exp2 (libm) | 4 ulp, 1 ulp | Measured max 3.39 ulp (gamma at negative x) and 0.51 ulp |
+| erfinv, erfcinv (vectorized) | 3 ulp | Measured max 2.45 ulp |
 
 ## Notes
 
@@ -105,5 +150,7 @@ above; psi by recurrence, the asymptotic series and reflection). Command:
   which PyTensor's C backend also uses, is correctly rounded there.
 - **SciPy's `erfc` flushes x > 26.55 to 0**, where libm returns the correct subnormal values.
 - **Gradients.** The gradients of gammaln, erf, erfc, expm1, log1mexp, sign and pow match the C
-  backend at rtol 1e-12. `grad(psi)` needs trigamma, which is not implemented and raises a
-  clear error.
+  backend at rtol 1e-12. The gradients of I0e, I0, I1, Ive (orders 0, 1), trigamma, polygamma,
+  gamma, exp2, erfinv and erfcinv match PyTensor's Python (SciPy) implementations at rtol
+  1e-12 (`tests/test_special_fns.py`). PyTensor's C `TriGamma` is only about 1e-9 accurate
+  (a short asymptotic series from x = 5), so the trigamma tests compare against SciPy.
