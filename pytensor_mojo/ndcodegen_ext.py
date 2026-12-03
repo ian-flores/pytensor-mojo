@@ -111,7 +111,7 @@ TENSOR_NOTES = {
     "BatchedDot": "(k, n, p) x (k, p, m) as row axpys per batch (`ndcodegen_ext`)",
     "ExtractDiag": "strided view, any offset and axis pair (`ndcodegen_ext`)",
     "AllocDiag": "zero matrix with a 1-D diagonal, any offset (`ndcodegen_ext`)",
-    "AdvancedSubtensor / AdvancedIncSubtensor (N-d)": "int index arrays of any rank (0-d included) broadcast together, consecutive or separated by full slices (NumPy placement); get, set and inc, duplicates accumulate; constant indices on every dim become a fused 1-D gather, row gathers x[idx] are read in place and row scatter-adds fuse with their Elemwise producer (`ndcodegen_ext`, `fusion_rewrites`)",
+    "AdvancedSubtensor / AdvancedIncSubtensor (N-d)": "int index arrays of any rank (0-d included) broadcast together, consecutive or separated by full slices (NumPy placement); get, set and inc, duplicates accumulate; constant indices on every dim become a fused 1-D gather, row gathers x[idx] are read in place and row scatter-adds fuse with their Elemwise producer; a constant bool mask (from data) becomes its `np.nonzero` integer indices, a data-dependent mask is not supported (`ndcodegen_ext`, `fusion_rewrites`)",
     "OpFromGraph": "inlined when every inner op is supported (`ndcodegen_ext`)",
     "DeepCopyOp": "view (`ndcodegen_ext`)",
     "SortOp": "sort along one axis (axis=None flattens first), float64 or int input, NaN last; stable merge sort (`ndcodegen_ext`)",

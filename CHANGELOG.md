@@ -6,6 +6,12 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Added
 
+- Boolean-mask indexing with a constant mask, as in hand-written missing-data models
+  (`x[~np.isnan(data)]`, `pt.set_subtensor(x[mask], v)`, 2-D masks, a mask on one axis):
+  `fusion_rewrites.const_mask_to_index` turns the mask into the integer indices of
+  `np.nonzero(mask)` before code generation, so the existing gather and scatter paths apply,
+  gradients included. A mask computed from model variables (`x[x > 0]`) still raises, and
+  `missing_ops()` now reports it as `AdvancedSubtensor[data-dependent bool mask]` (closes #24).
 - Elementwise ops from issue #22: `tan`, `sinh`, `cosh`, `arcsin`, `arccos`, `arctan`,
   `arctan2`, `arcsinh`, `arccosh`, `arctanh` (libm per lane); `round` (half to even and half
   away from zero) and `trunc`; `%` and `//` with PyTensor's C-backend semantics (result takes

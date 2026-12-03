@@ -25,6 +25,12 @@ turns advanced indexing that integer-indexes every dim with constant arrays, e.g
 precomputed flat index, which the planner fuses like any 1-D gather. Afterwards PyTensor's merge
 and elemwise-fusion passes are re-run, so the now 1-D nodes join the loop that produced their
 inputs, and the existing fused row-dot / column-dot / reduction planning applies.
+
+``const_mask_to_index`` (issue #24) runs first: a constant boolean mask index, e.g.
+``x[~np.isnan(data)]`` with ``data`` a NumPy array, becomes the integer index arrays of
+``np.nonzero(mask)`` (exactly NumPy's meaning of a bool index), so the output shape is static
+and the integer gather / scatter paths (including ``flatten_const_index``) take over. A mask
+computed from model variables has a data-dependent size and is left alone (unsupported).
 """
 from __future__ import annotations
 
@@ -199,6 +205,55 @@ def flatten_const_index(fgraph) -> int:
     return n
 
 
+def _is_const_mask(v):
+    return isinstance(v, Constant) and getattr(v.type, "dtype", None) == "bool" and v.type.ndim >= 1
+
+
+def _adv_index_entries(node, inc):
+    rest = node.inputs[2:] if inc else node.inputs[1:]
+    il = getattr(node.op, "idx_list", None)
+    return indices_from_subtensor(rest, il) if il is not None else list(rest)
+
+
+def has_const_mask(node) -> bool:
+    """Whether advanced-indexing ``node`` has at least one constant boolean mask index."""
+    op = node.op
+    inc = isinstance(op, AdvancedIncSubtensor)
+    if not (inc or isinstance(op, AdvancedSubtensor)):
+        return False
+    return any(_is_const_mask(v) for v in (node.inputs[2:] if inc else node.inputs[1:]))
+
+
+def const_mask_to_index(fgraph) -> int:
+    """Rewrite constant boolean-mask indices to ``np.nonzero`` integer arrays. Returns #rewrites."""
+    import pytensor.tensor as pt
+    n = 0
+    for node in list(fgraph.toposort()):
+        if node not in fgraph.apply_nodes or not has_const_mask(node):
+            continue
+        op = node.op
+        inc = isinstance(op, AdvancedIncSubtensor)
+        x, o = node.inputs[0], node.outputs[0]
+        idx = []
+        for it in _adv_index_entries(node, inc):
+            if not isinstance(it, slice) and _is_const_mask(it):
+                idx.extend(pt.constant(np.ascontiguousarray(a, dtype=np.int64))
+                           for a in np.nonzero(np.asarray(it.data)))
+            else:
+                idx.append(it)
+        view = x[tuple(idx)]
+        if inc:
+            f = pt.set_subtensor if op.set_instead_of_inc else pt.inc_subtensor
+            new = f(view, node.inputs[1])
+        else:
+            new = view
+        if new.type != o.type:
+            new = o.type.filter_variable(new)
+        fgraph.replace_all([(o, new)], reason="const_mask_to_index")
+        n += 1
+    return n
+
+
 def _bcast(v, B):
     import pytensor.tensor as pt
     return pt.broadcast_to(v, B)
@@ -207,7 +262,7 @@ def _bcast(v, B):
 def prepare(fgraph):
     """Clone ``fgraph`` and apply the pre-codegen rewrites; returns the new graph."""
     fg = fgraph.clone()
-    if sink_broadcast_dims(fg) + flatten_const_index(fg) + lift_reshape(fg):
+    if const_mask_to_index(fg) + sink_broadcast_dims(fg) + flatten_const_index(fg) + lift_reshape(fg):
         MergeOptimizer().rewrite(fg)
         FusionOptimizer().rewrite(fg)
         MergeOptimizer().rewrite(fg)

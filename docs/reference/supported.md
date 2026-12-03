@@ -15,12 +15,15 @@ gallery notebook or test model):
 - mixtures, including Gaussian, Dirichlet-process and Dirichlet-multinomial;
 - multivariate normals, LKJ correlation priors, exact and HSGP Gaussian processes;
 - time series and ODEs written with `pytensor.scan` over a fixed number of steps;
-- order statistics and ranks with `pt.sort` / `pt.argsort`, including their gradient.
+- order statistics and ranks with `pt.sort` / `pt.argsort`, including their gradient;
+- hand-written missing-data models that index with a mask built from data
+  (`x[~np.isnan(data)]`, `pt.set_subtensor(x[mask], values)`).
 
 **Does not work yet:**
 
-- **indexing with a boolean mask** (`x[x > 0]`), which some hand-written missing-data models
-  use (PyMC's automatic imputation of `NaN`s in `observed=` does work);
+- **indexing with a boolean mask computed from model variables** (`x[x > 0]`); a mask built
+  from data, such as `x[~np.isnan(data)]` in hand-written missing-data models, does work, as
+  does PyMC's automatic imputation of `NaN`s in `observed=`;
 - Bessel J and K functions, `Ive` with a non-integer or non-constant order, `owens_t` and
   `hyp2f1` (not planned for now), and eigen, SVD and QR decompositions (Cholesky, solves,
   inverses and determinants do work);
