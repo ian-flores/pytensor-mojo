@@ -185,9 +185,9 @@ def _scan(cg, node):
         cg.vals[ins[k]] = cg.vals[x]
         k += 1
     assert k == len(ins), (k, len(ins))
-    # inner graph
-    for n in ifg.toposort():
-        cg.node(n)
+    # inner graph (IfElse branch work goes inside its if / else block)
+    from . import ndcodegen_ifelse
+    ndcodegen_ifelse.emit_nodes(cg, ifg, ifg.toposort())
     outs = list(ifg.outputs)
     for o in outs:
         cg.ensure(o)

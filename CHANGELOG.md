@@ -29,6 +29,15 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   `MvNormal` with a batch of covariances compiles. Four new models (a `det` Potential, a
   `solve` mean, a hand-written MvNormal with `slogdet`, a batched-covariance MvNormal) match
   PyMC at rtol 1e-10. The Cholesky is still unblocked.
+- `IfElse` (`pytensor.ifelse.ifelse`, the lazy conditional) in generated code
+  (`pytensor_mojo/ndcodegen_ifelse.py`). A scalar condition becomes a Mojo `if` / `else`, and
+  only the taken branch is computed: work needed by one branch is emitted inside its block, work
+  shared by both (or used elsewhere) before it, with nested conditionals handled the same way.
+  It supports any number of outputs, float64 and bool scalar outputs and float64 tensor outputs,
+  gradients (which contain IfElse), and IfElse inside `Scan` bodies. The fusion planner never
+  merges loops across a branch boundary, and a `BranchFence` identity inserted before PyTensor's
+  elemwise fusion keeps that pass from merging branch work into eager Composites. `missing_ops()`
+  reports unsupported output dtypes, e.g. `IfElse[int64 output]`.
 - Fused gathers and scatters:
   - advanced indexing with constant index arrays on every dim becomes a 1-D gather or
     scatter-add on a flattened view;

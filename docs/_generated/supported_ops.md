@@ -23,6 +23,7 @@
 | `ArgSortOp (permutation)` | argsort of a `PivotToPermutations` result, its inverse permutation (`ndcodegen_ext`) |
 | `BatchedDot` | (k, n, p) x (k, p, m) as row axpys per batch (`ndcodegen_ext`) |
 | `Blockwise (linalg)` | batch dims of Cholesky, SolveTriangular, Solve, CholeskySolve, MatrixInverse, Det, SLogDet, LUFactor, PivotToPermutations, AllocDiag, integer argsort and row gathers: the core op in a loop over the batch (`ndcodegen_ext`) |
+| `BranchFence` | identity (alias) that keeps elemwise fusion from merging work across an IfElse branch boundary (`ndcodegen_ifelse`) |
 | `CAReduce[AND] (some axes)` | all() over some axes, as a packed 0/1 buffer (`ndcodegen_ext`) |
 | `CAReduce[Maximum/Minimum]` | max / min over all or some axes (`ndcodegen_ext`) |
 | `CAReduce[Mul/MulWithoutZeros]` | prod over all or some axes; the zero-skipping product of Prod's gradient (`ndcodegen_ext`) |
@@ -33,6 +34,7 @@
 | `DeepCopyOp` | view (`ndcodegen_ext`) |
 | `Det` | sign * exp(sum log |U[j, j]|) from the LU, as NumPy; 0 when singular (`ndcodegen_ext`) |
 | `ExtractDiag` | strided view, any offset and axis pair (`ndcodegen_ext`) |
+| `IfElse` | lazy: each branch's exclusive subgraph is emitted inside a Mojo `if`/`else` (scalar condition, float64/bool 0-d and float64 tensor outputs; `ndcodegen_ifelse`) |
 | `IncSubtensor` | set/inc into a copy of the base, constant int indices and constant slices (`ndcodegen_ext`) |
 | `LUFactor` | getrf: unblocked LU with partial pivoting, 0-based swaps; NaN factor on a zero pivot, as PyTensor (`ndcodegen_ext`) |
 | `MatrixInverse` | LU with partial pivoting and n right-hand sides; NaN when exactly singular, where NumPy raises (`ndcodegen_ext`) |

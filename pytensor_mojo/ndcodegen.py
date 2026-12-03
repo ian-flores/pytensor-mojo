@@ -664,6 +664,13 @@ class Codegen:
         self.input_shape_names = []
         self.output_shape_exprs = []
         self.ind = 1
+        self._regions = {}        # id(fgraph) -> {node: IfElse region} (ndcodegen_ifelse)
+
+    def regions_of(self, fg):
+        r = self._regions.get(id(fg))
+        if r is None:
+            r = self._regions[id(fg)] = _ifelse.regions(fg)
+        return r
 
     # ------------------------------------------------------------ helpers
     def fresh(self, p="t"):
@@ -724,6 +731,7 @@ class Codegen:
     # ------------------------------------------------------------ planning
     def plan(self):
         fg = self.fg
+        reg = self.regions_of(fg)
         for node in fg.toposort():
             if not isinstance(node.op, Elemwise) or node.outputs[0].type.ndim != 1:
                 continue
@@ -736,6 +744,8 @@ class Codegen:
                 o = x.owner
                 if o in self.done or o in self.skip:
                     continue  # already claimed by an earlier fused loop
+                if reg[o] != reg[node]:
+                    continue  # never move work across an IfElse branch boundary
                 if isinstance(o.op, (AdvancedSubtensor, AdvancedSubtensor1)) and len(o.inputs) == 2 \
                         and o.inputs[0].type.ndim == 1 and o.inputs[1].type.ndim == 1 \
                         and o.inputs[1].type.dtype.startswith("int"):
@@ -754,10 +764,16 @@ class Codegen:
                     continue
                 for c in _clients(fg, o):
                     tgt = o
+                    if reg.get(c, ()) != reg[node]:
+                        # c runs under a different IfElse guard: fusing it into this loop would
+                        # hoist branch-only work out of (or into) the if
+                        p.materialize.add(k)
+                        continue
                     if isinstance(c.op, CheckAndRaise) and c.inputs[0] is o:
                         # look through Check: its clients must all be Sums
                         cc = _clients(fg, c.outputs[0])
-                        if cc and all(isinstance(z.op, Sum) and z.op.axis is None for z in cc) \
+                        if cc and all(isinstance(z.op, Sum) and z.op.axis is None and reg.get(z) == reg[node]
+                                      for z in cc) \
                                 and not _is_output(fg, c.outputs[0]):
                             p.sums.setdefault(k, []).extend(cc)
                             continue
@@ -777,14 +793,15 @@ class Codegen:
                         continue
                     if _ds_is(c, _expand1):
                         dcl = _clients(fg, c.outputs[0])
-                        if len(dcl) == 1 and isinstance(dcl[0].op, Dot) and dcl[0].inputs[1] is c.outputs[0]:
+                        if len(dcl) == 1 and isinstance(dcl[0].op, Dot) and dcl[0].inputs[1] is c.outputs[0] \
+                                and reg.get(dcl[0]) == reg[node]:
                             dot = dcl[0]
                             sq = _clients(fg, dot.outputs[0])
                             kdim = dot.inputs[0].type.shape[0] if dot.inputs[0].type.ndim == 2 else None
                             # cap the accumulator count: a large K (e.g. X @ w over a short loop)
                             # would emit K SIMD accumulators; leave those to row-dot / matvec
                             if len(sq) == 1 and _ds_is(sq[0], _squeeze1) and kdim is not None \
-                                    and kdim <= COLDOT_MAX_K:
+                                    and kdim <= COLDOT_MAX_K and reg.get(sq[0]) == reg[node]:
                                 p.coldots.setdefault(k, []).append((c, dot, sq[0]))
                                 continue
                     p.materialize.add(k)
@@ -876,10 +893,8 @@ class Codegen:
             self.vals[c] = v
         self.out_base = nin + nc
         arena_at = len(self.lines)
-        for node in self._scatter_first_order(fg.toposort()):
-            if node in self.skip or node in self.done:
-                continue
-            self.node(node)
+        # IfElse branch-only work is emitted inside its if / else block (ndcodegen_ifelse)
+        _ifelse.emit_nodes(self, fg, self._scatter_first_order(fg.toposort()))
         # outputs
         for j, o in enumerate(fg.outputs):
             self.ensure(o)
@@ -961,6 +976,11 @@ class Codegen:
         for x in node.inputs:
             if isinstance(self.vals.get(x), RowGather) and not lazy_ok:
                 self.vals[x] = self.materialize_rows(self.vals[x])
+        if isinstance(op, _ifelse.IfElse):
+            raise RuntimeError("IfElse nodes are emitted by ndcodegen_ifelse.emit_nodes")
+        if isinstance(op, _ifelse.BranchFence):
+            self.vals[node.outputs[0]] = self.vals[node.inputs[0]]
+            return
         if _scan.claims(node):  # Scan, Split, CAReduce[OR] (ndcodegen_scan)
             return _scan.emit(self, node)
         if _ext.claims(node):   # extension ops (ndcodegen_ext), checked first
@@ -2103,6 +2123,11 @@ def missing_ops(fgraph):
             continue
         if _ext.claims(node):
             continue
+        if isinstance(op, _ifelse.IfElse):
+            miss_t |= _ifelse.missing(node)
+            continue
+        if isinstance(op, _ifelse.BranchFence):
+            continue
         if isinstance(op, CAReduce) and isinstance(op.scalar_op, ps.AND) and op.axis is not None \
                 and len(op.axis) < node.inputs[0].type.ndim:
             miss_t.add("CAReduce[AND] over some axes")      # only full reductions are emitted
@@ -2147,3 +2172,4 @@ def missing_ops(fgraph):
 
 from . import ndcodegen_ext as _ext  # noqa: E402  (extension ops; imported last, it uses this module)
 from . import ndcodegen_scan as _scan  # noqa: E402  (Scan / Split / CAReduce[OR])
+from . import ndcodegen_ifelse as _ifelse  # noqa: E402  (IfElse: lazy if / else blocks)

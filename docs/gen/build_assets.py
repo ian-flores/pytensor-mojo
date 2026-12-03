@@ -281,6 +281,7 @@ def supported_ops():
     from pytensor_mojo import ndcodegen as nd
     from pytensor_mojo import ndcodegen_ext as ext
     from pytensor_mojo import ndcodegen_scan as scan
+    from pytensor_mojo import ndcodegen_ifelse as ifelse
     tbl = {**nd._sop_table("1"), **ext.scalar_table("1")}
     rows = []
     for cls, fn in tbl.items():
@@ -294,7 +295,7 @@ def supported_ops():
     if missing:
         raise SystemExit(f"add TENSOR_NOTES for: {missing}")
     out = ["| Tensor op | Notes |", "|---|---|"] + [f"| `{t}` | {TENSOR_NOTES[t]} |" for t in tensor]
-    out += [f"| `{t}` | {n} |" for t, n in sorted({**ext.TENSOR_NOTES, **scan.TENSOR_NOTES}.items())]
+    out += [f"| `{t}` | {n} |" for t, n in sorted({**ext.TENSOR_NOTES, **scan.TENSOR_NOTES, **ifelse.TENSOR_NOTES}.items())]
     out += ["", "| Scalar op | Implementation |", "|---|---|"] + [f"| `{n}` | {i} |" for n, i in rows]
     return "\n".join(out) + "\n"
 

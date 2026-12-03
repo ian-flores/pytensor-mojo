@@ -13,8 +13,10 @@ from pytensor.graph.rewriting.db import RewriteDatabaseQuery
 from pytensor.link.basic import JITLinker
 
 from .ndcodegen import build_library, const_array, pack_data
+from .ndcodegen_ifelse import FENCE_TAG, register as _register_ifelse_fence
 
-QUERY = RewriteDatabaseQuery(include=["fast_run"], exclude=["cxx_only", "BlasOpt", "inplace", "numba"])
+_register_ifelse_fence()   # keeps elemwise fusion inside IfElse branches (ndcodegen_ifelse)
+QUERY = RewriteDatabaseQuery(include=["fast_run", FENCE_TAG], exclude=["cxx_only", "BlasOpt", "inplace", "numba"])
 
 
 def _name_for(fgraph):
