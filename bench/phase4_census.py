@@ -84,6 +84,7 @@ def prior_models():
         "Uniform (interval)": m(lambda: pm.Uniform("x", lower=f64(-1), upper=f64(2), shape=3)),
         "HalfCauchy": m(lambda: pm.HalfCauchy("x", beta=f64(1), shape=3)),
         "Rice": m(lambda: pm.Rice("x", nu=f64(2), sigma=f64(1), shape=3)),
+        "VonMises": m(lambda: pm.VonMises("x", mu=f64(0.3), kappa=f64(2), shape=3)),
     }
 
 

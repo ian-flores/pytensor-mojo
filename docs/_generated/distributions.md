@@ -30,3 +30,4 @@
 | Uniform (interval) | prior | Interval | supported |
 | HalfCauchy | prior | Log | supported |
 | Rice | prior | Log | supported |
+| VonMises | prior | Circular | supported |

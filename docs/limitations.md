@@ -25,7 +25,7 @@
 | Data types | Computation is float64. Integer and bool data are packed as float64, which is exact for these values (integers below 2**53). Integer `%` and `//` by zero give 0, as NumPy, where PyTensor's C backend raises. Casting a float outside the target integer range is undefined, as in C. Outputs must be float64. |
 | Python path | `MOJO_ND` through `pytensor.function` pays PyTensor's per-call overhead. Sampling should go through the C ABI. |
 | Shapes (reshape) | `Reshape` needs a static target shape. |
-| Coverage | 30 single-distribution census models, four linear-algebra models (MvNormal, LKJ, two GPs), five benchmarked models, a 28-posterior posteriordb sweep ([results](benchmarks/posteriordb.md)), and 199 sampler calls from the PyMC example gallery ([results](benchmarks/gallery-census.md)). |
+| Coverage | 31 single-distribution census models, four linear-algebra models (MvNormal, LKJ, two GPs), five benchmarked models, a 28-posterior posteriordb sweep ([results](benchmarks/posteriordb.md)), and 199 sampler calls from the PyMC example gallery ([results](benchmarks/gallery-census.md)). |
 
 ## Roadmap
 
