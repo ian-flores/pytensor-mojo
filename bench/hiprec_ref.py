@@ -429,3 +429,116 @@ def polygamma_D(n: int, x: float) -> Decimal:
             f *= k
         r = f * (acc + tail)
         return r if n % 2 == 1 else -r
+
+
+# ---- Issue #20 references: regularized incomplete gamma P, Q and beta I_x(a, b) --------
+def _extra_digits(*vals) -> int:
+    # 1 - P (or 1 - I) cancels to about min(a, b) relative for tiny parameters: carry those digits
+    m = min(vals)
+    return 0 if m >= 1 else int(-math.log10(m)) + 5
+
+
+def _ig_prefac_D(a: Decimal, x: Decimal) -> Decimal:
+    return (a * x.ln() - x - _lgamma_dec_pos(a)).exp()        # x^a e^-x / Gamma(a)
+
+
+def _ig_series_D(a: Decimal, x: Decimal) -> Decimal:
+    # P(a, x) = x^a e^-x / Gamma(a) * sum_n x^n / (a (a + 1) ... (a + n))
+    term = 1 / a
+    s, n = term, a
+    eps = Decimal(10) ** -(getcontext().prec + 2)
+    while term > s * eps:
+        n += 1
+        term *= x / n
+        s += term
+    return s * _ig_prefac_D(a, x)
+
+
+def _ig_cf_D(a: Decimal, x: Decimal) -> Decimal:
+    # Q(a, x) by the Legendre continued fraction, modified Lentz (x >= a + 1)
+    tiny = Decimal("1e-400")
+    eps = Decimal(10) ** -(getcontext().prec - 3)
+    b = x + 1 - a
+    c, d = 1 / tiny, 1 / b
+    h = d
+    i = 0
+    while True:
+        i += 1
+        an = -i * (i - a)
+        b += 2
+        d = an * d + b
+        d = d if d != 0 else tiny
+        c = b + an / c
+        c = c if c != 0 else tiny
+        d = 1 / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1) < eps:
+            break
+    return h * _ig_prefac_D(a, x)
+
+
+def _gammainc_PQ_D(a: float, x: float):
+    """(P, Q) at 60+ digits (more for tiny a, where 1 - P cancels)."""
+    with localcontext() as ctx:
+        ctx.prec = 60 + _extra_digits(a)
+        A, X = Decimal(a), Decimal(x)
+        if x == 0:
+            return Decimal(0), Decimal(1)
+        if X < A + 1:
+            p = _ig_series_D(A, X)
+            return +p, +(1 - p)
+        q = _ig_cf_D(A, X)
+        return +(1 - q), +q
+
+
+def gammainc_D(a: float, x: float) -> Decimal:
+    return _gammainc_PQ_D(a, x)[0]
+
+
+def gammaincc_D(a: float, x: float) -> Decimal:
+    return _gammainc_PQ_D(a, x)[1]
+
+
+def _ib_cf_D(a: Decimal, b: Decimal, x: Decimal) -> Decimal:
+    # I_x(a, b) = x^a (1-x)^b / (a B(a, b)) * CF (Numerical Recipes betacf, modified Lentz)
+    tiny = Decimal("1e-400")
+    eps = Decimal(10) ** -(getcontext().prec - 3)
+    qab, qap, qam = a + b, a + 1, a - 1
+    c = Decimal(1)
+    d = 1 - qab * x / qap
+    d = 1 / (d if d != 0 else tiny)
+    h = d
+    m = 0
+    while True:
+        m += 1
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1 + aa * d
+        d = 1 / (d if d != 0 else tiny)
+        c = 1 + aa / c
+        c = c if c != 0 else tiny
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1 + aa * d
+        d = 1 / (d if d != 0 else tiny)
+        c = 1 + aa / c
+        c = c if c != 0 else tiny
+        delta = d * c
+        h *= delta
+        if abs(delta - 1) < eps:
+            break
+    lbeta = _lgamma_dec_pos(a) + _lgamma_dec_pos(b) - _lgamma_dec_pos(a + b)
+    return (a * x.ln() + b * (1 - x).ln() - lbeta).exp() / a * h
+
+
+def betainc_D(a: float, b: float, x: float) -> Decimal:
+    """I_x(a, b) for a, b > 0, 0 <= x <= 1, at 60+ digits."""
+    if x == 0 or x == 1:
+        return Decimal(x)
+    with localcontext() as ctx:
+        ctx.prec = 60 + _extra_digits(a, b)
+        A, B, X = Decimal(a), Decimal(b), Decimal(x)
+        if X > (A + 1) / (A + B + 2):
+            return +(1 - _ib_cf_D(B, A, 1 - X))
+        return +_ib_cf_D(A, B, X)

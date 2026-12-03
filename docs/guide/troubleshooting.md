@@ -24,7 +24,7 @@ them. Common ones and where they come from:
 | Missing operation | Usually comes from | Status |
 |---|---|---|
 | `AdvancedSubtensor[bool mask]`, `AdvancedIncSubtensor[bool mask]` | indexing with a boolean mask, such as `x[x > 0]` or `x[~np.isnan(data)]` (some hand-written missing-data models do this) | not supported; PyMC's automatic imputation of `NaN`s in `observed=` does work |
-| `GammaInc`, `GammaIncC`, `BetaInc`, `ScalarLoop` | `pm.Censored` or `pm.Truncated` of gamma-family or beta-family distributions (their CDFs) | not supported |
+| `GammaIncInv`, `GammaIncCInv`, `BetaIncInv` | quantile functions of gamma- and beta-family distributions (`icdf`), not logp | not supported; `GammaInc`, `GammaIncC`, `BetaInc` and their `ScalarLoop` gradients (censored / truncated likelihoods) are |
 | `Eig`, `Eigh`, `SVD`, `QR` | `pt.linalg.eigh`, `svd`, `qr` | not supported; Cholesky, solves, `inv`, `det` and `slogdet` are |
 | `OpFromGraph` | some PyMC helpers wrap a subgraph in one op | supported when everything inside it is |
 | `MinibatchIndexRV` | `pm.Minibatch` | out of scope |

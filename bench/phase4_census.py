@@ -29,6 +29,16 @@ X = rng.normal(size=(N, 2))
 _rng2 = np.random.default_rng(1)
 angles = _rng2.vonmises(0.3, 2.0, size=N)    # circular data in (-pi, pi)
 rice = np.abs(_rng2.normal(3.0, 1.5, size=N)) + 0.05   # positive, up to ~8
+# censored / truncated data (issue #20), from a third generator; censored values sit on the bound
+_rng3 = np.random.default_rng(2)
+cens_pos = np.minimum(_rng3.gamma(2.0, 1.0, size=N), 3.0)            # right-censored at 3
+trunc_pos = np.clip(_rng3.gamma(2.0, 1.0, size=N), 0.25, 5.5)        # inside (0.2, 6)
+cens_counts = np.minimum(_rng3.poisson(3.0, size=N), 5)             # right-censored at 5
+trunc_counts = np.clip(_rng3.poisson(3.0, size=N), 1, 8)            # inside [1, 8]
+cens_bink = np.clip(_rng3.binomial(10, 0.3, size=N), 1, 6)          # censored at 1 and 6
+cens_unit = np.clip(_rng3.beta(2.0, 3.0, size=N), 0.1, 0.8)         # censored at 0.1 and 0.8
+trunc_unit = np.maximum(_rng3.beta(2.0, 3.0, size=N), 0.11)         # inside (0.1, 1)
+cens_real = np.clip(_rng3.standard_t(4, size=N), -2.0, 2.0)         # censored at -2 and 2
 
 
 def obs_models():
@@ -60,6 +70,25 @@ def obs_models():
         "VonMises": m(lambda: pm.VonMises("y", mu=pm.Normal("mu", f64(0), f64(1)), kappa=pm.HalfNormal("k", f64(5)), observed=angles)),
         # I0e of x nu / sigma^2 over a wide range (Taylor and large-x kernels both used)
         "Rice": m(lambda: pm.Rice("y", nu=pm.HalfNormal("nu", f64(3)), sigma=pm.HalfNormal("s", f64(2)), observed=rice)),
+        # CDFs through the regularized incomplete gamma / beta and their ScalarLoop gradients (#20)
+        "Censored Gamma": m(lambda: pm.Censored("y", pm.Gamma.dist(alpha=pm.HalfNormal("a", f64(5)), beta=pm.HalfNormal("b", f64(2))),
+                                                 lower=None, upper=f64(3.0), observed=cens_pos)),
+        "Truncated Gamma": m(lambda: pm.Truncated("y", pm.Gamma.dist(alpha=pm.HalfNormal("a", f64(5)), beta=pm.HalfNormal("b", f64(2))),
+                                                   lower=f64(0.2), upper=f64(6.0), observed=trunc_pos)),
+        "Censored Poisson": m(lambda: pm.Censored("y", pm.Poisson.dist(mu=pm.HalfNormal("mu", f64(5))), lower=None, upper=f64(5),
+                                                   observed=cens_counts)),
+        "Truncated Poisson": m(lambda: pm.Truncated("y", pm.Poisson.dist(mu=pm.HalfNormal("mu", f64(5))), lower=f64(1), upper=f64(8),
+                                                     observed=trunc_counts)),
+        "Censored NegativeBinomial": m(lambda: pm.Censored("y", pm.NegativeBinomial.dist(mu=pm.HalfNormal("mu", f64(5)), alpha=pm.HalfNormal("al", f64(3))),
+                                                            lower=None, upper=f64(5), observed=cens_counts)),
+        "Censored Binomial": m(lambda: pm.Censored("y", pm.Binomial.dist(n=10, p=pm.Beta("p", f64(2), f64(2))), lower=f64(1), upper=f64(6),
+                                                    observed=cens_bink)),
+        "Censored Beta": m(lambda: pm.Censored("y", pm.Beta.dist(alpha=pm.HalfNormal("a", f64(5)), beta=pm.HalfNormal("b", f64(5))),
+                                                lower=f64(0.1), upper=f64(0.8), observed=cens_unit)),
+        "Truncated Beta": m(lambda: pm.Truncated("y", pm.Beta.dist(alpha=pm.HalfNormal("a", f64(5)), beta=f64(2.0)), lower=f64(0.1), upper=None,
+                                                  observed=trunc_unit)),
+        "Censored StudentT": m(lambda: pm.Censored("y", pm.StudentT.dist(nu=pm.Gamma("nu", f64(2), f64(0.1)), mu=f64(0), sigma=f64(1)),
+                                                    lower=f64(-2), upper=f64(2), observed=cens_real)),
     }
 
 
@@ -85,6 +114,7 @@ def prior_models():
         "HalfCauchy": m(lambda: pm.HalfCauchy("x", beta=f64(1), shape=3)),
         "Rice": m(lambda: pm.Rice("x", nu=f64(2), sigma=f64(1), shape=3)),
         "VonMises": m(lambda: pm.VonMises("x", mu=f64(0.3), kappa=f64(2), shape=3)),
+        "Truncated Gamma": m(lambda: pm.Truncated("x", pm.Gamma.dist(alpha=f64(2), beta=f64(1)), lower=f64(0.5), upper=f64(4.0), shape=3)),
     }
 
 

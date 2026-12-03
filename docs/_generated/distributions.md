@@ -17,6 +17,15 @@
 | Cauchy | likelihood (observed) | Log | supported |
 | VonMises | likelihood (observed) | Log | supported |
 | Rice | likelihood (observed) | Log | supported |
+| Censored Gamma | likelihood (observed) | Log | supported |
+| Truncated Gamma | likelihood (observed) | Log | supported |
+| Censored Poisson | likelihood (observed) | Log | supported |
+| Truncated Poisson | likelihood (observed) | Log | supported |
+| Censored NegativeBinomial | likelihood (observed) | Log | supported |
+| Censored Binomial | likelihood (observed) | LogOdds | supported |
+| Censored Beta | likelihood (observed) | Log | supported |
+| Truncated Beta | likelihood (observed) | Log | supported |
+| Censored StudentT | likelihood (observed) | Log | supported |
 | StudentT | prior | - | supported |
 | Gamma | prior | Log | supported |
 | Beta | prior | LogOdds | supported |
@@ -31,3 +40,4 @@
 | HalfCauchy | prior | Log | supported |
 | Rice | prior | Log | supported |
 | VonMises | prior | Circular | supported |
+| Truncated Gamma | prior | Interval | supported |

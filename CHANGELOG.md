@@ -158,6 +158,20 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
     models; they match PyMC at rtol 1e-10. `VonMises` as a prior also needs `ArcTan2`.
   - Not planned for now: `Kve`, `J0`, `J1`, `Jv`, `Ive` with non-integer or non-constant
     order, `Owens_t`, `Hyp2F1`.
+- Regularized incomplete gamma and beta functions (#20): `GammaInc`, `GammaIncC` and
+  `BetaInc` (`pytensor_mojo/mojo_incomplete.py`, per-lane kernels), and `ScalarLoop`, the op
+  PyTensor builds their parameter gradients from, emitted as a per-lane while loop over its
+  inner scalar graph (generic: any `ScalarLoop` whose inner ops are supported). Also scalar
+  `Cast`, and int8/16/32 Elemwise outputs (loop step counts) stored in float64 lanes.
+  `pm.Censored` and `pm.Truncated` of Gamma, Poisson, NegativeBinomial, Binomial, Beta and
+  StudentT likelihoods now compile and match PyMC's logp and gradient at rtol 1e-10 (10 new
+  census models). P and Q follow SciPy's Cephes branches and I_x uses DiDonato and Morris'
+  BFRAC fraction for a, b > 1, with prefactors built from Stirling's remainder so they do not
+  cancel for large parameters: 1e-15 to 4e-14 relative error over the bulk of wide parameter
+  sets, up to 2.5e-13 in far tails (results near 1e-250), against 60-digit references
+  (`bench/incomplete_accuracy.py`, `docs/accuracy.md`). Parameters above about 1e8 near the
+  mode give NaN (no asymptotic expansion). The inverses (`GammaIncInv`, `GammaIncCInv`,
+  `BetaIncInv`) are not planned for now: they appear in quantile functions, not in logp.
 
 ### Fixed
 
