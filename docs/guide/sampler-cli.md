@@ -15,10 +15,26 @@ matrix adaptation, maxdepth 10, target accept 0.8, max energy error 1000, and th
 adaptation windows. A test (`tests/test_nuts.py::test_settings_match_nutpie_defaults`) asserts
 that the serialized settings equal nutpie's, apart from chains, tune, draws and seed.
 
+`--mass-matrix low-rank` switches to nutpie's `PyNutsSettings.LowRank` defaults instead (a
+low-rank plus diagonal mass matrix, what `nutpie.sample(..., low_rank_modified_mass_matrix=True)`
+uses), checked the same way by `test_low_rank_settings_match_nutpie_defaults`. It can help on
+posteriors with strong correlations. `--mass-matrix draw` keeps the diagonal defaults but
+estimates the mass matrix from the draw variance only, as PyMC and Stan do (nutpie's
+`adaptation="draw_diag"`; checked by `test_rust_driver_draw_mass_matrix_is_nutpie_draw_diag`).
+Use it for flat exponential tails, where the default estimate blows up (#29). nuts-rs 0.18.3 has no dense mass matrix and no
+normalizing-flow adaptation here, so neither is offered. `--maxdepth` and `--max-energy-error`
+change the matching nuts-rs settings; the adaptation windows are nutpie's and not exposed.
+
 Starting points: with `--init FILE`, each chain starts at the point in `FILE` plus
 uniform(-J, J) jitter (`--init-jitter J`, default 1), redrawn up to 10 times while the
 log-probability is not finite; this is `pm.sample`'s default start, and what `sample()` passes
-from PyMC's initial point. Without `--init`, every coordinate starts uniform in (-2, 2).
+from PyMC's initial point (with `initvals` applied, if given). Without `--init`, every
+coordinate starts uniform in (-2, 2).
+
+`sample()` passes `random_seed` (or `seed`) as `--seed` when it is an int; a NumPy
+Generator, a sequence of ints or `None` is first turned into one int. The other `pm.sample`
+arguments `sample()` accepts (`var_names`, `idata_kwargs`, convergence checks, ...) act on
+the result in Python and do not change the command line.
 
 ## Options
 
@@ -34,6 +50,9 @@ from PyMC's initial point. Without `--init`, every coordinate starts uniform in 
 | `--cores N` | chains | Worker threads |
 | `--out FILE` | stdout | Where to write the JSON result |
 | `--target-accept X` | 0.8 | Step-size adaptation target; higher means smaller steps and fewer divergences |
+| `--maxdepth N` | 10 | Maximum tree depth (1 to 30): at most about 2^N leapfrog steps per draw |
+| `--max-energy-error X` | 1000 | Energy error above which a trajectory counts as divergent |
+| `--mass-matrix M` | `diag` | `diag` (nutpie's default, `sqrt(var(draws) / var(gradients))`), `draw` (diagonal from `var(draws)`, as PyMC and Stan; for flat exponential tails, see [Troubleshooting](troubleshooting.md)) or `low-rank` mass-matrix adaptation |
 | `--init FILE` | none | Little-endian float64 starting point, `dim` values, unconstrained space |
 | `--init-jitter J` | 1 | Jitter half-width around `--init`; 0 starts every chain exactly there |
 | `--repeat N` | 1 | Sample N times in-process (seeds `seed .. seed+N-1`); all timings go to `repeat_seconds` |
@@ -47,10 +66,37 @@ from PyMC's initial point. Without `--init`, every coordinate starts uniform in 
 | `dim` | Parameter dimension |
 | `chains[i].draws` | Post-warmup draws, row-major `(n_draws, dim)`, unconstrained space |
 | `chains[i].diverging`, `chains[i].n_steps` | Per post-warmup draw |
+| `chains[i].stats` | More per post-warmup draw statistics, see below |
 | `chains[i].divergences`, `n_steps_draws`, `n_steps_total`, `step_size` | Per-chain summaries |
 | `sample_seconds` | Wall time from sampler start to finished traces |
 | `grad_evals` | Total leapfrog steps over all chains, warmup + draws |
 | `settings` | The nuts-rs settings used, serialized |
 
 `pytensor_mojo.sample.raw_to_datatree(model, result)` maps the draws back to the constrained
-space and returns an ArviZ `DataTree`.
+space and returns an ArviZ `DataTree`. Its `sample_stats` group holds `diverging`, `n_steps`
+and every field of `chains[i].stats`, one value per draw.
+
+### Per-draw statistics
+
+`chains[i].stats` uses the names `pm.sample` gives these statistics in its `sample_stats`,
+so ArviZ's energy plot and BFMI work on the result. The nuts-rs name is in brackets where it
+differs.
+
+| Field | dtype in `sample_stats` | Meaning |
+|---|---|---|
+| `lp` [`logp`] | float64 | Log density at the draw, unconstrained space (Jacobian included) |
+| `energy` | float64 | Hamiltonian at the draw; used by the energy plot and BFMI |
+| `energy_error` | float64 | Energy change from the start of the trajectory to the draw |
+| `max_energy_error` | float64 | Largest absolute energy change within the trajectory |
+| `acceptance_rate` [`mean_tree_accept`] | float64 | Mean acceptance probability over the trajectory |
+| `step_size` | float64 | Step size used for the draw (nuts-rs jitters it around `step_size_bar`) |
+| `step_size_bar` | float64 | Adapted (dual-averaging) step size |
+| `tree_depth` [`depth`] | int64 | Number of completed tree doublings |
+| `reached_max_treedepth` [`maxdepth_reached`] | bool | The trajectory stopped at `--maxdepth` |
+| `index_in_trajectory` | int64 | Position of the draw in its trajectory |
+
+`diverging` is bool and `n_steps` int64 (`pm.sample` stores `n_steps` as float64). nuts-rs
+counts `tree_depth` as completed doublings, so a draw can take up to `2^(tree_depth+1) - 1`
+leapfrog steps (the last, rejected doubling included), where PyMC's bound is
+`2^tree_depth - 1`. PyMC's `largest_eigval`, `smallest_eigval` and timing statistics have no
+nuts-rs counterpart and are not reported.

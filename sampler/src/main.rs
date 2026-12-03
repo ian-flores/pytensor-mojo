@@ -1,17 +1,21 @@
 //! CLI: mojo-nuts --lib PATH --model NAME [--data FILE.f64] [--chains 4] [--tune 1000]
 //!                [--draws 1000] [--seed 1] [--cores N] [--out out.json] [--repeat 1]
 //!                [--target-accept 0.8] [--init FILE.f64] [--init-jitter 1]
+//!                [--maxdepth 10] [--max-energy-error 1000] [--mass-matrix diag|draw|low-rank]
 //!                [--bench-evals N]
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
-use mojo_nuts::{Init, MojoLib, nutpie_like_settings, run_with_init};
+use mojo_nuts::{Init, MojoLib, NutsOptions, run_options};
 
 const USAGE: &str = "\
 usage: mojo-nuts --lib PATH --model NAME [options]
 
 Samples a Mojo C-ABI model library (<NAME>_dim / <NAME>_logp_grad) with nuts-rs NUTS,
 using nutpie's default settings (diagonal mass matrix, maxdepth 10, target_accept 0.8).
+The JSON result has per-draw sampler statistics for each chain (diverging, n_steps, and
+under `stats`: lp, energy, energy_error, max_energy_error, acceptance_rate, step_size,
+step_size_bar, tree_depth, reached_max_treedepth, index_in_trajectory).
 
 options:
   --lib PATH         shared library exporting <NAME>_dim and <NAME>_logp_grad
@@ -24,6 +28,14 @@ options:
   --cores N          worker threads (default: chains)
   --out FILE         write the JSON result here (default: stdout)
   --target-accept X  step-size adaptation target (default 0.8)
+  --maxdepth N       maximum tree depth, at most 2^N - 1 leapfrog steps per draw (default 10)
+  --max-energy-error X
+                     energy error above which a step counts as divergent (default 1000)
+  --mass-matrix M    diag (default): diagonal, sqrt(var(draws) / var(gradients)) as nutpie;
+                     draw: diagonal from var(draws) only, as PyMC and Stan (nutpie's
+                     draw_diag), for posteriors with flat exponential tails where the
+                     diag estimate blows up (issue #29); low-rank: nutpie's low-rank plus
+                     diagonal adaptation
   --init FILE        little-endian float64 starting point (unconstrained, dim values); each
                      chain starts at it plus uniform(-J, J) jitter, redrawn up to 10 times
                      while logp is not finite (pm.sample's jitter+adapt_diag start).
@@ -52,10 +64,19 @@ fn main() -> Result<()> {
     let draws: u64 = get("--draws").map_or(Ok(1000), |v| v.parse())?;
     let seed: u64 = get("--seed").map_or(Ok(1), |v| v.parse())?;
     let cores: usize = get("--cores").map_or(Ok(chains), |v| v.parse())?;
-    let target_accept: f64 = get("--target-accept").map_or(Ok(0.8), |v| v.parse())?;
-    if !(target_accept > 0.0 && target_accept < 1.0) {
-        return Err(anyhow!("--target-accept must be in (0, 1)"));
-    }
+    let defaults = NutsOptions::default();
+    let mut opts = NutsOptions {
+        chains,
+        tune,
+        draws,
+        seed,
+        target_accept: get("--target-accept").map_or(Ok(defaults.target_accept), |v| v.parse())?,
+        maxdepth: get("--maxdepth").map_or(Ok(defaults.maxdepth), |v| v.parse())?,
+        max_energy_error: get("--max-energy-error")
+            .map_or(Ok(defaults.max_energy_error), |v| v.parse())?,
+        mass_matrix: get("--mass-matrix").map_or(Ok(defaults.mass_matrix), |v| v.parse())?,
+    };
+    opts.validate()?;
     let read_f64 = |p: String| -> Result<Vec<f64>> {
         Ok(std::fs::read(p)?
             .as_chunks::<8>()
@@ -112,9 +133,8 @@ fn main() -> Result<()> {
     let mut times = Vec::new();
     let mut out = None;
     for i in 0..repeat {
-        let mut settings = nutpie_like_settings(chains, tune, draws, seed + i as u64);
-        settings.adapt_options.step_size_settings.target_accept = target_accept;
-        let r = run_with_init(lib.clone(), settings, cores, init.clone())?;
+        opts.seed = seed + i as u64;
+        let r = run_options(lib.clone(), &opts, cores, init.clone())?;
         times.push(r.sample_seconds);
         if i == 0 {
             out = Some(r);

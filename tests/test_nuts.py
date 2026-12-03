@@ -35,6 +35,41 @@ def test_settings_match_nutpie_defaults():
     assert json.dumps(ours, sort_keys=True) == json.dumps(nut, sort_keys=True)
 
 
+def test_low_rank_settings_match_nutpie_defaults():
+    """--mass-matrix low-rank gives nutpie's LowRank settings (except chains/tune/draws/seed)."""
+    import json
+    from nutpie import _lib
+    nut = _lib.PyNutsSettings.LowRank(1).as_dict()["settings"]
+    r = run_mojo(CAPI / "libes8.dylib", "es8", chains=1, tune=10, draws=10,
+                 extra=("--mass-matrix", "low-rank"))
+    ours = r["settings"]
+    for k in ("num_chains", "num_tune", "num_draws", "seed"):
+        nut.pop(k); ours.pop(k)
+    assert json.dumps(ours, sort_keys=True) == json.dumps(nut, sort_keys=True)
+
+
+def test_rust_driver_draw_mass_matrix_is_nutpie_draw_diag():
+    # --mass-matrix draw is nutpie's Diag settings with the gradient-based estimate off
+    # (nutpie.sample(..., adaptation="draw_diag")); issue #29.
+    import json
+    from nutpie import _lib
+    nut = _lib.PyNutsSettings.Diag(1).as_dict()["settings"]
+    nut["adapt_options"]["mass_matrix_options"]["use_grad_based_estimate"] = False
+    r = run_mojo(CAPI / "libes8.dylib", "es8", chains=1, tune=10, draws=10,
+                 extra=("--mass-matrix", "draw"))
+    ours = r["settings"]
+    for k in ("num_chains", "num_tune", "num_draws", "seed"):
+        nut.pop(k); ours.pop(k)
+    assert json.dumps(ours, sort_keys=True) == json.dumps(nut, sort_keys=True)
+
+
+def test_rust_driver_rejects_bad_mass_matrix_and_maxdepth():
+    for args, msg in ((("--mass-matrix", "dense"), "diag, draw or low-rank"), (("--maxdepth", "0"), "maxdepth")):
+        p = subprocess.run([str(BIN), "--lib", str(CAPI / "libes8.dylib"), "--model", "es8", *args],
+                           capture_output=True, text=True)
+        assert p.returncode != 0 and msg in p.stderr, p.stderr
+
+
 @pytest.fixture(scope="module")
 def es8_runs():
     r = run_mojo(CAPI / "libes8.dylib", "es8", chains=4, tune=1000, draws=1000, seed=7)

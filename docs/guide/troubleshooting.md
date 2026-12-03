@@ -52,10 +52,25 @@ Divergences and high R-hat mean the samples may not represent the posterior. pyt
 the same NUTS as nutpie, so if nutpie struggles with a model, pytensor-mojo will too. The usual
 remedies apply: a non-centered parameterization for hierarchical models, a higher
 `target_accept` (for example `sample(model, target_accept=0.95)`), or more `tune` steps.
+For strongly correlated posteriors, try `sample(model, mass_matrix="low_rank")`. If many draws
+have `idata["sample_stats"]["reached_max_treedepth"]` set, raise `maxdepth`; if
+`azs.bfmi(idata)` is below 0.3, the energy plot (`arviz_plots.plot_energy(idata)`) shows how
+badly momentum resampling explores the energy.
 
-One known exception: on some models (the gallery's `survival_analysis`) this sampler fails to
-adapt while PyMC's own sampler succeeds. If PyMC's sampler converges and ours does not, use
-PyMC's for that model, and please report it.
+One known exception: posteriors with long, flat exponential tails in the unconstrained
+space, such as log-scale rates under a vague `Gamma(0.01, 0.01)` prior with few or no events
+(the gallery's `survival_analysis`). There the default mass-matrix estimate, shared with
+nutpie, blows up during warmup and the chains freeze: the step size falls to 1e-10 or less,
+every draw has `reached_max_treedepth` set, and R-hat is far above 1. Estimate the mass
+matrix from the draw variance instead, as PyMC and Stan do:
+
+```python
+idata = sample(model, mass_matrix="draw")   # mojo-nuts --mass-matrix draw
+```
+
+With it `survival_analysis` converges (R-hat 1.009, as PyMC's 1.007). See
+[#29](https://github.com/ian-flores/pytensor-mojo/issues/29). If PyMC's sampler converges
+and ours does not on some other model, please report it.
 
 ## logp differs from SciPy (but not from PyMC) by about 1e-9
 

@@ -19,8 +19,11 @@ BIN = ROOT / "sampler" / "target" / "release" / "mojo-nuts"
 CAPI = ROOT / "mojo_capi"
 
 
-def run_mojo(lib, model, chains=4, tune=1000, draws=1000, seed=1, cores=None, data=None):
-    """Return dict with draws (chains, draws, dim) unconstrained + stats from the Rust driver."""
+def run_mojo(lib, model, chains=4, tune=1000, draws=1000, seed=1, cores=None, data=None, extra=()):
+    """Return dict with draws (chains, draws, dim) unconstrained + stats from the Rust driver.
+
+    ``extra``: further mojo-nuts arguments, e.g. ``("--mass-matrix", "low-rank")``.
+    """
     with tempfile.TemporaryDirectory() as d:
         out = pathlib.Path(d) / "out.json"
         cmd = [str(BIN), "--lib", str(lib), "--model", model, "--chains", str(chains),
@@ -30,6 +33,7 @@ def run_mojo(lib, model, chains=4, tune=1000, draws=1000, seed=1, cores=None, da
             dp = pathlib.Path(d) / "data.f64"
             np.ascontiguousarray(data, dtype="<f8").tofile(dp)
             cmd += ["--data", str(dp)]
+        cmd += list(extra)
         subprocess.run(cmd, check=True, capture_output=True, text=True)
         r = json.loads(out.read_text())
     dim = r["dim"]

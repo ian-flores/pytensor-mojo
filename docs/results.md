@@ -30,9 +30,10 @@ Monte Carlo error (4.5 standard errors), and the chains have converged.
 - 3 are borderline: one passes when re-run with another random seed, one is a two-peaked
   posterior that no sampler moves between reliably, and in one every sampler reports
   thousands of divergences;
-- 1 (`survival_analysis`) is a **real problem**: the sampler we share with nutpie fails to
-  tune itself on this model while PyMC's own sampler succeeds. nutpie fails the same way.
-  It is open;
+- 1 (`survival_analysis`) is a **real problem** with the default settings: the sampler we
+  share with nutpie fails to tune itself on this model while PyMC's own sampler succeeds.
+  nutpie fails the same way. The cause is the default mass-matrix estimate; with
+  `mass_matrix="draw"` our sampler converges and matches PyMC (#29);
 - 1 notebook ran out of time before our sampler's turn.
 
 **The 3 posteriordb models that do not count as a match:** two (eight schools, centered,

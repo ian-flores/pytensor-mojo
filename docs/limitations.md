@@ -15,7 +15,7 @@
 
 | Area | Limitation |
 |---|---|
-| Sampler | nuts-rs with nutpie's settings. On the gallery's `survival_analysis` its chains do not converge (R-hat 5.5) where PyMC's own NUTS does; nutpie fails the same way. Open: [#29](https://github.com/ian-flores/pytensor-mojo/issues/29). |
+| Sampler | nuts-rs with nutpie's settings, diagonal or low-rank mass matrix; no dense mass matrix or normalizing-flow adaptation (not in nuts-rs 0.18.3 here), and the adaptation windows are fixed. The default (gradient-based) diagonal estimate fails on posteriors with flat exponential tails, such as the gallery's `survival_analysis` (R-hat 5.5; nutpie fails the same way); `mass_matrix="draw"` fixes it (R-hat 1.009) and the default is unchanged. See [#29](https://github.com/ian-flores/pytensor-mojo/issues/29). |
 | Platform | Built and tested only on macOS / Apple Silicon. Linux should be possible, but the build assumes `.dylib`. |
 | Shapes | Fused loops specialize on static dims, which PyMC models with constant data have. Runtime-shaped graphs use a generic path that does not fuse dots or scatters. |
 | Linear algebra | No BLAS. Mat-vecs are fused into data loops where possible. Unfused `Dot` uses SIMD dot or axpy loops (scalar only for strided layouts); axis reductions are scalar loops. Float64 only, unblocked O(N^3) loops meant for small-to-moderate N (tested to N = 100): `Cholesky`, `SolveTriangular`, general `Solve` (`assume_a` gen / sym / pos; LU with partial pivoting, or Cholesky for pos), `CholeskySolve`, `MatrixInverse`, `Det`, `SLogDet` and `LUFactor`, with the gradients PyTensor builds for them, and `Blockwise` batch dims of all of these (plus `BatchedDot`). Singular input follows PyTensor where it returns a value (solve: NaN, det: 0, slogdet: (0, -inf)); `inv` of an exactly singular matrix is NaN where NumPy raises. `assume_a="sym"` uses pivoted LU of the mirrored triangle where scipy uses Bunch-Kaufman (same answer to rounding). No eigen, SVD, QR or tridiagonal / banded solves. With badly conditioned covariances (GP jitter 1e-6 to 1e-10) logp agrees with PyMC only to about cond(K) * eps, as two LAPACKs would. |
@@ -26,6 +26,7 @@
 | Data types | Computation is float64. Integer and bool data are packed as float64, which is exact for these values (integers below 2**53). Integer `%` and `//` by zero give 0, as NumPy, where PyTensor's C backend raises. Casting a float outside the target integer range is undefined, as in C. Outputs must be float64. |
 | Python path | `MOJO_ND` through `pytensor.function` pays PyTensor's per-call overhead. Sampling should go through the C ABI. |
 | Shapes (reshape) | `Reshape` needs a static target shape. |
+| `pm.sample` compatibility | `sample()` takes `pm.sample`'s arguments ([Switch an existing call](getting-started.md#switch-an-existing-pmsample-call)), but there is no `pm.sample(nuts_sampler="mojo")` (PyMC 6.4 has no hook for new samplers), no progress bar, no warmup draws in the output, and `initvals` is one dict for all chains. |
 | Coverage | 41 single-distribution census models (10 of them censored or truncated), four linear-algebra models (MvNormal, LKJ, two GPs), five benchmarked models, a 28-posterior posteriordb sweep ([results](benchmarks/posteriordb.md)), and 199 sampler calls from the PyMC example gallery ([results](benchmarks/gallery-census.md)). |
 
 ## Roadmap
@@ -56,5 +57,6 @@
    183 of 199 sampler calls reproduce PyMC's posterior
    ([results](benchmarks/gallery-census.md)). Next: timing every notebook on an otherwise
    idle machine, against PyMC, nutpie and NumPyro.
-7. **Sampler adaptation.** Find out why nuts-rs fails on `survival_analysis` while PyMC's
-   sampler succeeds, and fix it here or upstream.
+7. **Sampler adaptation.** nuts-rs's gradient-based mass-matrix estimate blows up on flat
+   exponential tails (`survival_analysis`, #29); `mass_matrix="draw"` works around it.
+   Report upstream and decide whether the gallery harness should use it for that notebook.
