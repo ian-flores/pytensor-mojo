@@ -206,6 +206,14 @@ TENSOR_NOTES = {
 }
 
 
+# Scalar ops whose code depends on operand dtypes (``ndcodegen._typed_sop``).
+_BITS = "inline SIMD on bools; on integers, in the integer's own width"
+SCALAR_NOTES = {
+    "AND": _BITS, "OR": _BITS, "XOR": _BITS, "Invert": _BITS,
+    "Cast": "inline SIMD: to int truncates (libm `trunc`), narrow ints wrap, float32 rounds, bool is != 0",
+}
+
+
 def _impl_of(fn, arity):
     e = fn(*["x", "y", "z"][:arity])
     if "slgamma" in e:
@@ -229,6 +237,13 @@ def _impl_of(fn, arity):
     if "vlibm1" in e:
         name = e.split('"')[1]
         return f"libm `{name}` per lane"
+    if "vlibm2" in e:
+        name = e.split('"')[1]
+        return f"libm `{name}` per lane"
+    if "vfmod_py" in e:
+        return "libm `fmod`, sign of the divisor (C backend semantics); integers: exact, zero divisor gives 0"
+    if "vfloordiv" in e:
+        return "libm `floor` / `fmod` per sign case (C backend semantics); integers: exact, zero divisor gives 0"
     if "vpow" in e:
         return "libm `pow` per lane"
     if "vlog1mexp" in e:
@@ -249,7 +264,7 @@ def supported_ops():
         ar = fn.__code__.co_argcount if fn.__code__.co_argcount else 2
         if fn.__code__.co_flags & 0x04:  # *args
             ar = 2
-        rows.append((cls.__name__, _impl_of(fn, ar)))
+        rows.append((cls.__name__, SCALAR_NOTES.get(cls.__name__) or _impl_of(fn, ar)))
     rows.sort()
     tensor = sorted({c.__name__ for c in nd._TENSOR_OK} | {"Sum", "All"})
     missing = [t for t in tensor if t not in TENSOR_NOTES]

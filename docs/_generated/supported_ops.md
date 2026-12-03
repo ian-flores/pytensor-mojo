@@ -37,12 +37,21 @@
 
 | Scalar op | Implementation |
 |---|---|
-| `AND` | inline SIMD |
+| `AND` | inline SIMD on bools; on integers, in the integer's own width |
 | `Abs` | inline SIMD |
 | `Add` | inline SIMD |
+| `ArcCos` | libm `acos` per lane |
+| `ArcCosh` | libm `acosh` per lane |
+| `ArcSin` | libm `asin` per lane |
+| `ArcSinh` | libm `asinh` per lane |
+| `ArcTan` | libm `atan` per lane |
+| `ArcTan2` | libm `atan2` per lane |
+| `ArcTanh` | libm `atanh` per lane |
+| `Cast` | inline SIMD: to int truncates (libm `trunc`), narrow ints wrap, float32 rounds, bool is != 0 |
 | `Ceil` | libm `ceil` per lane |
 | `Clip` | inline SIMD |
 | `Cos` | libm `cos` per lane |
+| `Cosh` | libm `cosh` per lane |
 | `EQ` | inline SIMD |
 | `Erf` | vectorized fdlibm erf, pieces selected per lane (`mojo_math`) |
 | `Erfc` | vectorized fdlibm erfc, pieces selected per lane, double-double where erfc is small (`mojo_math`) |
@@ -54,7 +63,8 @@
 | `GT` | inline SIMD |
 | `GammaLn` | vectorized: Chebyshev kernel at the zeros, recurrence, Stirling (`mojo_math`); libm for x <= 0 |
 | `Identity` | inline SIMD |
-| `Invert` | inline SIMD |
+| `IntDiv` | libm `floor` / `fmod` per sign case (C backend semantics); integers: exact, zero divisor gives 0 |
+| `Invert` | inline SIMD on bools; on integers, in the integer's own width |
 | `IsInf` | inline SIMD |
 | `IsNan` | inline SIMD |
 | `LE` | inline SIMD |
@@ -66,21 +76,28 @@
 | `Log2` | libm `log2` per lane |
 | `Maximum` | inline SIMD |
 | `Minimum` | inline SIMD |
+| `Mod` | libm `fmod`, sign of the divisor (C backend semantics); integers: exact, zero divisor gives 0 |
 | `Mul` | inline SIMD |
 | `NEQ` | inline SIMD |
 | `Neg` | inline SIMD |
-| `OR` | inline SIMD |
+| `OR` | inline SIMD on bools; on integers, in the integer's own width |
 | `Pow` | libm `pow` per lane |
 | `Psi` | vectorized psi: Horner kernel on [1, 2), compensated recurrence, asymptotic series; vectorized reflection for x <= 0 (`mojo_math`) |
 | `Reciprocal` | inline SIMD |
+| `RoundHalfAwayFromZero` | libm `round` per lane |
+| `RoundHalfToEven` | libm `rint` per lane |
 | `Second` | inline SIMD |
 | `Sigmoid` | vectorized fdlibm-style exp (`mojo_math`, <= 1 ulp) (inside formula) |
 | `Sign` | inline SIMD |
 | `Sin` | libm `sin` per lane |
+| `Sinh` | libm `sinh` per lane |
 | `Softplus` | vectorized fdlibm-style log1p (`mojo_math`, <= 1 ulp) (inside formula) |
 | `Sqr` | inline SIMD |
 | `Sqrt` | Mojo `std.math`, SIMD (accuracy-tested, <= 1 ulp) |
 | `Sub` | inline SIMD |
 | `Switch` | inline SIMD |
+| `Tan` | libm `tan` per lane |
 | `Tanh` | libm `tanh` per lane |
 | `TrueDiv` | inline SIMD |
+| `Trunc` | libm `trunc` per lane |
+| `XOR` | inline SIMD on bools; on integers, in the integer's own width |
