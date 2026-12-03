@@ -16,8 +16,6 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import math
-import os
-import pathlib
 import subprocess
 import sys
 
@@ -30,7 +28,9 @@ from pytensor.scalar import basic as ps
 from pytensor.tensor.elemwise import CAReduce, DimShuffle, Elemwise
 from pytensor.tensor.math import Sum
 
-CACHE_DIR = pathlib.Path(os.environ.get("PYTENSOR_MOJO_CACHE", pathlib.Path(__file__).parent / "__mojocache__"))
+from ._paths import default_cache_dir, find_mojo, mojo_env
+
+CACHE_DIR = default_cache_dir()
 
 
 def _lit(v) -> str:
@@ -276,8 +276,9 @@ def build_module(src: str, mod: str):
     if not so.exists():
         srcf = CACHE_DIR / f"{mod}.mojo"
         srcf.write_text(src)
-        r = subprocess.run(["mojo", "build", str(srcf), "--emit", "shared-lib", "-o", str(so)],
-                           capture_output=True, text=True)
+        mojo = find_mojo()
+        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(so)],
+                           capture_output=True, text=True, env=mojo_env(mojo))
         if r.returncode != 0 or not so.exists():
             raise RuntimeError(f"mojo build failed:\n{r.stdout}\n{r.stderr}")
     spec = importlib.util.spec_from_file_location(mod, so)

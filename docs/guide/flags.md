@@ -4,16 +4,18 @@ You do not need any of these to use pytensor-mojo. They are for debugging (for e
 checking whether a result changes when the fast special functions are swapped for the system
 math library), for benchmarking, and for moving the cache or the sampler binary.
 
-Flags are read when `pytensor_mojo` is imported and change the generated source, so they
-also change the cache key.
+Flags are read when `pytensor_mojo` is imported. The code-generation flags change the generated
+source, so they also change the cache key; the location flags (`*_CACHE`, `*_SAMPLER`,
+`*_COMPILER`) do not.
 
 | Flag | Default | Effect |
 |---|---|---|
 | `PYTENSOR_MOJO_LIBM=1` | off | `exp`, `log`, `log1p`, `expm1`, `gammaln`, `erf` and `erfc` call libm one SIMD lane at a time, `psi` uses the previous per-lane implementation and `erfcx` a per-lane libm form, instead of the vectorized implementations in `pytensor_mojo.mojo_math` |
 | `PYTENSOR_MOJO_RECIP=1` | off | Inside SIMD loops, `x / s` with a loop-invariant scalar `s` becomes `x * (1 / s)` |
 | `PYTENSOR_MOJO_SIMD=N` | 8 | SIMD width of the main loops (float64 lanes) |
-| `PYTENSOR_MOJO_CACHE=DIR` | `pytensor_mojo/__mojocache__` | Location of generated sources and libraries |
-| `PYTENSOR_MOJO_SAMPLER=PATH` | auto | `mojo-nuts` binary used by `pytensor_mojo.sample` |
+| `PYTENSOR_MOJO_CACHE=DIR` | `pytensor_mojo/__mojocache__` in a source checkout; `~/Library/Caches/pytensor-mojo` (macOS) or `$XDG_CACHE_HOME/pytensor-mojo` when installed | Location of generated sources and libraries |
+| `PYTENSOR_MOJO_SAMPLER=PATH` | auto | `mojo-nuts` binary used by `pytensor_mojo.sample`. Auto: `PATH`, then the Python environment's `bin/` (where `pip install` puts it), then `sampler/target/release/` in a checkout |
+| `PYTENSOR_MOJO_COMPILER=PATH` | auto | `mojo` compiler. Auto: `PATH`, then the `bin/` of the running Python's environment (or its base env, for a venv made from a pixi/conda Python). If `MODULAR_HOME` is unset and `mojo` sits in a conda prefix, it is set to `<prefix>/share/max` for the build |
 | `PYTENSOR_MOJO_NO_EXT=1` | off | Disables the extension ops in `pytensor_mojo/ndcodegen_ext.py` (baseline census) |
 
 `PYTENSOR_MOJO_STDEXP` (rev 0.2-dev, Phase 4) has been retired. It selected Mojo's

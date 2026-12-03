@@ -1,0 +1,51 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "pytensor-mojo"
+version = "0.2.0.dev0"
+description = "Mojo backend for PyTensor and PyMC: compile models to native Mojo code and sample them with a Rust NUTS driver"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "ian-flores", email = "iflores.siaca@hey.com" }]
+requires-python = ">=3.12,<3.13"
+# Mojo (the compiler, `mojo build`) is not on PyPI: install it from the conda channel
+# https://conda.modular.com/max (pixi or conda). See docs/getting-started.md.
+dependencies = [
+    "numpy>=2.5.5,<3",
+    "pytensor>=3.3.8,<4",
+    "pymc>=6.4.0,<7",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Rust",
+    "Operating System :: MacOS",
+    "Topic :: Scientific/Engineering",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=9.2.0,<10", "nutpie>=0.16.11,<0.17", "numba>=0.67.0,<0.68"]
+
+[project.urls]
+Homepage = "https://github.com/ian-flores/pytensor-mojo"
+Documentation = "https://ian-flores.github.io/pytensor-mojo/"
+Changelog = "https://github.com/ian-flores/pytensor-mojo/blob/main/CHANGELOG.md"
+
+[tool.maturin]
+# The wheel carries the pure-Python package pytensor_mojo/ plus the mojo-nuts sampler binary
+# built from sampler/ (installed into the environment's bin/ next to python).
+bindings = "bin"
+manifest-path = "sampler/Cargo.toml"
+python-source = "."
+module-name = "pytensor_mojo"
+profile = "release"
+strip = true
+exclude = [
+    "pytensor_mojo/__mojocache__/**",
+    "pytensor_mojo/**/__pycache__/**",
+    "pytensor_mojo/**/*.so",
+    "pytensor_mojo/**/*.dylib",
+]
