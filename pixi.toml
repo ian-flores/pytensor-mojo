@@ -2,7 +2,7 @@
 authors = ["ian-flores <iflores.siaca@hey.com>"]
 channels = ['https://conda.modular.com/max', 'conda-forge']
 name = "pytensor-mojo"
-platforms = ['osx-arm64']
+platforms = ['osx-arm64', 'linux-64', 'linux-aarch64']
 version = "0.1.0"
 
 
@@ -44,7 +44,10 @@ docs-build = { cmd = "mkdocs build --strict", env = { NO_MKDOCS_2_WARNING = "1" 
 docs-serve = { cmd = "mkdocs serve --strict --dev-addr 127.0.0.1:{{ port }}", args = [{ arg = "port", default = "8000" }], env = { NO_MKDOCS_2_WARNING = "1" } }
 
 # PyMC example gallery harness (bench/gallery). Kept out of the default env: the notebooks
-# need packages the backend does not.
+# need packages the backend does not. macOS only: some of them have no Linux ARM64 build.
+[feature.gallery]
+platforms = ["osx-arm64"]
+
 [feature.gallery.dependencies]
 jupytext = "==1.19.7"
 nbclient = "==0.11.0"

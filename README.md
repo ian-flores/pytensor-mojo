@@ -14,9 +14,10 @@ from pytensor_mojo.sample import sample
 idata = sample(model)   # any supported PyMC model -> ArviZ DataTree
 ```
 
-> **Status: experimental research prototype.** Not on PyPI, and the API may change. Built and
-> tested only on macOS with Apple Silicon. Read
-> [Limitations](https://ian-flores.github.io/pytensor-mojo/limitations/) before relying on it.
+> **Status: experimental research prototype.** Not on PyPI, and the API may change. Tested on
+> macOS with Apple Silicon and on Linux (x86-64 and ARM64). Read
+> [What's supported](https://ian-flores.github.io/pytensor-mojo/reference/supported/) before
+> relying on it.
 
 **Documentation: <https://ian-flores.github.io/pytensor-mojo/>**
 

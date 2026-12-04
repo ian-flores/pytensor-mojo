@@ -1,4 +1,5 @@
 """pytensor_mojo.sample: PyMC model -> generated Mojo -> mojo-nuts -> ArviZ DataTree."""
+import platform
 import pathlib, sys
 import numpy as np
 import pymc as pm
@@ -196,6 +197,8 @@ def test_draw_mass_matrix_samples_flat_exponential_tails():
     assert abs(U.std() - np.sqrt(polygamma(1, 0.01))) < 15             # exact 100.0
 
 
+@pytest.mark.skipif(platform.machine() not in ("arm64", "aarch64"),
+                    reason="the collapse depends on the seed and on rounding; it does not occur on x86-64 with this seed")
 @pytest.mark.skipif(not HAVE, reason="build sampler: pixi run build-sampler")
 def test_default_diag_mass_matrix_collapses_on_flat_tails():
     # Documents the nuts-rs behaviour behind issue #29 (same seed as the test above): the

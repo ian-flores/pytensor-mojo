@@ -20,6 +20,7 @@ Writes into docs/_generated/:
   fig-seconds.svg       Figure: sampling time in seconds, nutpie and pytensor-mojo side by side
   speed_table.md        the same as a table
   gallery_speed.md      speed against PyMC and nutpie over the gallery correctness run
+  machines_table.md     the five-model benchmark on each machine (bench/gcp/{x86,arm} for Linux)
   fig-kernel.svg        Figure: logp+grad time per evaluation, generated Mojo vs numba graph
   fig-arch.svg          Figure: architecture
 
@@ -56,10 +57,11 @@ DIMS = {"hlr": 28, "es8": 10}
 
 
 # ------------------------------------------------------------------ results
-def load_runs():
+def load_runs(base=None):
     """Per model: per-rep (mojo_s, nutpie_s, mojo_ess, nutpie_ess, ...) for 4 chains."""
+    base = base or BENCH
     models = []
-    p3 = json.loads((BENCH / "phase3_results.json").read_text())
+    p3 = json.loads((base / "phase3_results.json").read_text())
     for r in sorted(p3, key=lambda r: 0 if r["model"] == "hlr" else 1):
         rows = r["runs"]["4"]
         gen = [x for x in rows if x["impl"] == "generated-mojo+nuts-rs"]
@@ -71,7 +73,7 @@ def load_runs():
                            mojo_rhat=[x["max_rhat"] for x in gen], mojo_div=[x["divergences"] for x in gen],
                            nut_div=[x["divergences"] for x in nut],
                            gen_kernel_us=r["gen_kernel_us"], numba_kernel_us=r["numba_kernel_us"]))
-    p4 = json.loads((BENCH / "phase4_results.json").read_text())
+    p4 = json.loads((base / "phase4_results.json").read_text())
     for r in p4:
         gen = [x for x in r["rows"] if x["impl"] == "generated-mojo+nuts-rs"]
         nut = [x for x in r["rows"] if x["impl"] == "nutpie-numba"]
@@ -461,6 +463,29 @@ def speed_table(models):
     return "\n".join(lines) + "\n"
 
 
+MACHINES = (("Apple M1 Pro (macOS, 10 cores)", None),
+            ("Intel Xeon 8581C (Linux x86-64, 16 cores)", BENCH / "gcp" / "x86"),
+            ("Arm Neoverse-V2 (Linux ARM64, 16 cores)", BENCH / "gcp" / "arm"))
+
+
+def machines_table():
+    """Seconds for nutpie -> pytensor-mojo and the ratio, per model and machine."""
+    runs = [(label, {m["key"]: m for m in load_runs(base)}) for label, base in MACHINES]
+    out = ["| Model | " + " | ".join(label for label, _ in runs) + " |", "|---|" + "---:|" * len(runs)]
+    for key in [m["key"] for m in load_runs()]:
+        cells = []
+        for _, by in runs:
+            m = by[key]
+            ns, ms = np.median(m["nut_s"]), np.median(m["mojo_s"])
+            sp = ns / ms  # ratio of the two medians shown in the cell
+            verdict = (f"**{sp:.1f}x faster**" if sp >= 1.05 else
+                       f"{1 / sp:.1f}x slower" if sp <= 0.95 else "about the same")
+            sec = lambda v: f"{v:.2f}" if v >= 0.1 else f"{v:.3f}"  # noqa: E731
+            cells.append(f"{sec(ns)} s &rarr; {sec(ms)} s<br>{verdict}")
+        out.append(f"| {MODEL_LABELS[key]} | " + " | ".join(cells) + " |")
+    return "\n".join(out) + "\n"
+
+
 def gallery_speed():
     """Three-way sampling times from the gallery correctness run (one run per call, machine not idle)."""
     by = {}
@@ -557,6 +582,7 @@ def build():
         "fig-seconds.svg": fig_seconds(models),
         "speed_table.md": speed_table(models),
         "gallery_speed.md": gallery_speed(),
+        "machines_table.md": machines_table(),
         "fig-kernel.svg": fig_kernel(models),
         "fig-arch.svg": fig_arch(),
     }
