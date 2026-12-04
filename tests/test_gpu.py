@@ -85,3 +85,15 @@ def test_many_chain_hmc_on_gpu_matches_reference_posterior(gpu, dtype):
     assert np.max(np.abs(flat.mean(0) - ref_mean) / ref_sd) < 0.03
     assert np.max(np.abs(flat.std(0) / ref_sd - 1)) < 0.03
     assert 0.6 < info["last_accept"] < 0.95
+
+
+@pytest.mark.parametrize("dtype,tol", [("float32", 5e-6), ("float64", 1e-11)])
+def test_data_parallel_poisson_on_gpu_matches_cpu_kernel(gpu, dtype, tol):
+    # One evaluation spread over the GPU, data on the device, against the generated CPU kernel.
+    if dtype == "float64" and sys.platform == "darwin":
+        pytest.skip("Apple GPUs have no float64")
+    import data_parallel_check
+    r = data_parallel_check.run(20_000, dtype)
+    print(r)
+    assert r["lp_rel_err"] < tol
+    assert r["grad_rel_err"] < tol

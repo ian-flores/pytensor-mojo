@@ -1,0 +1,8 @@
+float32 n=       1 call       29.1 us    29117.35 ns/pt
+float32 n=    1000 call       60.2 us       60.18 ns/pt
+float32 n=  100000 call     1985.8 us       19.86 ns/pt
+float32 n= 1000000 call    18038.5 us       18.04 ns/pt
+float64 n=       1 call       37.1 us    37106.75 ns/pt
+float64 n=    1000 call      104.7 us      104.66 ns/pt
+float64 n=  100000 call     3755.5 us       37.55 ns/pt
+float64 n= 1000000 call    37021.7 us       37.02 ns/pt

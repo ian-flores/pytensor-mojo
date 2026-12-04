@@ -1,0 +1,8 @@
+N=   10,000  GPU      75.4 us  CPU      55.2 us  GPU is  0.73x  logp err 3.9e-08  grad err 3.5e-07
+N=  100,000  GPU     228.8 us  CPU     484.1 us  GPU is  2.12x  logp err 3.6e-08  grad err 4.0e-07
+N=1,000,000  GPU     275.5 us  CPU    8402.4 us  GPU is 30.50x  logp err 3.7e-08  grad err 3.7e-07
+N=10,000,000  GPU    2887.0 us  CPU   83215.6 us  GPU is 28.82x  logp err 3.7e-08  grad err 3.6e-07
+N=   10,000  GPU     298.2 us  CPU      55.3 us  GPU is  0.19x  logp err 9.5e-13  grad err 3.2e-12
+N=  100,000  GPU     754.5 us  CPU     488.1 us  GPU is  0.65x  logp err 1.1e-12  grad err 3.2e-12
+N=1,000,000  GPU     846.4 us  CPU    8208.5 us  GPU is  9.70x  logp err 6.4e-12  grad err 3.0e-12
+N=10,000,000  GPU    5283.3 us  CPU   85514.6 us  GPU is 16.19x  logp err 9.4e-11  grad err 2.9e-12

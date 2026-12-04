@@ -1,0 +1,4 @@
+{'chains': 4096, 'warmup': 300, 'draws': 200, 'dtype': 'float32', 'step_size': 0.5362, 'n_leapfrog': 3, 'last_accept': 0.8082, 'warmup_seconds': 0.0211, 'sampling_seconds': 0.0192}
+{'chains': 65536, 'warmup': 300, 'draws': 200, 'dtype': 'float32', 'step_size': 0.5255, 'n_leapfrog': 3, 'last_accept': 0.8, 'warmup_seconds': 0.0804, 'sampling_seconds': 0.2138}
+{'chains': 4096, 'warmup': 300, 'draws': 200, 'dtype': 'float64', 'step_size': 0.5318, 'n_leapfrog': 3, 'last_accept': 0.8053, 'warmup_seconds': 0.0682, 'sampling_seconds': 0.0616}
+{'chains': 65536, 'warmup': 300, 'draws': 200, 'dtype': 'float64', 'step_size': 0.5242, 'n_leapfrog': 3, 'last_accept': 0.8002, 'warmup_seconds': 0.3336, 'sampling_seconds': 0.5285}

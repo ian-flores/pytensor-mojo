@@ -10,7 +10,7 @@
 # float32 here; run_gpu_check.py derives the float64 variant (NVIDIA only).
 from max.gpu import thread_idx, block_idx, block_dim
 from max.gpu.host import DeviceContext, DeviceBuffer
-from std.math import exp, log, sqrt, cos
+from std.math import exp, log, sqrt
 from std.memory.alloc import unsafe_alloc
 
 comptime J = 8
@@ -19,7 +19,6 @@ comptime BLOCK = 256
 comptime HALF_LOG_2PI = Float32(0.91893853320467274178)
 comptime LOG_2_OVER_PI = Float32(-0.45158270528945486473)
 comptime LOG5 = Float32(1.6094379124341003746)
-comptime TWO_PI = Float32(6.283185307179586)
 
 
 @always_inline
@@ -65,6 +64,26 @@ def uniform(a: UInt32, b: UInt32, c: UInt32, d: UInt32) -> Float32:
     return (Float32(x >> 8) + Float32(0.5)) * Float32(5.9604644775390625e-08)
 
 
+@always_inline
+def std_normal(u: Float32) -> Float32:
+    # Inverse normal CDF (Acklam's rational approximation, relative error about 1e-9): needs
+    # only log and sqrt. Box-Muller would need cos, which Mojo lacks in float64 on NVIDIA GPUs.
+    var q = u - Float32(0.5)
+    if q > Float32(-0.47575) and q < Float32(0.47575):
+        var r = q * q
+        return (((((Float32(-39.69683028665376) * r + Float32(220.9460984245205)) * r + Float32(-275.9285104469687)) * r
+                  + Float32(138.3577518672690)) * r + Float32(-30.66479806614716)) * r + Float32(2.506628277459239)) * q / (
+            ((((Float32(-54.47609879822406) * r + Float32(161.5858368580409)) * r + Float32(-155.6989798598866)) * r
+              + Float32(66.80131188771972)) * r + Float32(-13.28068155288572)) * r + Float32(1))
+    var t = u if q < 0 else Float32(1) - u
+    var r = sqrt(Float32(-2) * log(t))
+    var x = (((((Float32(-0.007784894002430293) * r + Float32(-0.3223964580411365)) * r + Float32(-2.400758277161838)) * r
+               + Float32(-2.549732539343734)) * r + Float32(4.374664141464968)) * r + Float32(2.938163982698783)) / (
+        (((Float32(0.007784695709041462) * r + Float32(0.3224671290700398)) * r + Float32(2.445134137142996)) * r
+          + Float32(3.754408661907416)) * r + Float32(1))
+    return x if q < 0 else -x
+
+
 def init_kernel(qb: Pointer[Float32, MutAnyOrigin], lpb: Pointer[Float32, MutAnyOrigin], n: Int32):
     var c = Int(block_idx.x * block_dim.x + thread_idx.x)
     if c >= Int(n):
@@ -99,12 +118,10 @@ def hmc_kernel(
     var q0 = q
     var g = SIMD[DType.float32, 16](0)
     var lp0 = logp_grad(q, g)
-    # momentum p ~ N(0, 1 / minv), by Box-Muller
+    # momentum p ~ N(0, 1 / minv)
     var p = SIMD[DType.float32, 16](0)
     comptime for k in range(D):
-        var u1 = uniform(seed, iteration, cu, UInt32(2 * k))
-        var u2 = uniform(seed, iteration, cu, UInt32(2 * k + 1))
-        p[k] = sqrt(Float32(-2) * log(u1)) * cos(TWO_PI * u2) / sqrt(mi[k])
+        p[k] = std_normal(uniform(seed, iteration, cu, UInt32(k))) / sqrt(mi[k])
     var h0 = -lp0 + Float32(0.5) * (p * p * mi).reduce_add()
     # step size jittered per chain and iteration, so no chain sits on a resonant trajectory
     var eps = eps0 * (Float32(0.8) + Float32(0.4) * uniform(seed, iteration, cu, 100))
