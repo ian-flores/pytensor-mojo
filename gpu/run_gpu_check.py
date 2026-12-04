@@ -15,16 +15,55 @@ D = J + 2
 SRC = ROOT / "gpu" / "eight_schools_gpu.mojo"
 
 
-def kernel_source(dtype):
-    """Path of the kernel source for `dtype`. float64 is derived from the float32 file."""
+CAPI_SRC = ROOT / "gpu" / "es8_gpu_capi.mojo"
+
+
+def kernel_source(dtype, src=SRC):
+    """Path of a kernel source for `dtype`. float64 is derived from the float32 file."""
     if dtype == "float32":
-        return SRC
-    text = (SRC.read_text().replace("DType.float32", "DType.float64").replace("Float32", "Float64")
+        return src
+    text = (src.read_text().replace("DType.float32", "DType.float64").replace("Float32", "Float64")
             .replace("comptime BYTES = 4", "comptime BYTES = 8"))
-    out = pathlib.Path(tempfile.gettempdir()) / "pytensor_mojo_eight_schools_gpu64.mojo"
+    out = pathlib.Path(tempfile.gettempdir()) / f"pytensor_mojo_{src.stem}64.mojo"
     if not out.exists() or out.read_text() != text:
         out.write_text(text)
     return out
+
+
+class GpuBatch:
+    """The batched kernel as a library that stays loaded: one GPU context, called once per
+    batch. `eval(Q)` copies Q to the GPU, runs the kernel and copies logp and gradient back."""
+
+    def __init__(self, n, dtype="float32"):
+        import ctypes
+        src = kernel_source(dtype, CAPI_SRC)
+        lib = pathlib.Path(tempfile.gettempdir()) / f"libpytensor_mojo_es8gpu_{dtype}.so"
+        if not lib.exists() or lib.stat().st_mtime < CAPI_SRC.stat().st_mtime:
+            r = subprocess.run(["mojo", "build", str(src), "--emit", "shared-lib", "-o", str(lib)],
+                               capture_output=True, text=True)
+            if r.returncode != 0 or not lib.exists():
+                raise RuntimeError(f"mojo build failed:\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
+        self.lib, self.n, self.dtype = ctypes.CDLL(str(lib)), n, np.dtype(dtype)
+        self.lib.es8gpu_init.restype = ctypes.c_void_p
+        self.lib.es8gpu_init.argtypes = [ctypes.c_int32]
+        self.lib.es8gpu_eval.argtypes = [ctypes.c_void_p] * 4
+        self.lib.es8gpu_free.argtypes = [ctypes.c_void_p]
+        self.handle = self.lib.es8gpu_init(n)
+        if not self.handle:
+            raise RuntimeError("no GPU context")
+        self.lp = np.empty(n, self.dtype)
+        self.g = np.empty((n, D), self.dtype)
+
+    def eval(self, Q):
+        assert Q.shape == (self.n, D) and Q.dtype == self.dtype and Q.flags.c_contiguous
+        if self.lib.es8gpu_eval(self.handle, Q.ctypes.data, self.lp.ctypes.data, self.g.ctypes.data) != 0:
+            raise RuntimeError("GPU evaluation failed")
+        return self.lp, self.g
+
+    def close(self):
+        if self.handle:
+            self.lib.es8gpu_free(self.handle)
+            self.handle = None
 
 
 def cpu_ref(Q64):
