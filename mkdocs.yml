@@ -7,15 +7,23 @@ edit_uri: ""
 copyright: Apache-2.0
 
 docs_dir: docs
-# Development notes stay in the repository but are not part of the site.
+# Only the pages in `nav` are part of the site. Everything else under docs/ is a
+# development note kept in the repository.
 exclude_docs: |
   _generated/
   gen/
   overrides/
   plans/
+  guide/
+  benchmarks/
   FINDINGS.md
   backend_interface.md
   upstream-issues.md
+  accuracy.md
+  glossary.md
+  limitations.md
+  results.md
+  changelog.md
 
 theme:
   name: material
@@ -24,18 +32,12 @@ theme:
   icon:
     repo: fontawesome/brands/github
   features:
-    - navigation.sections
-    - navigation.indexes
+    - navigation.tabs
     - toc.follow
     - content.code.copy
     - search.suggest
 
 extra:
-  datasheet:
-    part: PYTENSOR-MOJO
-    doc: DS-PTM-01
-    rev: 0.2-dev
-    status: Experimental research prototype
   generator: false
 
 extra_css:
@@ -84,24 +86,8 @@ validation:
 
 nav:
   - Home: index.md
-  - Getting started: getting-started.md
-  - Results: results.md
-  - User guide:
-      - Compiling models: guide/compiling.md
-      - The mojo-nuts sampler: guide/sampler-cli.md
-      - Troubleshooting: guide/troubleshooting.md
-  - Reference:
-      - Supported distributions and ops: reference/supported.md
-      - Python API: reference/api.md
-      - Environment flags: guide/flags.md
-      - The C ABI: guide/c-abi.md
-      - Glossary: glossary.md
-  - Benchmark details:
-      - Sampling performance: benchmarks.md
-      - posteriordb: benchmarks/posteriordb.md
-      - PyMC gallery: benchmarks/gallery-census.md
-      - Special-function accuracy: accuracy.md
-  - About:
-      - How it works: concepts.md
-      - Limitations and roadmap: limitations.md
-      - Revision history: changelog.md
+  - Get started: getting-started.md
+  - Benchmarks: benchmarks.md
+  - What's supported: reference/supported.md
+  - How it works: concepts.md
+  - Python API: reference/api.md

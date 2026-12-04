@@ -1,10 +1,9 @@
-# Supported distributions and ops
+# What's supported
 
 ## Will my model run?
 
 The quickest answer is to try it: `sample(model)` raises `NotImplementedError` naming the
-first thing it cannot compile, and [Troubleshooting](../guide/troubleshooting.md) shows how to
-list everything missing at once. As a guide:
+first thing it cannot compile. As a guide:
 
 **Known to work** (each compiles, matches PyMC, and samples to PyMC's posterior in at least one
 gallery notebook or test model):
@@ -31,6 +30,16 @@ gallery notebook or test model):
 - PyMC helpers built from `OpFromGraph` whose inside uses any of the above;
 - minibatching, variational inference, discrete variables and non-NUTS samplers: these are
   outside the project's scope; use PyMC directly for them.
+
+## Other limits
+
+- **Platform:** Apple Silicon Macs only so far.
+- **Sampler:** NUTS with a diagonal or low-rank mass matrix; no dense mass matrix.
+- **Linear algebra:** plain loops without BLAS, meant for matrices up to about 100 x 100.
+  Larger Gaussian processes run, but slower than nutpie.
+- **Numbers:** all computation is float64.
+- **Compatibility:** `sample()` takes `pm.sample`'s arguments, with the differences listed in
+  [Get started](../getting-started.md#switch-an-existing-pmsample-call).
 
 The rest of this page lists exactly which distributions and operations are covered. It is
 generated from the code (`docs/gen/build_assets.py`), and `tests/test_docs_generated.py` fails

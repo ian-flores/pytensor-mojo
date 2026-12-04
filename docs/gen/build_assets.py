@@ -15,6 +15,9 @@ Writes into docs/_generated/:
   posteriordb_*.md      posteriordb coverage and missing-op ranking, from bench/posteriordb_results.json
   distributions.md      distribution / transform table, from the Phase 4 census (missing_ops)
   fig-speedup.svg       Figure: sampling speedup vs nutpie, per model (min..max whiskers)
+  fig-seconds.svg       Figure: sampling time in seconds, nutpie and pytensor-mojo side by side
+  speed_table.md        the same as a table
+  gallery_speed.md      speed against PyMC and nutpie over the gallery correctness run
   fig-kernel.svg        Figure: logp+grad time per evaluation, generated Mojo vs numba graph
   fig-arch.svg          Figure: architecture
 
@@ -382,6 +385,61 @@ def fig_speedup(models):
     return _svg(w, h, "\n".join(b), "Sampling speedup vs nutpie per model")
 
 
+def fig_seconds(models):
+    """Sampling time in seconds, nutpie and pytensor-mojo side by side, one pair of bars per model."""
+    w, left, top, bh, gap = 660, 172, 40, 15, 20
+    xmax = 1.8
+    h = top + len(models) * (2 * bh + gap) + 34
+    sx = lambda v: left + (w - left - 150) * v / xmax  # noqa: E731
+    b = []
+    for t in (0, 0.5, 1.0, 1.5):
+        x = sx(t)
+        b.append(f'<line x1="{x:.1f}" y1="{top - 8}" x2="{x:.1f}" y2="{h - 34}" stroke="{RULE}" stroke-width="1"/>')
+        b.append(f'<text x="{x:.1f}" y="{h - 18}" font-size="12" fill="{INK}" text-anchor="middle">{t:g} s</text>')
+    b.append(f'<rect x="{left}" y="10" width="11" height="11" fill="{DUSK}"/>'
+             f'<text x="{left + 16}" y="20" font-size="12" fill="{INK}">nutpie</text>'
+             f'<rect x="{left + 80}" y="10" width="11" height="11" fill="{CLAY}"/>'
+             f'<text x="{left + 96}" y="20" font-size="12" fill="{INK}">pytensor-mojo</text>')
+    for i, m in enumerate(models):
+        y = top + i * (2 * bh + gap)
+        ns, ms, sp = np.median(m["nut_s"]), np.median(m["mojo_s"]), np.median(m["speedups"])
+        b.append(f'<text x="{left - 10}" y="{y + bh + 4:.1f}" font-size="12.5" fill="{INK}" text-anchor="end">{SHORT[m["key"]]}</text>')
+        for j, (v, col) in enumerate(((ns, DUSK), (ms, CLAY))):
+            yy = y + j * bh
+            b.append(f'<rect x="{left}" y="{yy}" width="{max(sx(v) - left, 1.5):.1f}" height="{bh - 2}" fill="{col}"/>')
+            b.append(f'<text x="{sx(v) + 6:.1f}" y="{yy + bh - 4.5:.1f}" font-size="11.5" fill="{INK}">{fmt_s(v)} s</text>')
+        b.append(f'<text x="{w - 12}" y="{y + bh + 4:.1f}" font-size="13" fill="{INK}" font-weight="700" text-anchor="end">'
+                 f'{(f"{sp:.1f}x faster" if sp >= 1 else f"{1 / sp:.1f}x slower")}</text>')
+    return _svg(w, h, "\n".join(b), "Sampling time in seconds per model, nutpie and pytensor-mojo")
+
+
+def speed_table(models):
+    """The controlled benchmark as one plain table: seconds per sampler, then the ratio."""
+    lines = ["| Model | Parameters | nutpie | pytensor-mojo | pytensor-mojo is |", "|---|---:|---:|---:|---:|"]
+    for m in models:
+        ns, ms, sp = np.median(m["nut_s"]), np.median(m["mojo_s"]), np.median(m["speedups"])
+        verdict = f"**{sp:.1f}x faster**" if sp >= 1.05 else (f"{1 / sp:.1f}x slower" if sp <= 0.95 else "the same")
+        lines.append(f"| {MODEL_LABELS[m['key']]} | {m['dim']} | {fmt_s(ns)} s | {fmt_s(ms)} s | {verdict} |")
+    return "\n".join(lines) + "\n"
+
+
+def gallery_speed():
+    """Three-way sampling times from the gallery correctness run (one run per call, machine not idle)."""
+    by = {}
+    for line in (BENCH / "gallery_correctness.jsonl").read_text().splitlines():
+        r = json.loads(line)
+        if r.get("type") == "call" and r.get("status") == "ok" and r.get("sample_s"):
+            by.setdefault((r["notebook"], r["call"]), {})[r["backend"]] = r["sample_s"]
+    full = [v for v in by.values() if {"pymc", "nutpie", "mojo"} <= set(v)]
+    n = len(full)
+    out = [f"| Compared with | Median speedup | Faster on | About the same on | Slower on |", "|---|---:|---:|---:|---:|"]
+    for other, label in (("pymc", "PyMC's own sampler"), ("nutpie", "nutpie")):
+        r = np.array([v[other] / v["mojo"] for v in full])
+        out.append(f"| {label} | **{np.median(r):.1f}x** | {int((r >= 1.25).sum())} of {n} | "
+                   f"{int(((r >= 0.8) & (r < 1.25)).sum())} | {int((r < 0.8).sum())} |")
+    return "\n".join(out) + "\n"
+
+
 def fig_kernel(models):
     w, left, top, bh = 720, 190, 30, 12
     rows = len(models)
@@ -456,6 +514,9 @@ def build():
         "distributions.md": distributions(),
         **posteriordb_tables(),
         "fig-speedup.svg": fig_speedup(models),
+        "fig-seconds.svg": fig_seconds(models),
+        "speed_table.md": speed_table(models),
+        "gallery_speed.md": gallery_speed(),
         "fig-kernel.svg": fig_kernel(models),
         "fig-arch.svg": fig_arch(),
     }

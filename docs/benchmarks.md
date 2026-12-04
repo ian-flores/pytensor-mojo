@@ -1,70 +1,106 @@
-# Sampling performance
+# Benchmarks
 
-!!! summary "In short"
-    Five models, sampled with pytensor-mojo and with nutpie using the same NUTS core and
-    settings, timed on an Apple M1 Pro. On the four models with a lot of data (5,000 to 10,000
-    observations, or 200 groups) pytensor-mojo is 2.1x to 5.5x faster, with the same
-    effective sample size. On eight schools (8 data points) it is slightly slower (0.86x),
-    because the model is so cheap that the sampler's own work dominates. Terms:
-    [glossary](glossary.md).
+Everything here was measured on **one machine: an Apple M1 Pro laptop** (8 performance + 2
+efficiency cores, macOS 27.2).
 
-## Methodology
+| Platform | Status |
+|---|---|
+| macOS, Apple Silicon (M1 Pro) | tested: all results below |
+| Linux, x86-64 | not yet built or tested |
+| Linux, ARM64 | not yet built or tested |
+| NVIDIA GPU | not yet built or tested |
+| Apple GPU | one early experiment only (float32, about 1e-7 error); not usable yet |
 
-<div class="ds-conditions" markdown>
-Hardware: Apple M1 Pro (8 performance + 2 efficiency cores), macOS 27.2, no CPU pinning.
+Three samplers are compared. All three run the same algorithm (NUTS) on the same PyMC model:
 
-Software: Mojo 1.2.0, Python 3.12.16, PyMC 6.4.0, PyTensor 3.3.8, nutpie 0.16.11 (numba
-backend), nuts-rs 0.18.3 on both sides, Rust 1.92.
+- **PyMC**: `pm.sample` with PyMC's own sampler, the default when nothing else is installed;
+- **nutpie**: the fastest widely used sampler for PyMC models, written in Rust;
+- **pytensor-mojo**: this project. It uses nutpie's NUTS code with nutpie's default
+  settings, so any difference from nutpie comes from how fast the model itself is evaluated.
 
-Timed: sampling only, with compile time excluded on both sides. For Mojo, the wall time from
-`Sampler::new` to finished traces inside `mojo-nuts`. For nutpie, `nutpie.sample(...,
-return_raw_trace=True)`, i.e. without building the xarray DataTree, which adds 15-20 ms per
-call.
+Times are for sampling only; compiling the model (a few seconds, once) is excluded for all
+three.
 
-Load: the rev 0.2-dev results were measured with no other benchmark jobs running. The load
-average (1, 5, 15 min) was 5.94 / 7.46 / 11.06 before the runs and 4.04 / 5.39 / 8.79 after;
-the remaining load came from unrelated desktop processes. Each repetition runs Mojo and nutpie
-back to back.
+## How fast is it?
 
-Settings: 4 chains on 4 threads, 1000 tune + 1000 draws, nutpie's default NUTS settings on both
-sides (asserted by test). Repetitions: 5 per configuration with seeds 100-104 or 200-204; Typ =
-median, Min / Max = extremes over the repetitions. ESS is the bulk ESS minimum over all
-unconstrained coordinates (arviz-stats).
-</div>
+### Five models, measured carefully
 
-Kernels are generated from the PyMC model in every case; nothing is hand-written. Commands:
-`pixi run bench-phase3` (regression, eight schools) and `pixi run bench-phase4` (the other
-three). The raw results are in `bench/phase3_results.json` and `bench/phase4_results.json`.
+4 chains, 1000 warmup + 1000 draws, median of 5 runs, with nothing else running.
 
 <figure class="ds-figure" markdown>
---8<-- "fig-speedup.svg"
-<figcaption>Sampling speedup over nutpie per model. Bar: median of 5; whisker: min to max of the per-repetition ratio.</figcaption>
+--8<-- "fig-seconds.svg"
+<figcaption>Sampling time in seconds. Lower is better.</figcaption>
 </figure>
 
-<figure class="ds-figure" markdown>
---8<-- "fig-kernel.svg"
-<figcaption>logp + gradient time per evaluation, log scale. The numba timing includes about 0.5 us of Python call overhead, which dominates for eight schools.</figcaption>
-</figure>
+--8<-- "speed_table.md"
 
-## Results
+Both samplers produce the same number of effective samples in these runs (within 8%), so
+faster sampling means the same result sooner.
 
-<div class="ds-spec" markdown>
+**Why the range?** pytensor-mojo speeds up the evaluation of the model, not the sampler
+around it. A model with 10,000 observations spends nearly all its time in that evaluation,
+so it gains a lot. Eight schools has 8 observations: evaluating it takes about 50
+nanoseconds, the sampler's own work about 700 per step, and there is nothing left to speed up.
 
---8<-- "bench_spec.md"
+PyMC's own sampler was not part of this benchmark.
 
-</div>
+### 196 real models from PyMC's example notebooks
 
-## Reading the results
+Every `pm.sample` call in the PyMC example notebooks that pytensor-mojo can compile was
+sampled with all three samplers.
 
-- **Data-bound models** gain the most. In the regression model the per-row work is
-  multiply-adds, and fusion plus explicit SIMD give 5.5x.
-- **Transcendental-bound models** (Poisson, StudentT, Beta-Binomial) gain 2.1-3.1x. Their
-  per-row work is `exp`, `log1p` or `lgamma`, which since rev 0.2-dev run as vectorized SIMD
-  code instead of a libm call per lane (they gained 1.6-2.5x with libm); see
-  [Concepts](concepts.md#transcendentals). The remaining gap to the regression is the rest of
-  the row: mat-vecs, sums and the gradient.
-- **Eight schools** is 1.28x faster with one chain and 0.86x with four chains. Its logp +
-  gradient takes about 50 ns, against about 700 ns per leapfrog step inside nuts-rs that is the
-  same on both sides, so the result is decided by sampler and thread overhead. That overhead
-  was already 0.93x in rev 0.1.0. The vectorized math adds 13 ns per evaluation here, which is
-  about 0.7 ms of a 17.6 ms run, so rev 0.2-dev has a small regression on this model.
+--8<-- "gallery_speed.md"
+
+"About the same" means within 25% either way. Read this table as a survey, not a precise
+measurement: each call was timed once, on a machine that was busy with other work. Most of
+these models are small (the median nutpie time is 0.07 s).
+
+**Where it is slower than nutpie.** Mostly Gaussian-process models, 2x to 6x slower. Their
+time goes into Cholesky factorizations and matrix products, which pytensor-mojo computes with
+plain loops where nutpie calls an optimized BLAS library.
+
+## Does it give the same answers as PyMC?
+
+**The function.** For every model, the compiled log-probability and gradient are compared
+with PyMC's at 20 points. They agree to 10 significant digits. Two Gaussian-process models
+with nearly singular covariance matrices agree to 6 to 8 digits instead.
+
+**The posterior.** Each model is also sampled and compared with a reference. "Same" means
+every parameter's mean and standard deviation agree within Monte Carlo error and the chains
+converged.
+
+| Test set | Reference | Sampler calls | Same posterior |
+|---|---|---:|---:|
+| PyMC example notebooks | PyMC's own sampler | 199 | 183 |
+| [posteriordb](https://github.com/stan-dev/posteriordb) | published Stan reference draws | 28 | 25 |
+
+The 16 notebook calls that do not match:
+
+- 11 are models **no sampler converges on**, PyMC included, so there is no answer to compare with;
+- 3 are borderline: one passes with another random seed, one has two modes that no sampler
+  moves between, and in one every sampler reports thousands of divergences;
+- 1 is a real problem with the default settings, shared with nutpie: the sampler fails to
+  tune itself on a survival model. `sample(model, mass_matrix="draw")` fixes it;
+- 1 ran out of time.
+
+The 3 posteriordb models: two are known to be hard to sample and fail the convergence check
+(their means agree with the reference), and one ODE model uses a simpler integrator than
+Stan's, so it cannot match exactly. nutpie misses that one by as much.
+
+## How much of PyMC does it cover?
+
+PyMC's example gallery has 151 notebooks. 92 no longer run on current PyMC at all (old PyMC3,
+Theano or ArviZ code). Of the 59 that do run:
+
+| Outcome | Notebooks |
+|---|---:|
+| every model compiles with pytensor-mojo | 41 |
+| some model uses an operation pytensor-mojo does not have yet | 5 |
+| uses a sampler other than NUTS (discrete variables, BART), which is out of scope | 12 |
+| unclassified | 1 |
+
+## Software versions
+
+Mojo 1.2.0, Python 3.12, PyMC 6.4.0, PyTensor 3.3.8, nutpie 0.16.11 (numba backend), nuts-rs
+0.18.3 on both sides. The benchmark scripts and raw results are in the repository's `bench/`
+folder.
