@@ -238,3 +238,7 @@ body, .md-typeset { font-family: var(--ds-sans); }
   .md-header, .md-sidebar, .ds-footer__pager { display: none; }
   .md-content { margin: 0; }
 }
+
+/* Plain front-page header: no side cells */
+.ds-titleblock--plain { display: block; }
+.md-typeset .ds-titleblock--plain .ds-titleblock__desc { font-size: 1.25rem; max-width: 40ch; }

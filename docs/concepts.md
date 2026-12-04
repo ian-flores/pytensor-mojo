@@ -40,7 +40,7 @@ The rest of this page explains the pieces for readers who want the details.
    probabilities underflow. Then PyTensor's backend-neutral rewrites run, including
    elementwise fusion into Composites.
 3. **Code generation.** `ndcodegen` emits one Mojo source file for the whole graph, compiled
-   into a shared library with a [C ABI](guide/c-abi.md).
+   into a shared library with a small C interface.
 4. **Sampling.** `mojo-nuts` (Rust, nuts-rs) calls `logp_grad` in-process from its worker threads.
 
 ## No autodiff in the backend
@@ -124,4 +124,4 @@ The vectorized functions port the fdlibm algorithms to Mojo `SIMD` with no branc
 
 Mojo 1.2's own `std.math.exp(Float64)` is off by up to 8e-12 relative, so it is not used.
 `PYTENSOR_MOJO_LIBM=1` switches all five functions back to per-lane libm
-([Environment flags](guide/flags.md)).
+(the `PYTENSOR_MOJO_LIBM=1` environment flag).

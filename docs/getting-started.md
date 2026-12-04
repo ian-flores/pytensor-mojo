@@ -1,7 +1,7 @@
 # Getting started
 
 This page takes you from a fresh install to a sampled PyMC model, checked against PyMC, in
-about ten minutes. Terms you may not know are in the [glossary](glossary.md).
+about ten minutes.
 
 ## Check that your machine can run it
 
@@ -39,8 +39,7 @@ pixi run python my_script.py                        # from any directory
 `pip` installs `mojo-nuts` into the environment's `bin/`, where `pytensor_mojo.sample` finds
 it; compiled models are cached in `~/Library/Caches/pytensor-mojo`. A plain venv made from the
 pixi or conda Python (`python -m venv --system-site-packages`) also works: `mojo` is found in
-the base environment even when it is not on `PATH`. See
-[Environment flags](guide/flags.md) to point at a different `mojo`, sampler or cache.
+the base environment even when it is not on `PATH`.
 
 ### From a source checkout (for development)
 
@@ -113,36 +112,16 @@ with model:
                    initvals={"a": 1.0}, idata_kwargs={"log_likelihood": True})
 ```
 
-The result is laid out like `pm.sample`'s: `posterior` (with deterministics, and the
-model's coords and dims), `sample_stats`, `observed_data`, `constant_data`, and
-`log_likelihood` when asked for. After sampling, `sample` runs PyMC's own convergence
-checks and logs the same warnings (divergences, R-hat, effective sample size, tree depth);
-`quiet=True` or `compute_convergence_checks=False` turns them off. Models with `pm.Data`
-work: `sample` freezes the data and dims into the compiled code.
-
+The result is laid out like `pm.sample`'s, and the same convergence warnings are logged.
 What is different:
 
-- **No `pm.sample(nuts_sampler="mojo")`.** PyMC 6.4 picks its external samplers from a
-  fixed list (`"nutpie"`, `"numpyro"`, `"blackjax"`) and has no way to add one, so you call
-  `sample` instead. pytensor-mojo does not patch PyMC to add the name.
-- **Without a seed the result is reproducible.** With neither `random_seed` nor `seed`,
-  the seed is 1 (as before `random_seed` existed); pass `random_seed=None` for a fresh seed
-  each run, as `pm.sample` does by default. `seed=` still works as another name for
-  `random_seed`. The seed used is in `idata.attrs["random_seed"]`.
-- **One start point.** `initvals` must be one dict for all chains (each chain still gets
-  its own jitter), as with nutpie.
-- **Rejected:** `return_inferencedata=False`, `discard_tuned_samples=False` (warmup draws
-  are not returned), `trace=` and `callback=` (as `pm.sample` does for nutpie), and inits
-  other than `"jitter+adapt_diag"` / `"auto"`, `"adapt_diag"` and `"uniform"`.
-- **Ignored with a warning:** `step`, and, when set to anything but their defaults,
-  `n_init`, `jitter_max_retries`, `mp_ctx`, `blas_cores`, `backend`, `compile_kwargs`,
-  `keep_warning_stat`, `progressbar_theme`. `progressbar` is accepted, but there is no
-  progress bar.
+- There is no `pm.sample(nuts_sampler="mojo")`: PyMC has no way to add a sampler by name.
+- Without a seed the result is reproducible (seed 1). Pass `random_seed=None` for a fresh
+  seed each run.
+- `initvals` must be one dict for all chains.
+- There is no progress bar, and warmup draws are not returned.
 
-NUTS options go in as keywords or in `nuts={...}` as with `pm.sample`: `target_accept`,
-`max_treedepth` (or `maxdepth`), plus `max_energy_error` and
-`mass_matrix="diag" | "draw" | "low_rank"`. See the [Python API](reference/api.md) for every
-argument.
+Every argument is in the [Python API](reference/api.md).
 
 ## Check it against PyMC
 
@@ -161,22 +140,23 @@ is installed, as it is here.
 The posterior means should agree within their Monte Carlo error (the `mcse_mean` column),
 and R-hat should be close to 1.00 for both.
 
-## If your model does not compile
+## If something goes wrong
 
-`sample` raises `NotImplementedError` naming the first operation it cannot compile, for
-example `MojoND: unsupported op MatrixInverse (MatrixInverse)` for a model that calls
-`pt.linalg.inv`. Then:
+**The model does not compile.** `sample` raises `NotImplementedError` naming the first
+operation it cannot compile, for example `MojoND: unsupported op Eigh`. Check
+[What's supported](reference/supported.md), and keep using `pm.sample` for that model:
+nothing in your model needs to change.
 
-- see whether your model is covered by [Supported distributions and ops](reference/supported.md);
-- see [Troubleshooting](guide/troubleshooting.md) for each error message and how to list every
-  missing operation at once;
-- keep using `pm.sample` (or nutpie) for that model: nothing in your model needs to change.
+**Divergences or high R-hat.** pytensor-mojo uses the same NUTS as nutpie, so the usual
+remedies apply: a non-centered parameterization, a higher `target_accept`, more `tune`
+steps, or `mass_matrix="low_rank"` for strongly correlated posteriors. If the chains freeze
+with a tiny step size on a model that PyMC samples fine, use `mass_matrix="draw"`.
 
-Models that need discrete variables, or a sampler other than NUTS, are not supported.
+**`mojo-nuts not found`.** The sampler is not built: run `pixi run build-sampler`.
 
-## Next
+**`mojo compiler not found`.** Mojo is not on PyPI: install it from the
+`https://conda.modular.com/max` conda channel (`pixi add mojo`).
 
-- [Results](results.md): how well it matches PyMC and how fast it is.
-- [Compiling models](guide/compiling.md): what happens inside `sample`, and how to use the
-  compiled model without Python.
-- [Limitations and roadmap](limitations.md): what does not work yet.
+**Results differ from SciPy by about 1e-9, but not from PyMC.** PyTensor stores Python
+floats such as the `5.0` in `pm.Normal("mu", 0, 5.0)` as float32. Write `np.float64(5.0)`
+when you need exact constants.
