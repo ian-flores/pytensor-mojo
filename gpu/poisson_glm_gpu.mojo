@@ -143,3 +143,45 @@ def pglm_free(handle: Int) abi("C"):
     st[].part.unsafe_free()
     st.unsafe_deinit_pointee()
     st.unsafe_free()
+
+
+# ---- the sampler ABI (sampler/src/lib.rs): mojo-nuts can sample this library directly.
+#   pglm_dim(data), pglm_gpu_init(data) -> handle, pglm_logp_grad(handle, x, grad, logp),
+#   pglm_gpu_free(handle). data: float64 [n, X (n x K, row-major), y (n)].
+@export
+def pglm_dim(data: Pointer[Float64, MutAnyOrigin]) abi("C") -> Int32:
+    return Int32(K + 1)
+
+
+@export
+def pglm_gpu_init(data: Pointer[Float64, MutAnyOrigin]) abi("C") -> Int:
+    var n = Int(data[unsafe_offset=0])
+    var x = unsafe_alloc[Float32](n * K)
+    var y = unsafe_alloc[Float32](n)
+    for i in range(n * K):
+        x[unsafe_offset=i] = Float32(data[unsafe_offset=1 + i])
+    for i in range(n):
+        y[unsafe_offset=i] = Float32(data[unsafe_offset=1 + n * K + i])
+    var handle = pglm_init(
+        Int32(n),
+        Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(x)),
+        Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(y)),
+    )
+    x.unsafe_free()
+    y.unsafe_free()
+    return handle
+
+
+@export
+def pglm_logp_grad(
+    handle: Pointer[Float64, MutAnyOrigin],
+    x: Pointer[Float64, MutAnyOrigin],
+    grad: Pointer[Float64, MutAnyOrigin],
+    logp: Pointer[Float64, MutAnyOrigin],
+) abi("C") -> Int32:
+    return pglm_eval(Int(handle), x, grad, logp)
+
+
+@export
+def pglm_gpu_free(handle: Int) abi("C"):
+    pglm_free(handle)
