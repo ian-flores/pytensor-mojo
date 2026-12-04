@@ -148,11 +148,11 @@ def test_missing_ops_reports_unsupported_scan_variants():
     assert "Scan[n_steps from a computed value]" in gaps([s], cs[-1])
     with pytest.raises(NotImplementedError, match="unsupported"):
         pytensor.function([s], cs[-1], mode=MOJO_ND)
-    # while-loops stop on a data-dependent step: their output length is not known before the call
+    # while-loops are supported: nothing reported
     x0 = pt.dscalar("x0")
     ws = pytensor.scan(lambda acc: (acc * 2.0, until(acc > 100.0)),
                        outputs_info=[x0], n_steps=50, return_updates=False)
-    assert "Scan[while]" in gaps([x0], ws[-1])
+    assert gaps([x0], ws[-1]) == [] and gaps([x0], ws) == []
     # supported run-time lengths report nothing
     k = pt.lscalar("k")
     ok = pytensor.scan(lambda acc: acc * 2.0, outputs_info=[pt.constant(f64(1))], n_steps=k, return_updates=False)
@@ -229,3 +229,127 @@ def test_latent_ar_issue_example_compiles():
     assert rc == 0 and dim == 11
     np.testing.assert_allclose(lp, m.compile_logp()({"x": q}), rtol=1e-10)
     np.testing.assert_allclose(g, m.compile_dlogp()({"x": q}), rtol=1e-10, atol=1e-12)
+
+
+# ------------------------------------------------------------------ while-loops (#26)
+def test_while_loop_truncated_length_value():
+    """until(): the trace is cut to the steps done; never stopping keeps all n_steps rows."""
+    from pytensor.scan.utils import until
+    x0 = pt.dscalar("x0")
+    ws = pytensor.scan(lambda acc: (acc * 2.0, until(acc > 100.0)),
+                       outputs_info=[x0], n_steps=50, return_updates=False)
+    vals = [[1.0], [3.0], [99.0], [200.0], [-1.0], [0.0]]
+    # pad: a size that shrinks as the loop runs longer (its upper-bound guess is too small, so
+    # the caller retries with the size the kernel reports)
+    pad = pt.zeros(60 - ws.shape[0]) + 1.0
+    same_as_c_many([x0], [ws, ws[-1], ws.sum() * 2.0, ws.shape[0] * 1.0, pad], vals)
+    f = pytensor.function([x0], ws, mode=MOJO_ND)
+    assert f(1.0).shape == (8,) and f(-1.0).shape == (50,)
+
+
+def test_while_loop_sequence_nitsot_runtime_bound():
+    """A while-loop over a sequence with a nit-sot output and a run-time n_steps (shape of x)."""
+    from pytensor.scan.utils import until
+    x = pt.dvector("x")
+    thr = pt.dscalar("thr")
+
+    def step(xi, acc, thr):
+        new = acc + xi
+        return (new, xi * new), until(new > thr)
+
+    (cs, prod), _ = pytensor.scan(step, sequences=[x], outputs_info=[pt.constant(f64(0)), None],
+                                  non_sequences=[thr])
+    outs = [cs, prod, cs[-1] + prod.sum(), pt.exp(cs) * 2.0]
+    xs = np.abs(rng.normal(size=30)) + 0.1
+    same_as_c_many([x, thr], outs, [[xs, t] for t in (0.05, 1.0, 5.0, 1e9)] + [[xs[:3], 0.5]])
+
+
+def test_while_loop_gradient_matches_pytensor():
+    """PyTensor differentiates while-loops (pads the sequence gradient with zeros): same values."""
+    from pytensor.scan.utils import until
+    x = pt.dvector("x", shape=(20,))
+    a = pt.dscalar("a")
+
+    def step(xi, acc, a):
+        new = a * acc + xi
+        return new, until(new > 3.0)
+
+    cs = pytensor.scan(step, sequences=[x], outputs_info=[pt.constant(f64(0.1))], non_sequences=[a],
+                       return_updates=False)
+    cost = (cs ** 2).sum() + cs[-1]
+    gx, ga = pytensor.grad(cost, [x, a])
+    xs = np.abs(rng.normal(size=20)) * 0.4
+    same_as_c_many([x, a], [cs, cost, gx, ga], [[xs, 0.9], [xs, 1.3], [xs * 0.01, 0.5]])
+
+
+def _untraced_scan(state, seq, as_while=False, n_steps=None):
+    """A Scan whose state is an untraced sit-sot (PyTensor builds these from 1-slot sit-sots
+    when ``scan__allow_output_prealloc`` is off); built directly so the flag is not needed."""
+    from pytensor.scan.op import Scan, ScanInfo
+    xi = seq.type.clone(shape=seq.type.shape[1:])()
+    s = state.type()
+    new = 0.5 * s + xi * pt.ones_like(s)
+    outs = [new] + ([new.sum() > 4.0] if as_while else [])
+    info = ScanInfo(n_seqs=1, mit_mot_in_slices=(), mit_mot_out_slices=(), mit_sot_in_slices=(),
+                    sit_sot_in_slices=(), n_nit_sot=0, n_untraced_sit_sot=1, n_non_seqs=0, as_while=as_while)
+    op = Scan([xi, s], outs, info)
+    return op(seq.shape[0] if n_steps is None else n_steps, seq, state)
+
+
+def test_untraced_sit_sot_value():
+    x = pt.dvector("x")
+    s0 = pt.dscalar("s0")
+    v0 = pt.dvector("v0", shape=(3,))
+    last = _untraced_scan(s0, x)
+    lastv = _untraced_scan(v0, x)
+    same_as_c_many([x, s0, v0], [last, lastv * 2.0, last + lastv.sum()],
+                   [[rng.normal(size=k), 0.3, rng.normal(size=3)] for k in (1, 4, 17)])
+    # PyTensor cannot differentiate through an untraced state (it raises while building the
+    # gradient graph, before any backend is involved), so neither can we
+    with pytest.raises((TypeError, ValueError), match="DisconnectedType|untraced"):
+        pytensor.grad(last, s0)
+
+
+def test_untraced_sit_sot_in_while_loop():
+    x = pt.dvector("x", shape=(12,))
+    v0 = pt.dvector("v0", shape=(2,))
+    lastv = _untraced_scan(v0, x, as_while=True)
+    xs = np.arange(12.0)
+    same_as_c_many([x, v0], [lastv, lastv.sum()], [[xs, np.zeros(2)], [xs * 0.01, np.ones(2)]])
+
+
+def test_untraced_sit_sot_from_pytensor_rewrite():
+    """With output preallocation off PyTensor itself turns 1-slot sit-sots into untraced
+    states (the config flag is fixed at import, so in a fresh interpreter)."""
+    import os, subprocess
+    code = (
+        "import numpy as np, pytensor, pytensor.tensor as pt\n"
+        "from pytensor.scan.op import Scan\n"
+        "from pytensor_mojo.ndlinker import MOJO_ND\n"
+        "x = pt.dvector('x')\n"
+        "cs = pytensor.scan(lambda xi, acc: 0.9 * acc + xi, sequences=[x], outputs_info=[pt.constant(np.float64(0))],"
+        " return_updates=False)\n"
+        "f = pytensor.function([x], cs[-1], mode=MOJO_ND)\n"
+        "g = pytensor.function([x], cs[-1])\n"
+        "scans = [n for n in g.maker.fgraph.apply_nodes if isinstance(n.op, Scan)]\n"
+        "assert scans and scans[0].op.info.n_untraced_sit_sot == 1, scans\n"
+        "v = np.random.default_rng(0).normal(size=9)\n"
+        "np.testing.assert_allclose(f(v), g(v), rtol=1e-12)\n"
+        "print('ok')\n")
+    flags = ",".join(f for f in (os.environ.get("PYTENSOR_FLAGS"), "scan__allow_output_prealloc=False") if f)
+    env = dict(os.environ, PYTENSOR_FLAGS=flags,
+               PYTHONPATH=str(ROOT) + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=str(ROOT))
+    assert r.returncode == 0 and "ok" in r.stdout, r.stderr[-3000:]
+
+
+def test_scan_inner_rewrite_skips_greedy_distributor():
+    """Scan bodies compiled for MojoND skip local_greedy_distributor (#26: it took most of the
+    compile time of the RK4 ODE gradient bodies); other linkers keep PyTensor's rewrite."""
+    from pytensor.link.vm import VMLinker
+    from pytensor.scan.rewriting.inner_graph import cvm_rewrite_scan_inner_graph, rewrite_scan_inner_graph
+    from pytensor_mojo.ndlinker import INNER_EXCLUDE, MojoNDLinker, _Capture
+    assert "local_greedy_distributor" in INNER_EXCLUDE
+    for lk in (MojoNDLinker, _Capture):
+        assert rewrite_scan_inner_graph.dispatch(lk) is not cvm_rewrite_scan_inner_graph
+    assert rewrite_scan_inner_graph.dispatch(VMLinker) is cvm_rewrite_scan_inner_graph

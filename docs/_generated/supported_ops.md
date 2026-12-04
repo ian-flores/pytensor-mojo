@@ -42,7 +42,7 @@
 | `OpFromGraph` | inlined when every inner op is supported (`ndcodegen_ext`) |
 | `PivotToPermutations` | row swaps to a permutation or its inverse (`ndcodegen_ext`) |
 | `SLogDet` | (sign, log |det|) from the LU, as NumPy; (0, -inf) when singular (`ndcodegen_ext`) |
-| `Scan` | n_steps static or read at run time from shapes / int64 inputs, float64 states: sequences, sit-sot, mit-sot, mit-mot (gradient scans), nit-sot, non-sequences; inner graph emitted as the loop body (`ndcodegen_scan`) |
+| `Scan` | n_steps static or read at run time from shapes / int64 inputs, float64 states: sequences, sit-sot, mit-sot, mit-mot (gradient scans), nit-sot, untraced sit-sot, non-sequences; while-loops (`until`) with outputs cut to the steps done; inner graph emitted as the loop body (`ndcodegen_scan`) |
 | `Solve` | assume_a gen / sym / her: LU with partial pivoting (sym reads one triangle); pos: Cholesky; 1 or 2-D `b`; NaN when singular / not positive definite, as PyTensor (`ndcodegen_ext`) |
 | `SolveTriangular` | forward / back substitution, lower or upper, unit diagonal, 1 or 2-D `b`; NaN on a zero pivot (`ndcodegen_ext`) |
 | `SortOp` | sort along one axis (axis=None flattens first), float64 or int input, NaN last; stable merge sort (`ndcodegen_ext`) |

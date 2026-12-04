@@ -47,9 +47,8 @@ SCAN = [
     "arma-arma11",
     "garch-garch11",
     "hmm_example-hmm_example",                   # also Split, CAReduce[OR], N-d Join
-]
-# ODE ports (fixed-step RK4 in a Scan): the unrolled gradient body takes minutes to compile
-SCAN_SLOW = [
+    # ODE ports (fixed-step RK4 in a Scan): about 8 s and 6 s to compile since #26 (was 38 s
+    # for one_comp, nearly all in PyTensor's local_greedy_distributor on the gradient body)
     "hudson_lynx_hare-lotka_volterra",
     "one_comp_mm_elim_abs-one_comp_mm_elim_abs",
 ]
@@ -71,8 +70,7 @@ def test_fast_subset_matches_pymc(name):
     assert chk["match"], chk
 
 
-@pytest.mark.parametrize("name", SCAN + [pytest.param(n, marks=pytest.mark.skipif(
-    not FULL, reason="slow compile; set PYTENSOR_MOJO_POSTERIORDB_FULL=1")) for n in SCAN_SLOW])
+@pytest.mark.parametrize("name", SCAN)
 def test_scan_posteriors_match_pymc(name):
     test_fast_subset_matches_pymc(name)
 
