@@ -94,6 +94,10 @@
 | `IsInf` | inline SIMD |
 | `IsNan` | inline SIMD |
 | `Ive` | vectorized Ive for constant integer orders -2..2 (order checked at compile time), via the I0e / I1e / I2e kernels (`mojo_math`) |
+| `J0` | vectorized J0: Taylor series below abs(x) = 1, five zeros factored out to 8, Hankel P, Q above (libm sin, cos per lane) (`mojo_bessel`) |
+| `J1` | vectorized J1: Taylor series below abs(x) = 1, five zeros factored out to 8, Hankel P, Q above (libm sin, cos per lane) (`mojo_bessel`) |
+| `Jv` | Jv for constant integer orders -50..50 (checked at compile time): the vectorized J0 / J1 kernels for orders 0, +-1, otherwise per lane: series, recurrences and a continued fraction (`mojo_bessel`) |
+| `Kve` | vectorized Kve for constant integer or half-integer orders -50..50 (checked at compile time): upward recurrence from K0e, K1e or the closed forms of orders 1/2, 3/2 (`mojo_bessel`) |
 | `LE` | inline SIMD |
 | `LT` | inline SIMD |
 | `Log` | vectorized fdlibm-style log (`mojo_math`, <= 1 ulp) |

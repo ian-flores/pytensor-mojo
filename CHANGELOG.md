@@ -60,6 +60,18 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   `np.nonzero(mask)` before code generation, so the existing gather and scatter paths apply,
   gradients included. A mask computed from model variables (`x[x > 0]`) still raises, and
   `missing_ops()` now reports it as `AdvancedSubtensor[data-dependent bool mask]` (closes #24).
+- Bessel J and K functions (issue #19): `J0`, `J1` (vectorized; Taylor series, five zeros
+  factored out to |x| = 8, Hankel's P and Q above), `Jv` for a constant integer order in
+  -50..50 (per lane: series, recurrences and Cephes' continued fraction), and `Kve` for a
+  constant integer or half-integer order in -50..50 (vectorized; K0e, K1e kernels and the
+  upward recurrence), so `pt.kv` works too. Gradients with respect to x match PyTensor's;
+  with respect to the order they are undefined, as in PyTensor. Accuracy over 100k points per
+  function against 40-digit `Decimal` references (`bench/bessel_jk_accuracy.py`,
+  `bench/hiprec_bessel.py`): J0, J1 <= 6.0 ulp (relative next to the first two zeros, of the
+  envelope past x = 8), Jv 7.7 ulp at order -3 to 36.7 at order 50 (SciPy: 474), Kve 3.9 ulp
+  for orders 0 to 2 and 28.9 at order 49.5 (`docs/accuracy.md`). Non-integer orders of `Jv`,
+  other orders of `Kve` and `Ive`, and orders computed at run time are not planned;
+  `missing_ops` reports them.
 - Elementwise ops from issue #22: `tan`, `sinh`, `cosh`, `arcsin`, `arccos`, `arctan`,
   `arctan2`, `arcsinh`, `arccosh`, `arctanh` (libm per lane); `round` (half to even and half
   away from zero) and `trunc`; `%` and `//` with PyTensor's C-backend semantics (result takes

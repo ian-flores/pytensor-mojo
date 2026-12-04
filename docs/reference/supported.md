@@ -24,8 +24,9 @@ gallery notebook or test model):
 - **indexing with a boolean mask computed from model variables** (`x[x > 0]`); a mask built
   from data, such as `x[~np.isnan(data)]` in hand-written missing-data models, does work, as
   does PyMC's automatic imputation of `NaN`s in `observed=`;
-- Bessel J and K functions, `Ive` with a non-integer or non-constant order, `owens_t` and
-  `hyp2f1` (not planned for now), and eigen, SVD and QR decompositions (Cholesky, solves,
+- Bessel functions whose order is computed at run time or is not supported (`Ive` other than
+  an integer in -2..2, `Jv` other than an integer in -50..50, `Kve` other than an integer or
+  half-integer in -50..50; not planned), `owens_t` and `hyp2f1` (not planned for now), and eigen, SVD and QR decompositions (Cholesky, solves,
   inverses and determinants do work);
 - PyMC helpers built from `OpFromGraph` whose inside uses any of the above;
 - minibatching, variational inference, discrete variables and non-NUTS samplers: these are

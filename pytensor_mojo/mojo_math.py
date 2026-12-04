@@ -54,6 +54,9 @@ from ._bessel_cheb import BESSEL_G0_COEFS, BESSEL_G1_COEFS, BESSEL_T  # noqa: E4
 
 # Regularized incomplete gamma / beta kernels (issue #20).
 from . import mojo_incomplete as _incomplete  # noqa: E402
+# Bessel J0, J1, Jv, K0e, K1e, Kve kernels (issue #19).
+from . import mojo_bessel as _bessel_jk  # noqa: E402
+from .mojo_bessel import JV_MAX_ORDER, KV_MAX_ORDER  # noqa: E402,F401  (order limits for ndcodegen)
 from fractions import Fraction as _Fraction  # noqa: E402
 from math import factorial as _factorial  # noqa: E402
 
@@ -1045,7 +1048,7 @@ def prelude() -> str:
             .replace("__ERFCX_A__", repr(ERFCX_A)).replace("__ERFCX_B__", repr(ERFCX_B))
             .replace("__ERFCX_MID__", repr(ERFCX_MID)).replace("__ERFCX_C0_LO__", repr(ERFCX_C0_LO)).replace("__ERFCX_N__", str(len(ERFCX_COEFS)))
             .replace("__ERFCX_COEFS__", ", ".join(repr(float(c)) for c in ERFCX_COEFS))
-            + _bessel_src() + _incomplete.source())
+            + _bessel_src() + _incomplete.source() + _bessel_jk.source())
 
 
 # scalar-op name -> (SIMD implementation, libm per-lane fallback). Templates take (w, arg).
@@ -1055,6 +1058,7 @@ _SIMD = {"exp": "sexp[{w}]({a})", "log": "slog[{w}]({a})", "log1p": "slog1p[{w}]
          "erfcx": "serfcx[{w}]({a})",
          "i0e": "sive0[{w}]({a})", "i1e": "sive1[{w}]({a})",
          "i0": "sbi0[{w}]({a})", "i1": "sbi1[{w}]({a})",
+         "j0": "sj0[{w}]({a})", "j1": "sj1[{w}]({a})",
          "trigamma": "strigamma[{w}]({a})", "erfinv": "serfinv[{w}]({a})", "erfcinv": "serfcinv[{w}]({a})"}
 _LIBM = {"exp": "vexp[{w}]({a})", "log": 'vlibm1["log", {w}]({a})', "log1p": 'vlibm1["log1p", {w}]({a})',
          "expm1": 'vlibm1["expm1", {w}]({a})', "gammaln": "vlgamma[{w}]({a})",
@@ -1063,6 +1067,7 @@ _LIBM = {"exp": "vexp[{w}]({a})", "log": 'vlibm1["log", {w}]({a})', "log1p": 'vl
          # no libm Bessel I: the vectorized kernels serve both modes
          "i0e": "sive0[{w}]({a})", "i1e": "sive1[{w}]({a})",
          "i0": "sbi0[{w}]({a})", "i1": "sbi1[{w}]({a})",
+         "j0": "sj0[{w}]({a})", "j1": "sj1[{w}]({a})",
          "trigamma": "strigamma[{w}]({a})", "erfinv": "serfinv[{w}]({a})", "erfcinv": "serfcinv[{w}]({a})"}
 
 
