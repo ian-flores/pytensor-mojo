@@ -1,9 +1,18 @@
 name: tests
 
+# macOS minutes are billed at 10x on a private repository and this job takes 20-45
+# minutes, so it does not run on pull requests. Run `pixi run test-rust && pixi run test`
+# locally before merging. It runs once per push to main (rapid merges collapse into one
+# run through the concurrency group), skips docs-only changes, and can be started by hand
+# on any branch: gh workflow run tests --ref <branch>
 on:
   push:
     branches: [main]
-  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - "mkdocs.yml"
+      - ".github/workflows/docs.yml"
   workflow_dispatch:
 
 permissions:
@@ -18,7 +27,7 @@ jobs:
     # Mojo 1.2 targets macOS on Apple Silicon only and needs Xcode / CLT 16+,
     # which is the default toolchain on the macos-15 arm64 image.
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
 
@@ -33,7 +42,7 @@ jobs:
         with:
           pixi-version: v0.85.0
           cache: true
-          cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          cache-write: ${{ github.ref == 'refs/heads/main' }}
           locked: true
 
       # Pinned so a new stable clippy lint cannot turn unrelated PRs red; bump on purpose.
