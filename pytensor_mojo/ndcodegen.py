@@ -39,6 +39,7 @@ import importlib  # noqa: F401
 import math
 import os
 import pathlib
+import re
 import subprocess
 from dataclasses import dataclass, field
 
@@ -115,23 +116,27 @@ def _is_ib0(v):
 def _int_sop(sop, args):
     """Outputs of scalar op ``sop`` on Int expressions ``args``, as Int expressions, or None."""
     if isinstance(sop, ps.Composite):
+        # per output: an Int expression, or None for outputs that are not integer arithmetic
+        # (a fused Composite can mix an int size with a float cast of it)
         env = dict(zip(sop.fgraph.inputs, args))
         for n in sop.fgraph.toposort():
             a = []
             for x in n.inputs:
-                if x in env:
+                if env.get(x) is not None:
                     a.append(env[x])
                 elif isinstance(x, Constant) and _is_int0(x):
                     a.append(str(int(x.data)))
                 elif isinstance(x, Constant) and _is_ib0(x):
                     a.append("True" if x.data else "False")
                 else:
-                    return None
-            r = _int_sop(n.op, a)
+                    a = None
+                    break
+            r = None if a is None else _int_sop(n.op, a)
             if r is None or not all(_is_ib0(o) for o in n.outputs):
-                return None
+                r = [None] * len(n.outputs)
             env.update(zip(n.outputs, r))
-        return [env[o] for o in sop.fgraph.outputs]
+        out = [env.get(o) for o in sop.fgraph.outputs]
+        return None if all(e is None for e in out) else out
     if isinstance(sop, ps.Add):
         return ["(" + " + ".join(args) + ")"]
     if isinstance(sop, ps.Mul):
@@ -790,6 +795,13 @@ class Codegen:
         self.output_shape_exprs = []
         self.ind = 1
         self._regions = {}        # id(fgraph) -> {node: IfElse region} (ndcodegen_ifelse)
+        # Run-time Ints set mid-function (a while-loop's step count and output lengths): name ->
+        # an upper bound in input names. Declared at the top (``hoisted``); buffers whose size
+        # reads one are heap-allocated where they are needed instead of in the arena.
+        self.dyn_ints = {}
+        self.hoisted = []
+        self.dyn_bufs = []
+        self.dyn_out = []         # (output index, shp slot) of outputs whose shape is only known at run time
 
     def regions_of(self, fg):
         r = self._regions.get(id(fg))
@@ -805,15 +817,45 @@ class Codegen:
     def emit(self, s):
         self.lines.append("    " * self.ind + s)
 
+    def dyn_int(self, prefix, bound):
+        """Declare a run-time Int (hoisted, initially 0) bounded above by ``bound``."""
+        nm = self.fresh(prefix)
+        self.hoisted.append(f"var {nm} = 0")
+        self.dyn_ints[nm] = self.dyn_bound(bound)
+        return nm
+
+    def refs_dyn(self, expr):
+        return bool(self.dyn_ints) and any(re.search(rf"\b{n}\b", str(expr)) for n in self.dyn_ints)
+
+    def dyn_bound(self, expr):
+        """``expr`` with every run-time Int replaced by its bound (input names only)."""
+        expr = str(expr)
+        for n, b in self.dyn_ints.items():
+            expr = re.sub(rf"\b{n}\b", f"({b})", expr)
+        return expr
+
     def alloc(self, dtype, shape):
         """Carve a float64 workspace buffer out of one per-call arena (allocated at the top).
 
-        All shape expressions only reference input shape variables, which are defined
+        Shape expressions normally only reference input shape variables, which are defined
         before the arena, so every size can be hoisted. Sizes are rounded up to 8 elements.
+        A size that reads a run-time Int set by a while-loop is allocated on the heap at this
+        point instead (grown when needed, freed at the end of the call).
         """
         if dtype != "float64":
             raise NotImplementedError("non-float64 workspace")
         p = self.fresh("w")
+        if any(self.refs_dyn(d) for d in shape):
+            h = self.fresh("heap")
+            self.hoisted += [f"var {h} = unsafe_alloc[Float64](8)", f"var {h}_cap = 8"]
+            self.dyn_bufs.append(h)
+            need = f"((max({_prod(shape)}, 1) + 7) // 8 * 8)"
+            self.emit(f"if {h}_cap < {need}:")
+            self.emit(f"    {h}.unsafe_free()")
+            self.emit(f"    {h} = unsafe_alloc[Float64]({need})")
+            self.emit(f"    {h}_cap = {need}")
+            self.emit(f"var {p} = {h}")
+            return p
         off = " + ".join(self.arena_sizes) if self.arena_sizes else "0"
         self.emit(f"var {p} = arena.unsafe_offset({off})")
         size = f"((max({_prod(shape)}, 1) + 7) // 8 * 8)"
@@ -1042,8 +1084,26 @@ class Codegen:
             ob = f"o{j}"
             self.emit(f"var {ob} = {fn}(tab, {k})")
             shape = self.shape_of(o)
-            self.output_shape_exprs.append(shape)
+            if not any(self.refs_dyn(d) for d in shape):
+                self.output_shape_exprs.append(shape)
+                self.copy_into(Buf(ob, "float64", shape, self.c_strides(shape)), val, shape)
+                continue
+            # shape known only after a while-loop: the caller passes the buffer's capacity in
+            # shp[slot]; the kernel reports the shape in shp[slot + 1 ..] and writes the output
+            # only when it fits (status 3 otherwise, and the caller retries with a bigger buffer)
+            slot = sidx + sum(1 + len(self.output_shape_exprs[jj]) for jj, _ in self.dyn_out)
+            self.dyn_out.append((j, slot))
+            self.output_shape_exprs.append([self.dyn_bound(d) for d in shape])
+            for d, e in enumerate(shape):
+                self.emit(f"shp[unsafe_offset={slot + 1 + d}] = Int64({e})")
+            self.emit(f"if Int(shp[unsafe_offset={slot}]) < {_prod(shape)}:")
+            self.emit("    status = Int32(3)")
+            self.emit("else:")
+            self.ind += 1
             self.copy_into(Buf(ob, "float64", shape, self.c_strides(shape)), val, shape)
+            self.ind -= 1
+        for h in self.dyn_bufs:
+            self.emit(f"{h}.unsafe_free()")
         total = " + ".join(self.arena_sizes) if self.arena_sizes else "8"
         try:
             static_total = int(eval(total, {"max": max}))  # noqa: S307  (only literals)
@@ -1058,6 +1118,7 @@ class Codegen:
         else:
             self.lines.insert(arena_at, "    " + f"var arena = unsafe_alloc[Float64]({total})")
             self.emit("arena.unsafe_free()")
+        self.lines[arena_at:arena_at] = ["    " + h for h in self.hoisted]
         self.emit("return status")
         return "\n".join(self.lines) + "\n"
 
@@ -2271,6 +2332,8 @@ def {name}_run(tab: Pointer[Int64, MutAnyOrigin], shp: Pointer[Int64, MutAnyOrig
     if flat_input_dim is not None:
         # sampler ABI: one flat 1-D input x of static length, outputs (scalar logp, grad vector)
         assert nin == 1 and nout == 2
+        if cg.dyn_out:
+            raise NotImplementedError("MojoND: sampler outputs with a run-time (while-loop) shape")
         src += f"""
 
 @export
@@ -2316,7 +2379,7 @@ def {name}_logp_grad(
             raise RuntimeError(f"mojo build failed for {srcf}:\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}")
     consts = [(c, cg.const_order.get(c, "C"), cg.const_dtype[c]) for c in cg.consts]
     info = dict(consts=consts, out_shapes=cg.output_shape_exprs, in_shape_names=cg.input_shape_names,
-                in_int_names=cg.input_int_names,
+                in_int_names=cg.input_int_names, dyn_out=cg.dyn_out,
                 source=src, src_path=srcf)
     return so, info
 

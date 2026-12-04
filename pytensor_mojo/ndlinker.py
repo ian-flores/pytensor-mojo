@@ -53,16 +53,29 @@ class _Runner:
             iv = self.info["in_int_names"][k]
             if iv is not None:
                 env[iv] = int(a.reshape(-1)[0])
-        outs = []
-        for e in self.info["out_shapes"]:
-            shape = tuple(int(eval(s, {"max": max, "min": min, "Int": int}, env)) for s in e)  # noqa: S307
-            outs.append(np.empty(shape, dtype=np.float64))
-        bufs = arrs + self.consts + outs
-        tab = np.array([b.ctypes.data for b in bufs], dtype=np.int64)
-        shp = np.array(shp + [0], dtype=np.int64)
-        rc = self.fn(tab.ctypes.data, shp.ctypes.data)
+        shapes = [tuple(max(int(eval(s, {"max": max, "min": min, "Int": int}, env)), 0)  # noqa: S307
+                        for s in e) for e in self.info["out_shapes"]]
+        dyn = dict(self.info.get("dyn_out", []))   # output index -> shp slot (while-loop shapes)
+        shp = shp + [0] * sum(1 + len(shapes[j]) for j in dyn)
+        for _ in range(2):
+            # dynamic outputs: a flat buffer of a guessed capacity; the kernel reports the
+            # real shape and returns status 3 when it does not fit (then retry once, exact)
+            outs = [np.empty(int(np.prod(sh)) if j in dyn else sh, dtype=np.float64)
+                    for j, sh in enumerate(shapes)]
+            shp_a = np.array(shp + [0], dtype=np.int64)
+            for j, slot in dyn.items():
+                shp_a[slot] = outs[j].size
+            bufs = arrs + self.consts + outs
+            tab = np.array([b.ctypes.data for b in bufs], dtype=np.int64)
+            rc = self.fn(tab.ctypes.data, shp_a.ctypes.data)
+            for j, slot in dyn.items():
+                shapes[j] = tuple(int(v) for v in shp_a[slot + 1:slot + 1 + len(shapes[j])])
+            if rc != 3 or not dyn:
+                break
         if rc != 0:
             raise ValueError(f"MojoND kernel returned status {rc} (parameter check failed)")
+        for j in dyn:
+            outs[j] = outs[j][:int(np.prod(shapes[j]))].reshape(shapes[j])
         return [o if o.ndim else np.array(o[()]) for o in outs]
 
 
@@ -158,6 +171,25 @@ def flat_logp_grad(model):
     return q, outs[0], g, dim
 
 
+# Scan inner graphs are rewritten with the compiling mode's optimizer (PyTensor's
+# ``scan_inner_graph`` pass, ``cvm_rewrite_scan_inner_graph`` for any PerformLinker). For our
+# linkers that pass skips ``local_greedy_distributor``: on large unrolled bodies (the RK4
+# gradient scans of the posteriordb ODE ports) it took most of the compile time (33 s of 38 s
+# for one_comp_mm_elim_abs) for a body that is otherwise the same up to the order of a few
+# multiplications. Outer graphs keep the full fast_run rewrites. See #26.
+INNER_EXCLUDE = ("local_greedy_distributor",)
+
+
+def _register_scan_inner_rewrite(*linkers):
+    from pytensor.scan.rewriting.inner_graph import cvm_rewrite_scan_inner_graph, rewrite_scan_inner_graph
+
+    def rewrite(linker, op, node, inner, *, mode):
+        return cvm_rewrite_scan_inner_graph(linker, op, node, inner, mode=mode.excluding(*INNER_EXCLUDE))
+
+    for lk in linkers:
+        rewrite_scan_inner_graph.register(lk)(rewrite)
+
+
 class _Capture(JITLinker):
     """Linker that only records the optimized FunctionGraph (pytensor clones linkers)."""
     required_rewrites = MojoNDLinker.required_rewrites
@@ -173,6 +205,9 @@ class _Capture(JITLinker):
 
     def create_thunk_inputs(self, storage_map):
         return [storage_map[n] for n in self.fgraph.inputs]
+
+
+_register_scan_inner_rewrite(MojoNDLinker, _Capture)
 
 
 def compile_model_capi(model, name):

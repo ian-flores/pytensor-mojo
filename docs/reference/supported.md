@@ -14,7 +14,8 @@ gallery notebook or test model):
 - censored and truncated regressions;
 - mixtures, including Gaussian, Dirichlet-process and Dirichlet-multinomial;
 - multivariate normals, LKJ correlation priors, exact and HSGP Gaussian processes;
-- time series and ODEs written with `pytensor.scan` over a fixed number of steps;
+- time series and ODEs written with `pytensor.scan`, over a fixed number of steps, a number
+  read at run time from shapes or integer inputs, or until a condition holds (`until`);
 - order statistics and ranks with `pt.sort` / `pt.argsort`, including their gradient;
 - hand-written missing-data models that index with a mask built from data
   (`x[~np.isnan(data)]`, `pt.set_subtensor(x[mask], values)`).

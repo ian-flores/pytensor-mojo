@@ -14,11 +14,20 @@ Semantics follow ``pytensor.scan.op.Scan.perform``:
 * after the loop, non-mit-mot buffers used as a ring (``store < n_steps - min_tap``) are rotated
   into chronological order, otherwise the unwritten tail is zeroed.
 
-Supported: float64 states, sequences, mit-mot (gradient scans), mit-sot, sit-sot, nit-sot
-(static inner shape), non-sequences. ``n_steps`` and buffer lengths are literals or Int
-expressions of input shapes and int64 inputs (``ndcodegen.int_expr``), read at run time. Not
-supported (raise, and reported by ``missing_ops``): while-loops, ``n_steps`` computed from
-float data, untraced sit-sot, non-float64 states.
+* untraced sit-sot states (only the last value kept) live in one buffer, initialised from the
+  outer input and overwritten with the inner output after every step;
+* while-loops (``until``): the loop breaks after the step whose condition is true; the number
+  of steps done is a run-time Int, and outputs whose buffer was not used as a ring are cut to
+  ``store - (n_steps - steps_done)`` rows, like ``Scan.perform``. Their lengths are run-time
+  Ints too (``Codegen.dyn_int``): later buffers sized from them are heap-allocated, and graph
+  outputs report their shape back to the caller.
+
+Supported: float64 states, sequences, mit-mot (gradient scans), mit-sot, sit-sot, untraced
+sit-sot, nit-sot (static inner shape), non-sequences, while-loops. ``n_steps`` and buffer
+lengths are literals or Int expressions of input shapes and int64 inputs
+(``ndcodegen.int_expr``), read at run time. Not supported (raise, and reported by
+``missing_ops``): ``n_steps`` computed from float data, non-float64 states (e.g. random
+generators carried as untraced states).
 """
 from __future__ import annotations
 
@@ -32,7 +41,8 @@ __all__ = ["claims", "emit", "missing", "inner_graphs", "scan_reasons", "TENSOR_
 
 TENSOR_NOTES = {
     "Scan": "n_steps static or read at run time from shapes / int64 inputs, float64 states: sequences, sit-sot, mit-sot, mit-mot (gradient scans), nit-sot, "
-            "non-sequences; inner graph emitted as the loop body (`ndcodegen_scan`)",
+            "untraced sit-sot, non-sequences; while-loops (`until`) with outputs cut to the steps done; "
+            "inner graph emitted as the loop body (`ndcodegen_scan`)",
     "Split": "constant split sizes, as views along the axis (`ndcodegen_scan`)",
     "CAReduce[OR]": "any() over all axes (`ndcodegen_scan`)",
 }
@@ -65,8 +75,6 @@ def scan_reasons(node) -> list[str]:
     """Why this Scan cannot be emitted (empty list when supported)."""
     info = node.op.info
     r = []
-    if info.as_while:
-        r.append("Scan[while]")
     if not isinstance(node.inputs[0], Constant) and not _nd().int_expr_ok(node.inputs[0]):
         r.append("Scan[n_steps from a computed value]")
     for o in node.op.fgraph.outputs[info.n_mit_mot_outs + info.n_mit_sot + info.n_sit_sot:
@@ -76,11 +84,13 @@ def scan_reasons(node) -> list[str]:
         if o.type.dtype != "float64":
             r.append(f"Scan[{o.type.dtype} nit_sot]")
     n_tap0 = info.n_mit_mot + info.n_mit_sot + info.n_sit_sot
-    for x in node.inputs[1 + info.n_seqs + n_tap0:1 + info.n_seqs + n_tap0 + info.n_nit_sot]:
+    n_un = info.n_untraced_sit_sot
+    for x in node.inputs[1 + info.n_seqs + n_tap0 + n_un:1 + info.n_seqs + n_tap0 + n_un + info.n_nit_sot]:
         if not isinstance(x, Constant) and not _nd().int_expr_ok(x):
             r.append("Scan[nit_sot length from a computed value]")
-    if info.n_untraced_sit_sot:
-        r.append("Scan[untraced_sit_sot]")
+    for x in node.inputs[1 + info.n_seqs + n_tap0:1 + info.n_seqs + n_tap0 + n_un]:
+        if getattr(x.type, "dtype", None) != "float64":
+            r.append(f"Scan[untraced {x.type} state]")
     n_tap = info.n_mit_mot + info.n_mit_sot + info.n_sit_sot
     for x in node.inputs[1 + info.n_seqs: 1 + info.n_seqs + n_tap]:
         if x.type.dtype != "float64":
@@ -143,13 +153,16 @@ def _scan(cg, node):
     n_tap = info.n_mit_mot + info.n_mit_sot + info.n_sit_sot
     outer_seqs = node.inputs[1:1 + info.n_seqs]
     outer_taps = node.inputs[1 + info.n_seqs:1 + info.n_seqs + n_tap]
-    outer_nit = node.inputs[1 + info.n_seqs + n_tap:1 + info.n_seqs + n_tap + info.n_nit_sot]
+    n_un = info.n_untraced_sit_sot
+    outer_un = node.inputs[1 + info.n_seqs + n_tap:1 + info.n_seqs + n_tap + n_un]
+    outer_nit = node.inputs[1 + info.n_seqs + n_tap + n_un:1 + info.n_seqs + n_tap + n_un + info.n_nit_sot]
     outer_non = node.inputs[len(node.inputs) - info.n_non_seqs:] if info.n_non_seqs else []
     tap_slices = list(info.mit_mot_in_slices) + list(info.mit_sot_in_slices) + list(info.sit_sot_in_slices)
     mintaps = [min(t) for t in tap_slices]
 
     cg.emit(f"# scan '{op.name}': {n_steps} steps, {info.n_seqs} seqs, {info.n_mit_mot} mit-mot, "
-            f"{info.n_mit_sot} mit-sot, {info.n_sit_sot} sit-sot, {info.n_non_seqs} non-seqs")
+            f"{info.n_mit_sot} mit-sot, {info.n_sit_sot} sit-sot, {n_un} untraced, {info.n_non_seqs} non-seqs"
+            + (", while-loop" if info.as_while else ""))
     # output buffers, initialised from the outer tap inputs
     bufs = []
     for x in outer_taps:
@@ -168,6 +181,18 @@ def _scan(cg, node):
         bufs.append(nd.Buf(ptr, "float64", shape, cg.c_strides(shape)))
         mintaps.append(0)
     stores = [b.shape[0] for b in bufs]
+    # untraced sit-sot: one state buffer each, a copy of the outer input
+    ubufs = []
+    for x in outer_un:
+        shape = cg.shape_of(x)
+        ptr = cg.alloc("float64", shape)
+        b = nd.Buf(ptr, "float64", shape, cg.c_strides(shape))
+        cg.copy_into(b, cg.vals[x], shape)
+        ubufs.append(b)
+    done = None
+    if info.as_while:
+        done = cg.dyn_int("nstep", n_steps)     # steps actually run
+        cg.emit(f"{done} = 0")
     pos = []
     for b, m, st in zip(bufs, mintaps, stores):
         p = cg.fresh("pos")
@@ -187,6 +212,14 @@ def _scan(cg, node):
         for t in taps:
             cg.vals[ins[k]] = _slot(cg, bufs[j], _mod(f"{pos[j]} + {t}", stores[j]))
             k += 1
+    for b in ubufs:
+        if b.ndim == 0:
+            sv = cg.fresh("s")
+            cg.emit(f"var {sv} = {b.ptr}[unsafe_offset=0]")
+            cg.vals[ins[k]] = nd.Scal(sv, "float64")
+        else:
+            cg.vals[ins[k]] = b
+        k += 1
     for x in outer_non:
         cg.vals[ins[k]] = cg.vals[x]
         k += 1
@@ -200,7 +233,7 @@ def _scan(cg, node):
         if isinstance(cg.vals[o], nd.RowGather):    # lazy row gather as a step output
             cg.vals[o] = cg.materialize_rows(cg.vals[o])
     # snapshot outputs that are lazy views into a tap buffer before any write
-    tap_ptrs = {b.ptr for b in bufs}
+    tap_ptrs = {b.ptr for b in bufs + ubufs}
     vals = []
     for o in outs:
         v = cg.vals[o]
@@ -220,14 +253,46 @@ def _scan(cg, node):
     for j in range(info.n_mit_mot, n_tap + info.n_nit_sot):
         _write(cg, bufs[j], pos[j], vals[oi], outs[oi])
         oi += 1
+    for b in ubufs:
+        if b.ndim == 0:
+            cg.emit(f"{b.ptr}[unsafe_offset=0] = {cg.scalar_of(vals[oi])}")
+        else:
+            cg.copy_into(b, vals[oi], list(b.shape))
+        oi += 1
     for p, st in zip(pos, stores):
         cg.emit(f"{p} = ({p} + 1) % ({st})")
+    if info.as_while:
+        # perform: the step's outputs are kept, then the loop stops when the condition holds
+        cv = vals[oi]
+        c = cg.scalar_of(cv)
+        cond = f"Bool({c})" if getattr(cv, "dtype", "") == "bool" else f"(({c}) != 0)"
+        cg.emit(f"{done} = {it} + 1")
+        cg.emit(f"if {cond}:")
+        cg.emit("    break")
     cg.ind -= 1
     # after the loop: ring buffers back to chronological order, or zero the unwritten tail
+    steps = done or n_steps
     for j in range(info.n_mit_mot, n_tap + info.n_nit_sot):
-        _finish(cg, bufs[j], pos[j], stores[j], _written(n_steps, mintaps[j]))
-    for j, o in enumerate(node.outputs):
-        cg.vals[o] = bufs[j]
+        _finish(cg, bufs[j], pos[j], stores[j], _written(steps, mintaps[j]))
+    for j, o in enumerate(node.outputs[:n_tap + info.n_nit_sot]):
+        b = bufs[j]
+        if info.as_while and j >= info.n_mit_mot:
+            # cut to the steps done when the buffer was not a ring (Scan.perform's ``[:-(n - i)]``)
+            ln = cg.dyn_int("len", stores[j])
+            wr = _written(done, mintaps[j])
+            cg.emit(f"{ln} = {stores[j]}")
+            cg.emit(f"if ({stores[j]}) > {wr} and {done} < {n_steps}:")
+            cg.emit(f"    {ln} = max(({stores[j]}) - (({n_steps}) - {done}), 0)")
+            b = nd.Buf(b.ptr, b.dtype, [ln] + list(b.shape[1:]), list(b.strides), b.offset)
+        cg.vals[o] = b
+    for o, b in zip(node.outputs[n_tap + info.n_nit_sot:], ubufs):
+        cg.vals[o] = b if b.ndim else _load0(cg, b)
+
+
+def _load0(cg, b):
+    s = cg.fresh("s")
+    cg.emit(f"var {s} = {b.ptr}[unsafe_offset=0]")
+    return _nd().Scal(s, "float64")
 
 
 def _written(n_steps, mintap):

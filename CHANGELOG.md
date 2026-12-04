@@ -117,6 +117,22 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 - `prod`: `CAReduce[Mul]` and `CAReduce[MulWithoutZeros]` (used in Prod's gradient).
 - posteriordb ports can set `init` (accel_gp uses `"uniform"`) and `ref_mismatch` (one_comp,
   whose RK4 port differs from Stan's model; its full-sweep test is an expected failure).
+- `Scan` while-loops and untraced sit-sot states (#26). A loop built with `until(cond)` breaks
+  after the step whose condition holds, and its outputs are cut to the steps done exactly as
+  `Scan.perform` does (ring buffers are rotated, not cut), so values and output shapes match
+  the C backend; PyTensor's gradients of while-loops (the reverse scan over the steps done,
+  zero-padded) compile and match too. Untraced sit-sot states (only the last value kept; PyTensor
+  makes them from one-slot sit-sots when `scan__allow_output_prealloc` is off) are float64
+  buffers overwritten every step; PyTensor cannot differentiate through them and neither can we.
+  The steps done and the cut lengths are run-time Ints: buffers sized from them are allocated
+  on the heap where needed (grown, reused across iterations, freed at the end of the call)
+  instead of in the arena, and a graph output with such a shape is written into a buffer the
+  caller sizes from an upper bound; the kernel reports the real shape, and returns status 3 if
+  the buffer is too small so that `pytensor.function` retries once with the reported size.
+  Fused `Composite`s mixing int size arithmetic with float outputs are now read as Int
+  expressions for their integer outputs. `missing_ops()` no longer reports `Scan[while]` or
+  `Scan[untraced_sit_sot]`; a non-float64 untraced state (a random generator) is reported as
+  `Scan[untraced <type> state]`.
 - `Scan` with a loop length known only at run time (#26): `n_steps` and buffer sizes may be
   any integer expression of input shapes and int64 scalar inputs (`x.shape[0]`, `n`,
   `min(1, n) + 1`), read when the kernel is called, and the gradient scans work the same way.
@@ -277,6 +293,17 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Changed
 
+- Faster compiles for large Scan bodies (#26). PyTensor rewrites every Scan inner graph with
+  the compiling mode's rewrites; for `MOJO_ND` (and `compile_model_capi`) that pass now skips
+  `local_greedy_distributor`, which took 33 s of the 38 s needed to compile the
+  one_comp_mm_elim_abs ODE port (an RK4 gradient body). Medians of 5 runs
+  (`bench/scan_compile_time.py`, results in `bench/scan_compile_time.json`): one_comp
+  37.9 s -> 6.2 s (PyTensor rewrites 33.4 s -> 2.6 s), lotka_volterra 7.9 s -> 8.3 s (unchanged
+  within noise: the rewrite was not its bottleneck). `mojo build` itself is 3-3.5 s for both.
+  logp and gradient values are bit-identical on the ports checked and the per-evaluation time
+  is unchanged (one_comp 24 vs 23 us, lotka 38 vs 40 us). Outer graphs keep every rewrite.
+  The two ODE ports now run in the default posteriordb test set instead of only with
+  `PYTENSOR_MOJO_POSTERIORDB_FULL=1`.
 - `PYTENSOR_MOJO_STDEXP` (added earlier in this cycle) is removed. Mojo's `std.math.exp` is
   inaccurate (8e-12), and the new vectorized `exp` is accurate and nearly as fast.
 - Integer data used in arithmetic and bool masks are packed as float64; index arrays stay
