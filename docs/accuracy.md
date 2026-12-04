@@ -115,6 +115,57 @@ by Newton's method on the `Decimal` erfc.
   `erfcinv` of subnormal arguments is inf in SciPy (here up to 27.21).
 </div>
 
+## Bessel J and K
+
+Added for issue #19: `J0`, `J1`, `Jv` (constant integer order, |n| <= 50) and `Kve`
+(exp(x) K_v(x), constant integer or half-integer order, |v| <= 50; `pt.kv` is built from it).
+100k points per function (`pixi run python bench/bessel_jk_accuracy.py`; raw data in
+`bench/bessel_jk_accuracy.json`) against 40-digit `Decimal` references in
+`bench/hiprec_bessel.py`: the Taylor series of J_n carried with enough extra digits for its
+cancellation, Hankel's asymptotic expansion where its smallest term is below 1e-48 (cos and
+sin reduced with 500 digits of pi, so x up to 1e300 is exact), the logarithmic series of K0 and
+K1 below x = 30 and the asymptotic series above, and for higher orders K's upward recurrence or
+the closed form of half-integer orders. SciPy's error on the same points is in the last column.
+
+**Error unit.** Kve is in ulp of the result. J oscillates: past its turning point (|x| > 8
+for J0 and J1, |x| > |n| for J_n) the kernels, like SciPy's, are accurate to a few ulp of the
+envelope sqrt(2 / (pi |x|)), not of J itself, whose relative error grows next to each zero.
+There the unit is ulp of max(|J|, sqrt(2 / (pi |x|))); elsewhere ulp of |J|. So the rows near
+the first two zeros of J0 and J1 are relative errors (SciPy's 1e16 ulp there is its relative
+error, about 1 ulp of the envelope).
+
+- **J0, J1** (`mojo_bessel`, vectorized): Taylor series in x^2/4 below |x| = 1; to |x| = 8 the
+  first five zeros are factored out, J0(x) = prod (x^2 - j^2) R0(x^2/64), each factor one FMA
+  against a double-double j^2, and R0, R1 fitted by `bench/fit_bessel_jk.py`; above 8,
+  Hankel's P and Q fitted in 8/x, with libm sin and cos per lane.
+- **Jv** (per lane, except orders 0 and +-1): the power series for |x| <= 2; upward
+  recurrence from J0, J1 for |x| >= |n|; in between the continued fraction for J_{n-1} / J_n
+  (length found by Lentz's method, then summed from the tail), backward recurrence and
+  normalization by J0 or J1 (Cephes `jn`). The recurrences lose accuracy in proportion to the
+  order, up to 37 ulp at |n| = 50 next to the turning point x = 50 (SciPy: 474 ulp).
+- **Kve** (vectorized): K0e and K1e by their logarithmic series (with the I0, I1 Taylor
+  kernels) below 1 and sqrt(x) exp(x) K_n(x) fitted in (x - 1)/3 on (1, 4] and in 4/x above;
+  higher orders by the upward recurrence K_{u+1} = K_{u-1} + (2u/x) K_u from K0, K1 or from
+  K_1/2 = sqrt(pi/2x) and K_3/2 = (1 + 1/x) K_1/2. All terms are positive, so the recurrence
+  is stable, but it rounds once per step: 29 ulp at order 49.5.
+- **Not planned**: `Jv` of non-integer order (Jv of half-integer order, the spherical Bessel
+  functions, would need its own kernels), `Kve` of orders that are neither integers nor
+  half-integers, `Ive` beyond the integers -2..2, and orders computed at run time. All are
+  reported by `missing_ops`.
+
+<div class="ds-spec" markdown>
+
+--8<-- "accuracy_bjk_spec.md"
+
+</div>
+
+<div class="ds-conditions" markdown>
+- **SciPy differs** where it overflows or gives up early: `kve(v, x)` is NaN above x = 2^30
+  (about 1.07e9) in SciPy (here sqrt(pi / 2x)), `kve(0, 1e-310)` is inf in SciPy (here 713.92), and
+  `jv(n, x)` for integer n >= 2 and x above about 1e15 is wrong in SciPy (its "1e16 ulp" rows).
+  `j0`, `j1` and `jv` at +-inf are 0 here and NaN in SciPy.
+</div>
+
 ## Incomplete gamma and beta
 
 Added for issue #20: `GammaInc` (P), `GammaIncC` (Q) and `BetaInc` (I_x(a, b)), the CDFs
@@ -183,6 +234,8 @@ cancels). SciPy's error on the same points is shown for comparison.
 | Negative arguments | 2e-13 relative | Condition number grows near the poles; grids stay at least 1e-3 from them |
 | I0e, I1e, I0, I1 (vectorized) | 4 ulp | Measured max 3.46 ulp over 200k points each |
 | Ive, order 2 | 5 ulp | Measured max 4.20 ulp; the I_2 Taylor series near x = 8 |
+| J0, J1 (vectorized) | 7 ulp | Measured max 6.0 ulp over 100k points each; past \|x\| = 8 in ulp of the envelope sqrt(2 / (pi x)) |
+| Jv, Kve | 6 to 45 ulp, by order | Grows with the order (recurrences): measured 7.7 (Jv order -3), 10.7 (order 10), 36.7 (order 50); Kve 3.9 (orders 0 to 2), 6.9 (7), 28.9 (49.5) |
 | trigamma, x > 0 (vectorized) | 3 ulp | Measured max 1.98 ulp; negative x: 2e-15 relative (measured 6.3e-16) |
 | polygamma, x > 0 | 8 ulp | Measured max 4.88 ulp (order 5); negative x: 1e-11 relative (cancellation at the zeros, measured 1.1e-12) |
 | gamma, exp2 (libm) | 4 ulp, 1 ulp | Measured max 3.39 ulp (gamma at negative x) and 0.51 ulp |
@@ -198,7 +251,9 @@ cancels). SciPy's error on the same points is shown for comparison.
 - **Gradients.** The gradients of gammaln, erf, erfc, expm1, log1mexp, sign and pow match the C
   backend at rtol 1e-12. The gradients of I0e, I0, I1, Ive (orders 0, 1), trigamma, polygamma,
   gamma, exp2, erfinv and erfcinv match PyTensor's Python (SciPy) implementations at rtol
-  1e-12 (`tests/test_special_fns.py`). PyTensor's C `TriGamma` is only about 1e-9 accurate
+  1e-12 (`tests/test_special_fns.py`); so do those of J0, J1, Jv and Kve (`tests/test_bessel_jk.py`,
+  J with atol 1e-13 as both sides are accurate only to the envelope past the first zeros). The
+  gradients with respect to the order are undefined in PyTensor, as here. PyTensor's C `TriGamma` is only about 1e-9 accurate
   (a short asymptotic series from x = 5), so the trigamma tests compare against SciPy.
 - **Incomplete gamma / beta gradients** (`tests/test_incomplete.py`) match PyTensor's Python
   backend (same `ScalarLoop` algorithms) at rtol 1e-12, except where PyTensor's own algorithm

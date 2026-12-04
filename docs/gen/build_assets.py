@@ -9,6 +9,7 @@ Writes into docs/_generated/:
   accuracy10_spec.md    vectorized psi/erf/erfc/erfcx accuracy (10M points each)
   kernels10_spec.md     kernel time before vs after vectorized psi/erf/erfc/erfcx
   accuracy_sf_spec.md   Bessel I, trigamma, polygamma, gamma, exp2, erfinv, erfcinv accuracy (200k points each)
+  accuracy_bjk_spec.md  Bessel J0, J1, Jv, Kve accuracy (100k points each)
   accuracy_inc_spec.md  incomplete gamma P, Q and beta I_x accuracy (40k points each)
   supported_ops.md      tensor and scalar op tables, read from ndcodegen's dispatch and op table
                         (and the extension ops in ndcodegen_ext)
@@ -167,6 +168,16 @@ def accuracy_sf_spec():
     return "\n".join(lines) + "\n"
 
 
+def accuracy_bjk_spec():
+    rows = json.loads((BENCH / "bessel_jk_accuracy.json").read_text())
+    lines = ["| Parameter | Conditions | n | Mean | Max | Unit | Within 1 ulp | SciPy max |",
+             "|---|---|---:|---:|---:|---|---:|---:|"]
+    for r in rows:
+        lines.append(f"| {r['func']} error | {r['set']} | {r['n']:,} | {r['mean_ulp']:.3f} | {r['max_ulp']:.3f} | ulp | "
+                     f"{100 * r['frac_le_1']:.2f}% | {r['scipy_max_ulp']:.3g} |")
+    return "\n".join(lines) + "\n"
+
+
 def accuracy_inc_spec():
     rows = json.loads((BENCH / "incomplete_accuracy.json").read_text())
     lines = ["| Parameter | Conditions | n | Mean | Max | Max, result >= 1e-20 | Unit | Max rel. error | SciPy max rel. error |",
@@ -251,6 +262,16 @@ def _impl_of(fn, arity):
                   ("serf", "fdlibm erf, pieces selected per lane")):
         if k + "[" in e:
             return f"vectorized {nm} (`mojo_math`)"
+    for k, nm in (("sjv[", "Jv for constant integer orders -50..50 (checked at compile time): the vectorized J0 / J1 "
+                           "kernels for orders 0, +-1, otherwise per lane: series, recurrences and a continued fraction"),
+                  ("skve[", "vectorized Kve for constant integer or half-integer orders -50..50 (checked at compile time): "
+                            "upward recurrence from K0e, K1e or the closed forms of orders 1/2, 3/2"),
+                  ("sj0[", "vectorized J0: Taylor series below abs(x) = 1, five zeros factored out to 8, Hankel P, Q above "
+                           "(libm sin, cos per lane)"),
+                  ("sj1[", "vectorized J1: Taylor series below abs(x) = 1, five zeros factored out to 8, Hankel P, Q above "
+                           "(libm sin, cos per lane)")):
+        if k in e:
+            return f"{nm} (`mojo_bessel`)"
     for k, nm in (("sive[", "Ive for constant integer orders -2..2 (order checked at compile time), via the I0e / I1e / I2e kernels"),
                   ("sive0", "I0e: Taylor series below abs(x) = 8, fitted polynomial in 8/x above (<= 3 ulp)"),
                   ("sive1", "I1e: Taylor series below abs(x) = 8, fitted polynomial in 8/x above (<= 3 ulp)"),
@@ -452,6 +473,7 @@ def build():
         "kernels10_spec.md": kernels10_spec(),
         "accuracy_sf_spec.md": accuracy_sf_spec(),
         "accuracy_inc_spec.md": accuracy_inc_spec(),
+        "accuracy_bjk_spec.md": accuracy_bjk_spec(),
         "supported_ops.md": supported_ops(),
         "distributions.md": distributions(),
         **posteriordb_tables(),

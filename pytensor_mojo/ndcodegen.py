@@ -365,15 +365,37 @@ def _order_ok(val):
     return val is not None and val == int(val) and abs(val) <= 2
 
 
-def ive_order_problem(node):
-    """Description of an unsupported Ive order in Elemwise ``node``, or None if all are fine.
+def _jv_order_ok(val):
+    return val is not None and val == int(val) and abs(val) <= mm.JV_MAX_ORDER
 
-    Ive(v, x) is emitted only for a compile-time constant integer order |v| <= 2 (I_-n = I_n).
-    Inside a Composite the order is either an inner constant or an outer input that is a constant.
+
+def _kve_order_ok(val):
+    return val is not None and 2 * val == int(2 * val) and abs(val) <= mm.KV_MAX_ORDER
+
+
+# Scalar ops whose first input (the order) must be a compile-time constant: op -> (check, reason).
+# The generated kernels read the order from lane 0 and run one branch for all lanes.
+_ORDER_OPS = {
+    psm.Ive: (_order_ok, "Ive[order not a constant integer in -2..2]"),
+    psm.Jv: (_jv_order_ok, f"Jv[order not a constant integer in -{mm.JV_MAX_ORDER}..{mm.JV_MAX_ORDER}]"),
+    psm.Kve: (_kve_order_ok, f"Kve[order not a constant integer or half-integer in "
+                             f"-{mm.KV_MAX_ORDER}..{mm.KV_MAX_ORDER}]"),
+}
+
+
+def ive_order_problem(node):
+    """Description of an unsupported Ive / Jv / Kve order in Elemwise ``node``, or None if all
+    are fine.
+
+    Ive(v, x) is emitted only for a compile-time constant integer order |v| <= 2 (I_-n = I_n),
+    Jv for a constant integer order and Kve for a constant integer or half-integer order (see
+    ``mojo_bessel``). Inside a Composite the order is either an inner constant or an outer input
+    that is a constant.
     """
     sop = getattr(node.op, "scalar_op", None)
-    if isinstance(sop, psm.Ive):
-        return None if _order_ok(_const_scalar(node.inputs[0])) else "Ive[order not a constant integer in -2..2]"
+    if type(sop) in _ORDER_OPS:
+        ok, why = _ORDER_OPS[type(sop)]
+        return None if ok(_const_scalar(node.inputs[0])) else why
     if not isinstance(sop, ps.Composite):
         return None
     outer = dict(zip(sop.fgraph.inputs, node.inputs))
@@ -381,13 +403,15 @@ def ive_order_problem(node):
         if isinstance(nd.op, ps.Composite):
             acc = set()
             _scalar_ops_of(nd.op, acc)
-            if psm.Ive in acc:
-                return "Ive[inside a nested Composite]"
-        if isinstance(nd.op, psm.Ive):
+            for cls in _ORDER_OPS:
+                if cls in acc:
+                    return f"{cls.__name__}[inside a nested Composite]"
+        if type(nd.op) in _ORDER_OPS:
+            ok, why = _ORDER_OPS[type(nd.op)]
             v = nd.inputs[0]
             val = float(v.data) if isinstance(v, ps.ScalarConstant) else _const_scalar(outer.get(v))
-            if not _order_ok(val):
-                return "Ive[order not a constant integer in -2..2]"
+            if not ok(val):
+                return why
     return None
 
 
@@ -440,6 +464,11 @@ def _sop_table(w):
         psm.I0: lambda a: mm.call("i0", w, a),
         psm.I1: lambda a: mm.call("i1", w, a),
         psm.Ive: lambda v, a: _ive(w, v, a),
+        # issue #19: Bessel J, K (mojo_bessel.py); orders checked by ive_order_problem
+        psm.J0: lambda a: mm.call("j0", w, a),
+        psm.J1: lambda a: mm.call("j1", w, a),
+        psm.Jv: lambda v, a: f"sjv[{w}]({v}, {a})",
+        psm.Kve: lambda v, a: f"skve[{w}]({v}, {a})",
         psm.TriGamma: lambda a: mm.call("trigamma", w, a),
         psm.PolyGamma: lambda n, a: f"vpolygamma[{w}]({n}, {a})",
         psm.Erfinv: lambda a: mm.call("erfinv", w, a),
