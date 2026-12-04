@@ -6,8 +6,8 @@
     [Will my model run?](reference/supported.md#will-my-model-run)), but not models that need
     boolean-mask indexing with a mask computed from model variables, eigen, SVD or QR
     decompositions, or discrete
-    variables. Its sampler is nutpie's, so it shares nutpie's weaknesses, plus one open case
-    where it fails to adapt and PyMC's own sampler does not. The table below is the detailed
+    variables. Its sampler is nutpie's, so it shares nutpie's weaknesses, except on flat
+    exponential tails, where a guard fixes nutpie's mass-matrix adaptation. The table below is the detailed
     list; the roadmap after it is what comes next. Every gap has a GitHub issue, collected in
     the [tracking issue #36](https://github.com/ian-flores/pytensor-mojo/issues/36).
 
@@ -15,7 +15,7 @@
 
 | Area | Limitation |
 |---|---|
-| Sampler | nuts-rs with nutpie's settings, diagonal or low-rank mass matrix; no dense mass matrix or normalizing-flow adaptation (not in nuts-rs 0.18.3 here), and the adaptation windows are fixed. The default (gradient-based) diagonal estimate fails on posteriors with flat exponential tails, such as the gallery's `survival_analysis` (R-hat 5.5; nutpie fails the same way); `mass_matrix="draw"` fixes it (R-hat 1.009) and the default is unchanged. See [#29](https://github.com/ian-flores/pytensor-mojo/issues/29). |
+| Sampler | nuts-rs with nutpie's settings, diagonal or low-rank mass matrix; no dense mass matrix or normalizing-flow adaptation (not in nuts-rs 0.18.3 here), and the adaptation windows are fixed. The default (gradient-based) diagonal estimate fails on posteriors with flat exponential tails, such as the gallery's `survival_analysis` (R-hat 5.5; nutpie fails the same way). A guard on by default detects the blow-up and switches the affected chains to the draw-variance estimate (R-hat 1.007); it is a heuristic outside nuts-rs (a threshold of 1e6 on an impossible variance ratio), fires on 2 of the gallery's 203 sampled calls, and other degenerate adaptations may still exist. See [#29](https://github.com/ian-flores/pytensor-mojo/issues/29). |
 | Platform | Built and tested only on macOS / Apple Silicon. Linux should be possible, but the build assumes `.dylib`. |
 | Shapes | Fused loops specialize on static dims, which PyMC models with constant data have. Runtime-shaped graphs use a generic path that does not fuse dots or scatters. |
 | Linear algebra | No BLAS. Mat-vecs are fused into data loops where possible. Unfused `Dot` uses SIMD dot or axpy loops (scalar only for strided layouts); axis reductions are scalar loops. Float64 only, unblocked O(N^3) loops meant for small-to-moderate N (tested to N = 100): `Cholesky`, `SolveTriangular`, general `Solve` (`assume_a` gen / sym / pos; LU with partial pivoting, or Cholesky for pos), `CholeskySolve`, `MatrixInverse`, `Det`, `SLogDet` and `LUFactor`, with the gradients PyTensor builds for them, and `Blockwise` batch dims of all of these (plus `BatchedDot`). Singular input follows PyTensor where it returns a value (solve: NaN, det: 0, slogdet: (0, -inf)); `inv` of an exactly singular matrix is NaN where NumPy raises. `assume_a="sym"` uses pivoted LU of the mirrored triangle where scipy uses Bunch-Kaufman (same answer to rounding). No eigen, SVD, QR or tridiagonal / banded solves. With badly conditioned covariances (GP jitter 1e-6 to 1e-10) logp agrees with PyMC only to about cond(K) * eps, as two LAPACKs would. |
@@ -55,9 +55,10 @@
    check gave about 1e-7 typical error, so the GPU suits massively parallel chains rather than
    single-chain NUTS.
 6. **PyMC example gallery benchmark, correctness done.** All 151 notebooks classified, and
-   183 of 199 sampler calls reproduce PyMC's posterior
+   184 of 199 sampler calls reproduce PyMC's posterior
    ([results](benchmarks/gallery-census.md)). Next: timing every notebook on an otherwise
    idle machine, against PyMC, nutpie and NumPyro.
 7. **Sampler adaptation.** nuts-rs's gradient-based mass-matrix estimate blows up on flat
-   exponential tails (`survival_analysis`, #29); `mass_matrix="draw"` works around it.
-   Report upstream and decide whether the gallery harness should use it for that notebook.
+   exponential tails (`survival_analysis`, #29); a default guard in `mojo-nuts` now falls
+   back to the draw-variance estimate there. Report upstream so the check can live in
+   nuts-rs.

@@ -8,6 +8,7 @@ description = "nuts-rs driver for Mojo-generated C-ABI logp+grad libraries"
 [dependencies]
 anyhow = "1.0.105"
 arrow = { version = "59", default-features = false }
+faer = { version = "=0.24.4", default-features = false }
 libloading = "0.9.1"
 nuts-rs = { version = "=0.18.3", features = ["arrow"] }
 nuts-storable = "=0.3.0"

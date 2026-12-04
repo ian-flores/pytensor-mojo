@@ -17,23 +17,19 @@ place, so each model is also sampled and its posterior compared with PyMC's:
 
 | Test set | Models | Same posterior as the reference | Details |
 |---|---:|---:|---|
-| PyMC example gallery: every sampler call in the notebooks that run | 199 calls | 183 | [Gallery](benchmarks/gallery-census.md#does-it-give-the-same-answers-as-pymc) |
+| PyMC example gallery: every sampler call in the notebooks that run | 199 calls | 184 | [Gallery](benchmarks/gallery-census.md#does-it-give-the-same-answers-as-pymc) |
 | posteriordb: Stan models with published reference posteriors | 28 | 25 | [posteriordb](benchmarks/posteriordb.md) |
 
 "Same posterior" means every parameter's posterior mean and standard deviation agree within
 Monte Carlo error (4.5 standard errors), and the chains have converged.
 
-**The 16 gallery calls that do not count as a match:**
+**The 15 gallery calls that do not count as a match:**
 
 - 11 are models that **no sampler converges on**, PyMC included, so there is no trustworthy
   answer to compare with;
 - 3 are borderline: one passes when re-run with another random seed, one is a two-peaked
   posterior that no sampler moves between reliably, and in one every sampler reports
   thousands of divergences;
-- 1 (`survival_analysis`) is a **real problem** with the default settings: the sampler we
-  share with nutpie fails to tune itself on this model while PyMC's own sampler succeeds.
-  nutpie fails the same way. The cause is the default mass-matrix estimate; with
-  `mass_matrix="draw"` our sampler converges and matches PyMC (#29);
 - 1 notebook ran out of time before our sampler's turn.
 
 **The 3 posteriordb models that do not count as a match:** two (eight schools, centered,

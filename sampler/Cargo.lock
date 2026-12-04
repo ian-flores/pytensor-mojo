@@ -861,6 +861,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arrow",
+ "faer",
  "libloading",
  "nuts-rs",
  "nuts-storable",

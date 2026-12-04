@@ -2,7 +2,7 @@
 //!                [--draws 1000] [--seed 1] [--cores N] [--out out.json] [--repeat 1]
 //!                [--target-accept 0.8] [--init FILE.f64] [--init-jitter 1]
 //!                [--maxdepth 10] [--max-energy-error 1000] [--mass-matrix diag|draw|low-rank]
-//!                [--bench-evals N]
+//!                [--mass-matrix-guard RATIO|off] [--bench-evals N]
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
@@ -31,11 +31,18 @@ options:
   --maxdepth N       maximum tree depth, at most 2^N - 1 leapfrog steps per draw (default 10)
   --max-energy-error X
                      energy error above which a step counts as divergent (default 1000)
-  --mass-matrix M    diag (default): diagonal, sqrt(var(draws) / var(gradients)) as nutpie;
-                     draw: diagonal from var(draws) only, as PyMC and Stan (nutpie's
-                     draw_diag), for posteriors with flat exponential tails where the
-                     diag estimate blows up (issue #29); low-rank: nutpie's low-rank plus
-                     diagonal adaptation
+  --mass-matrix M    diag (default): diagonal, sqrt(var(draws) / var(gradients)) as nutpie,
+                     guarded (see --mass-matrix-guard); draw: diagonal from var(draws)
+                     only, as PyMC and Stan (nutpie's draw_diag); low-rank: nutpie's
+                     low-rank plus diagonal adaptation
+  --mass-matrix-guard R
+                     with diag: when a mass-matrix update (window of 10+ draws) has a
+                     gradient-based variance more than R times the draw variance (at most
+                     1x in the population; it happens on flat exponential tails, issue #29),
+                     that chain uses the draw variance for the rest of warmup (default 1e6).
+                     off: nutpie's unguarded estimate. Chains that never trip the guard
+                     sample exactly as with off. The JSON result reports it under
+                     mass_matrix_guard.
   --init FILE        little-endian float64 starting point (unconstrained, dim values); each
                      chain starts at it plus uniform(-J, J) jitter, redrawn up to 10 times
                      while logp is not finite (pm.sample's jitter+adapt_diag start).
@@ -75,6 +82,11 @@ fn main() -> Result<()> {
         max_energy_error: get("--max-energy-error")
             .map_or(Ok(defaults.max_energy_error), |v| v.parse())?,
         mass_matrix: get("--mass-matrix").map_or(Ok(defaults.mass_matrix), |v| v.parse())?,
+        guard: match get("--mass-matrix-guard").as_deref() {
+            None => defaults.guard,
+            Some("off") => None,
+            Some(v) => Some(v.parse()?),
+        },
     };
     opts.validate()?;
     let read_f64 = |p: String| -> Result<Vec<f64>> {
@@ -153,5 +165,17 @@ fn main() -> Result<()> {
         out.sample_seconds,
         out.grad_evals
     );
+    let g = &out.mass_matrix_guard;
+    if g.triggered() {
+        eprintln!(
+            "mass-matrix guard: {} of {} chains fell back to the draw-based estimate \
+             ({} of {} updates; largest grad/draw variance ratio {:.3e})",
+            g.fallback_chains,
+            out.chains.len(),
+            g.fallback_updates,
+            g.updates,
+            g.max_ratio
+        );
+    }
     Ok(())
 }

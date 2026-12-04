@@ -103,16 +103,14 @@ converged.
 
 | Test set | Reference | Sampler calls | Same posterior |
 |---|---|---:|---:|
-| PyMC example notebooks | PyMC's own sampler | 199 | 183 |
+| PyMC example notebooks | PyMC's own sampler | 199 | 184 |
 | [posteriordb](https://github.com/stan-dev/posteriordb) | published Stan reference draws | 28 | 25 |
 
-The 16 notebook calls that do not match:
+The 15 notebook calls that do not match:
 
 - 11 are models **no sampler converges on**, PyMC included, so there is no answer to compare with;
 - 3 are borderline: one passes with another random seed, one has two modes that no sampler
   moves between, and in one every sampler reports thousands of divergences;
-- 1 is a real problem with the default settings, shared with nutpie: the sampler fails to
-  tune itself on a survival model. `sample(model, mass_matrix="draw")` fixes it;
 - 1 ran out of time.
 
 The 3 posteriordb models: two are known to be hard to sample and fail the convergence check

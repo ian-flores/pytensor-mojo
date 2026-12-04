@@ -35,8 +35,8 @@ Details, and the cases where it is slower: [Benchmarks](benchmarks.md).
 ## Does it give the same answers?
 
 Yes, where it runs. The compiled function matches PyMC's to 10 significant digits on every
-model tested, and 183 of 199 sampler calls from PyMC's example notebooks reproduce PyMC's
-posterior. The other 16 are almost all models that no sampler converges on.
+model tested, and 184 of 199 sampler calls from PyMC's example notebooks reproduce PyMC's
+posterior. The other 15 are almost all models that no sampler converges on.
 [The evidence](benchmarks.md#does-it-give-the-same-answers-as-pymc).
 
 ## Is it for you?

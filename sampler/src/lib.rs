@@ -6,7 +6,7 @@
 //! `logp_grad` returns 0 on success and nonzero if the point is invalid (recoverable).
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
@@ -18,6 +18,9 @@ use nuts_rs::{
     LowRankNutsSettings, Model, Sampler, SamplerWaitResult, Settings,
 };
 use nuts_storable::HasDims;
+
+mod guard;
+pub use guard::{DEFAULT_GUARD_RATIO, GuardStats, GuardedMath, SharedGuardStats};
 use rand::{Rng, RngExt};
 use serde::Serialize;
 use thiserror::Error;
@@ -152,20 +155,30 @@ pub enum Init {
     },
 }
 
-struct MojoModel {
-    math: CpuMath<MojoLogp>,
-    lib: Arc<MojoLib>,
+/// A logp function, a start strategy and the mass-matrix guard, as a nuts-rs [`Model`].
+struct GuardedModel<F> {
+    logp: F,
     init: Init,
+    /// Guard ratio for the gradient-based diagonal estimate; `None` turns the guard off.
+    guard: Option<f64>,
+    guard_stats: SharedGuardStats,
 }
 
-impl Model for MojoModel {
+impl<F> Model for GuardedModel<F>
+where
+    F: CpuLogpFunc<ExpandedVector = Vec<f64>> + Clone + Send + Sync + 'static,
+{
     type Math<'model>
-        = CpuMath<MojoLogp>
+        = GuardedMath<F>
     where
         Self: 'model;
 
     fn math<R: Rng + ?Sized>(&self, _rng: &mut R) -> Result<Self::Math<'_>> {
-        Ok(self.math.clone())
+        Ok(GuardedMath::new(
+            CpuMath::new(self.logp.clone()),
+            self.guard,
+            self.guard_stats.clone(),
+        ))
     }
 
     fn init_position<R: Rng + ?Sized>(&self, rng: &mut R, position: &mut [f64]) -> Result<()> {
@@ -187,6 +200,7 @@ impl Model for MojoModel {
                         position.len()
                     ));
                 }
+                let mut logp = self.logp.clone();
                 let mut grad = vec![0.0; position.len()];
                 for _ in 0..=*max_retries {
                     for (p, &c) in position.iter_mut().zip(point) {
@@ -196,8 +210,11 @@ impl Model for MojoModel {
                             c
                         };
                     }
-                    let (rc, lp) = self.lib.eval(position, &mut grad);
-                    if rc == 0 && lp.is_finite() && grad.iter().all(|g| g.is_finite()) {
+                    // A model error (MojoLogp: nonzero status) counts as an invalid point.
+                    if let Ok(lp) = logp.logp(position, &mut grad)
+                        && lp.is_finite()
+                        && grad.iter().all(|g| g.is_finite())
+                    {
                         break;
                     }
                 }
@@ -263,6 +280,8 @@ pub struct RunOut {
     pub settings: serde_json::Value,
     /// Sampling wall times of all in-process repeats (first entry is this run).
     pub repeat_seconds: Vec<f64>,
+    /// How often the mass-matrix guard replaced a gradient-based estimate (see [`guard`]).
+    pub mass_matrix_guard: GuardStats,
 }
 
 /// Settings matching nutpie 0.16.11 `PyNutsSettings.Diag` defaults (checked via `as_dict()`).
@@ -285,9 +304,11 @@ pub fn nutpie_like_settings(chains: usize, tune: u64, draws: u64, seed: u64) -> 
 /// `adaptation="draw_diag"`, as PyMC and Stan), or low-rank plus diagonal (nutpie's
 /// `LowRank`, `low_rank_modified_mass_matrix=True`). nuts-rs 0.18.3 has no dense one.
 ///
-/// `Draw` is for posteriors with flat exponential tails (log-scale rates under
-/// Gamma(0.01, 0.01) priors), where the gradient is nearly constant, the `Diag` estimate
-/// blows up early in warmup and the chains freeze (issue #29).
+/// On posteriors with flat exponential tails (log-scale rates under Gamma(0.01, 0.01)
+/// priors) the gradient is nearly constant early in warmup and the plain `Diag` estimate
+/// blows up, freezing the chains (issue #29). `Diag` is therefore guarded by default (see
+/// [`guard`] and [`NutsOptions::guard`]): a chain whose estimate becomes implausible falls
+/// back to the draw variance for the rest of warmup. `Draw` uses the draw variance throughout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MassMatrix {
     #[default]
@@ -341,6 +362,11 @@ pub struct NutsOptions {
     pub maxdepth: u64,
     pub max_energy_error: f64,
     pub mass_matrix: MassMatrix,
+    /// Guard ratio for the `Diag` estimate: when an update's gradient-based variance exceeds
+    /// the draw variance by more than this factor in some coordinate, that chain uses the
+    /// draw variance for the rest of warmup. `None` is nutpie's unguarded estimate. Ignored
+    /// by `Draw` and `LowRank`.
+    pub guard: Option<f64>,
 }
 
 impl Default for NutsOptions {
@@ -354,6 +380,7 @@ impl Default for NutsOptions {
             maxdepth: 10,
             max_energy_error: 1000.0,
             mass_matrix: MassMatrix::Diag,
+            guard: Some(DEFAULT_GUARD_RATIO),
         }
     }
 }
@@ -370,6 +397,11 @@ impl NutsOptions {
         if self.max_energy_error.is_nan() || self.max_energy_error <= 0.0 {
             return Err(anyhow!("max_energy_error must be > 0"));
         }
+        if let Some(g) = self.guard
+            && (g.is_nan() || g < 1.0)
+        {
+            return Err(anyhow!("mass-matrix guard ratio must be >= 1"));
+        }
         Ok(())
     }
 }
@@ -381,24 +413,33 @@ pub fn run_options(
     cores: usize,
     init: Init,
 ) -> Result<RunOut> {
+    run_logp_options(MojoLogp { lib }, opts, cores, init)
+}
+
+/// [`run_options`] for any CPU logp function (the Rust tests use plain Rust densities).
+pub fn run_logp_options<F>(logp: F, opts: &NutsOptions, cores: usize, init: Init) -> Result<RunOut>
+where
+    F: CpuLogpFunc<ExpandedVector = Vec<f64>> + Clone + Send + Sync + 'static,
+{
     opts.validate()?;
     let (c, t, d, s) = (opts.chains, opts.tune, opts.draws, opts.seed);
     match opts.mass_matrix {
         MassMatrix::Diag | MassMatrix::Draw => {
             let mut st = nutpie_like_settings(c, t, d, s);
-            st.adapt_options.mass_matrix_options.use_grad_based_estimate =
-                opts.mass_matrix == MassMatrix::Diag;
+            let grad_based = opts.mass_matrix == MassMatrix::Diag;
+            st.adapt_options.mass_matrix_options.use_grad_based_estimate = grad_based;
             st.adapt_options.step_size_settings.target_accept = opts.target_accept;
             st.maxdepth = opts.maxdepth;
             st.max_energy_error = opts.max_energy_error;
-            run_with_init(lib, st, cores, init)
+            let guard = if grad_based { opts.guard } else { None };
+            run_logp(logp, st, cores, init, guard)
         }
         MassMatrix::LowRank => {
             let mut st = nutpie_like_low_rank_settings(c, t, d, s);
             st.adapt_options.step_size_settings.target_accept = opts.target_accept;
             st.maxdepth = opts.maxdepth;
             st.max_energy_error = opts.max_energy_error;
-            run_with_init(lib, st, cores, init)
+            run_logp(logp, st, cores, init, None)
         }
     }
 }
@@ -429,18 +470,45 @@ pub fn run(lib: Arc<MojoLib>, settings: DiagNutsSettings, cores: usize) -> Resul
     run_with_init(lib, settings, cores, Init::Uniform)
 }
 
-/// [`run`] with an explicit starting-point strategy.
+/// [`run`] with an explicit starting-point strategy (and the default mass-matrix guard).
 pub fn run_with_init<S: Settings>(
     lib: Arc<MojoLib>,
     settings: S,
     cores: usize,
     init: Init,
 ) -> Result<RunOut> {
-    let dim = lib.dim;
-    let model = MojoModel {
-        math: CpuMath::new(MojoLogp { lib: lib.clone() }),
-        lib,
+    run_logp(
+        MojoLogp { lib },
+        settings,
+        cores,
         init,
+        Some(DEFAULT_GUARD_RATIO),
+    )
+}
+
+/// Sample `logp` with `settings`. `guard` is the ratio of the mass-matrix guard (`None`:
+/// off); it only acts on the gradient-based diagonal estimate.
+pub fn run_logp<F, S>(
+    logp: F,
+    settings: S,
+    cores: usize,
+    init: Init,
+    guard: Option<f64>,
+) -> Result<RunOut>
+where
+    F: CpuLogpFunc<ExpandedVector = Vec<f64>> + Clone + Send + Sync + 'static,
+    S: Settings,
+{
+    let dim = logp.dim();
+    let guard_stats: SharedGuardStats = Arc::new(Mutex::new(GuardStats {
+        threshold: guard,
+        ..Default::default()
+    }));
+    let model = GuardedModel {
+        logp,
+        init,
+        guard,
+        guard_stats: guard_stats.clone(),
     };
     let settings_json = serde_json::to_value(settings)?;
     let start = Instant::now();
@@ -524,5 +592,6 @@ pub fn run_with_init<S: Settings>(
         grad_evals,
         settings: settings_json,
         repeat_seconds: vec![sample_seconds],
+        mass_matrix_guard: guard_stats.lock().expect("guard stats").clone(),
     })
 }

@@ -57,20 +57,28 @@ have `idata["sample_stats"]["reached_max_treedepth"]` set, raise `maxdepth`; if
 `azs.bfmi(idata)` is below 0.3, the energy plot (`arviz_plots.plot_energy(idata)`) shows how
 badly momentum resampling explores the energy.
 
-One known exception: posteriors with long, flat exponential tails in the unconstrained
-space, such as log-scale rates under a vague `Gamma(0.01, 0.01)` prior with few or no events
-(the gallery's `survival_analysis`). There the default mass-matrix estimate, shared with
-nutpie, blows up during warmup and the chains freeze: the step size falls to 1e-10 or less,
-every draw has `reached_max_treedepth` set, and R-hat is far above 1. Estimate the mass
-matrix from the draw variance instead, as PyMC and Stan do:
+One case where pytensor-mojo and nutpie differ: posteriors with long, flat exponential tails
+in the unconstrained space, such as log-scale rates under a vague `Gamma(0.01, 0.01)` prior
+with few or no events (the gallery's `survival_analysis`). There nutpie's default
+mass-matrix estimate, `sqrt(var(draws) / var(gradients))`, blows up during warmup and the
+chains freeze: the step size falls to 1e-10 or less, every draw has
+`reached_max_treedepth` set, and R-hat is far above 1. pytensor-mojo guards that estimate
+by default: when a warmup window gives a variance more than 1e6 times the variance of the
+draws themselves (it can never exceed it for a proper posterior), that chain switches to the
+draw variance, as PyMC and Stan use, for the rest of warmup. `survival_analysis` then
+converges (R-hat 1.007, PyMC 1.007). The guard leaves every other model alone: a chain where
+it does not fire gives exactly the draws nutpie's estimate would. Whether it fired is in
+`idata["sample_stats"].attrs["mass_matrix_guard_fallback_chains"]`.
+
+To use the draw variance from the start, or to turn the guard off (nutpie's behaviour):
 
 ```python
-idata = sample(model, mass_matrix="draw")   # mojo-nuts --mass-matrix draw
+idata = sample(model, mass_matrix="draw")          # mojo-nuts --mass-matrix draw
+idata = sample(model, mass_matrix_guard=False)     # mojo-nuts --mass-matrix-guard off
 ```
 
-With it `survival_analysis` converges (R-hat 1.009, as PyMC's 1.007). See
-[#29](https://github.com/ian-flores/pytensor-mojo/issues/29). If PyMC's sampler converges
-and ours does not on some other model, please report it.
+See [#29](https://github.com/ian-flores/pytensor-mojo/issues/29). If PyMC's sampler
+converges and ours does not on some other model, please report it.
 
 ## logp differs from SciPy (but not from PyMC) by about 1e-9
 

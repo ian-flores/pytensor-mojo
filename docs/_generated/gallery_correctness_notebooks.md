@@ -77,7 +77,7 @@
 | rugby_analytics | 1 | 1 | 0 | 0 | - |
 | sampler-stats | 1 | 1 | 0 | 0 | - |
 | sensitivity_unmeasured_confounding | 7 | 7 | 0 | 0 | - |
-| survival_analysis | 1 | 0 | 0 | 0 | fail (nutpie too) 1 |
+| survival_analysis | 1 | 1 | 0 | 0 | - |
 | topological_posterior_predictive_checks | 1 | 1 | 0 | 0 | - |
 | variational_api_quickstart | 2 | 1 | 0 | 0 | unconverged 1 |
 | weibull_aft | 3 | 3 | 0 | 0 | - |

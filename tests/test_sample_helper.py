@@ -200,12 +200,44 @@ def test_draw_mass_matrix_samples_flat_exponential_tails():
 @pytest.mark.skipif(platform.machine() not in ("arm64", "aarch64"),
                     reason="the collapse depends on the seed and on rounding; it does not occur on x86-64 with this seed")
 @pytest.mark.skipif(not HAVE, reason="build sampler: pixi run build-sampler")
-def test_default_diag_mass_matrix_collapses_on_flat_tails():
+def test_unguarded_diag_mass_matrix_collapses_on_flat_tails():
     # Documents the nuts-rs behaviour behind issue #29 (same seed as the test above): the
     # gradient-based estimate sqrt(var(draws) / var(grads)) blows up when a warmup window sees
     # only the constant tail gradient, and the step size collapses. If this starts failing,
-    # nuts-rs has changed: recheck #29 and the `mass_matrix` docs.
+    # nuts-rs has changed: recheck #29, the guard and the `mass_matrix` docs.
+    m = _flat_tail_model()
+    raw = sample(m, chains=2, tune=1000, draws=1000, seed=3, mass_matrix_guard=False, return_raw=True)
+    assert raw["settings"]["adapt_options"]["mass_matrix_options"]["use_grad_based_estimate"] is True
+    assert raw["mass_matrix_guard"]["threshold"] is None
+    assert min(c["step_size"] for c in raw["chains"]) < 1e-4
+
+
+@pytest.mark.skipif(not HAVE, reason="build sampler: pixi run build-sampler")
+def test_default_guarded_diag_samples_flat_exponential_tails():
+    # The default guard (#29) notices the blow-up and the chains fall back to the draw-based
+    # estimate: same checks as for mass_matrix="draw" above.
+    import arviz_stats as azs
+    from scipy.special import digamma, polygamma
     m = _flat_tail_model()
     raw = sample(m, chains=2, tune=1000, draws=1000, seed=3, return_raw=True)
-    assert raw["settings"]["adapt_options"]["mass_matrix_options"]["use_grad_based_estimate"] is True
-    assert min(c["step_size"] for c in raw["chains"]) < 1e-4
+    g = raw["mass_matrix_guard"]
+    assert g["threshold"] == 1e6 and g["fallback_chains"] == 2, g
+    U = _unconstrained(raw)
+    assert min(c["step_size"] for c in raw["chains"]) > 1e-3
+    assert max(float(azs.rhat(U[..., j])) for j in range(U.shape[-1])) < 1.1
+    assert abs(U.mean() - (digamma(0.01) - np.log(50.01))) < 10      # exact -104.5
+    assert abs(U.std() - np.sqrt(polygamma(1, 0.01))) < 15             # exact 100.0
+    idata = sample(m, chains=2, tune=1000, draws=1000, seed=3, compute_convergence_checks=False)
+    assert idata["sample_stats"].attrs["mass_matrix_guard_fallback_chains"] == 2
+
+
+@pytest.mark.skipif(not HAVE, reason="build sampler: pixi run build-sampler")
+def test_guard_is_silent_on_a_normal_model_and_validated():
+    m = _normal_model("grd")
+    a = sample(m, chains=2, tune=300, draws=100, seed=9, return_raw=True)
+    b = sample(m, chains=2, tune=300, draws=100, seed=9, mass_matrix_guard=False, return_raw=True)
+    assert a["mass_matrix_guard"]["fallback_chains"] == 0
+    assert [c["draws"] for c in a["chains"]] == [c["draws"] for c in b["chains"]]
+    for bad in (0.5, "x"):
+        with pytest.raises(ValueError):
+            sample(m, chains=1, tune=10, draws=10, mass_matrix_guard=bad)
