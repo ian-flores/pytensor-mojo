@@ -84,6 +84,7 @@
 | `GammaInc` | own per-lane implementation, P(a, x): Cephes igam branches (power series, 1 - continued fraction), Stirling-remainder prefactor; NaN if not converged (`mojo_incomplete`) |
 | `GammaIncC` | own per-lane implementation, Q(a, x): Cephes igamc branches (continued fraction, small-x series), Stirling-remainder prefactor; NaN if not converged (`mojo_incomplete`) |
 | `GammaLn` | vectorized: Chebyshev kernel at the zeros, recurrence, Stirling (`mojo_math`); libm for x <= 0 |
+| `Hyp2F1` | own per-lane implementation, Cephes hyp2f1 (SciPy's real routine): series, recurrence in a, Pfaff / Euler and AMS 15.3.6 / 15.3.7 transformations; inf for z > 1 as SciPy (`mojo_owens_hyp`) |
 | `I0` | vectorized I0: Taylor series below abs(x) = 8, fitted polynomial times a scaled exp above (<= 3 ulp) (`mojo_math`) |
 | `I0e` | vectorized I0e: Taylor series below abs(x) = 8, fitted polynomial in 8/x above (<= 3 ulp) (`mojo_math`) |
 | `I1` | vectorized I1: Taylor series below abs(x) = 8, fitted polynomial times a scaled exp above (<= 4 ulp) (`mojo_math`) |
@@ -112,13 +113,14 @@
 | `NEQ` | inline SIMD |
 | `Neg` | inline SIMD |
 | `OR` | inline SIMD on bools; on integers, in the integer's own width |
+| `Owens_t` | own per-lane implementation, Patefield-Tandy (SciPy / Boost owens_t): series T1-T4, Gauss rule T5 or T6 by a table on (h, a) (`mojo_owens_hyp`) |
 | `PolyGamma` | own per-lane implementation: (-1)^(n+1) n! zeta(n+1, x), compensated sum and Euler-Maclaurin tail; n = 0, 1 use psi, trigamma |
 | `Pow` | libm `pow` per lane |
 | `Psi` | vectorized psi: Horner kernel on [1, 2), compensated recurrence, asymptotic series; vectorized reflection for x <= 0 (`mojo_math`) |
 | `Reciprocal` | inline SIMD |
 | `RoundHalfAwayFromZero` | libm `round` per lane |
 | `RoundHalfToEven` | libm `rint` per lane |
-| `ScalarLoop` | per-lane while loop over the inner scalar graph (finished lanes keep their state); the gradients of GammaInc, GammaIncC, BetaInc |
+| `ScalarLoop` | per-lane while loop over the inner scalar graph (finished lanes keep their state); the gradients of GammaInc, GammaIncC, BetaInc and Hyp2F1 (Grad2F1Loop) |
 | `Second` | inline SIMD |
 | `Sigmoid` | vectorized fdlibm-style exp (`mojo_math`, <= 1 ulp) (inside formula) |
 | `Sign` | inline SIMD |

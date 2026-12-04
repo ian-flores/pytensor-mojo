@@ -6,6 +6,18 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Added
 
+- Owen's T and the Gauss hypergeometric function (#21): `Owens_t` and `Hyp2F1`
+  (`pytensor_mojo/mojo_owens_hyp.py`, per-lane kernels), ports of SciPy's real-argument
+  routines (Patefield-Tandy's T1-T6 as in Boost; Cephes `hyp2f1` with its transformations
+  for z < -1/2, z > 0.9, z < -2 and integer c - a - b), so values, inf (z > 1, poles of c)
+  and NaN match `scipy.special`. `Hyp2F1`'s parameter gradient, PyTensor's `Grad2F1Loop`
+  (a `ScalarLoop`), compiles through the existing ScalarLoop support; gradients match the
+  Python backend. Accuracy against new Decimal references (`bench/hiprec_ref.py`, checked
+  against mpmath; `bench/owens_hyp_accuracy.py`, 20k points each): median relative error
+  2e-16 to 1e-15, maximum 2.5e-13 for T and up to 1.7e-10 for 2F1 where its
+  transformations cancel, the same as SciPy on the same points (`docs/accuracy.md`). A
+  right-censored skew-normal (survival term through `owens_t`) and a Student-t censored
+  through a hyp2f1 CDF match PyMC through the C ABI. Complex arguments are not planned.
 - Installable package (#32): `pyproject.toml` (maturin, `bindings = "bin"`), so
   `pip install .` or a wheel from `maturin build --release` installs `pytensor_mojo` and the
   `mojo-nuts` sampler (into the environment's `bin/`). Version `0.2.0.dev0`; the wheel is
@@ -249,7 +261,7 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   - `VonMises` (likelihood) and `Rice` (likelihood and prior) added to the Phase 4 census
     models; they match PyMC at rtol 1e-10. `VonMises` as a prior also needs `ArcTan2`.
   - Not planned for now: `Kve`, `J0`, `J1`, `Jv`, `Ive` with non-integer or non-constant
-    order, `Owens_t`, `Hyp2F1`.
+    order (`Owens_t` and `Hyp2F1` were added later, see #21 above).
 - Regularized incomplete gamma and beta functions (#20): `GammaInc`, `GammaIncC` and
   `BetaInc` (`pytensor_mojo/mojo_incomplete.py`, per-lane kernels), and `ScalarLoop`, the op
   PyTensor builds their parameter gradients from, emitted as a per-lane while loop over its

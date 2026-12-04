@@ -37,7 +37,7 @@ missing operation blocks a model you care about, please open an issue with the m
 | Message | Cause | What to do |
 |---|---|---|
 | `NotImplementedError: MojoND: unsupported op X` | an operation without code generation | see the table above |
-| `NotImplementedError: MojoND: unsupported scalar op X` | an elementwise function without an implementation, e.g. `Hyp2F1` | same |
+| `NotImplementedError: MojoND: unsupported scalar op X` | an elementwise function without an implementation, e.g. `GammaIncInv` | same |
 | `NotImplementedError: value vars need static shapes` | a free variable whose shape is not known until run time | give the variable an explicit `shape=` |
 | `NotImplementedError: runtime K in fused rowdot` | a matrix product whose inner dimension is not fixed | pass the data as a constant array, not a shared variable that may change size |
 | `RuntimeError: mojo build failed for ...` | the generated Mojo code did not compile: a bug in pytensor-mojo | please report it, with the `.mojo` file path from the message |
