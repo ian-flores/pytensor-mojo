@@ -542,3 +542,101 @@ def betainc_D(a: float, b: float, x: float) -> Decimal:
         if X > (A + 1) / (A + B + 2):
             return +(1 - _ib_cf_D(B, A, 1 - X))
         return +_ib_cf_D(A, B, X)
+
+
+# ---- Issue #21 references: Owen's T and the Gauss hypergeometric function 2F1 ----------
+_TS_CACHE = {}
+
+
+def _tanh_sinh_nodes(step_inv: int = 16, tmax: float = 4.5):
+    """Tanh-sinh rule on [0, 1] at the current precision: [(u, 1 - u, weight)], with
+    u = 1 / (1 + exp(-pi sinh t)) and both u and 1 - u formed without cancellation."""
+    key = (step_inv, tmax, getcontext().prec)
+    if key not in _TS_CACHE:
+        pi = _PI_75
+        nodes = []
+        h = Decimal(1) / step_inv
+        for k in range(-int(tmax * step_inv), int(tmax * step_inv) + 1):
+            t = k * h
+            et = t.exp()
+            sh, ch = (et - 1 / et) / 2, (et + 1 / et) / 2
+            e = (pi * sh).exp()
+            u, v = e / (1 + e), 1 / (1 + e)            # u = 1 - v
+            nodes.append((u, v, h * pi * ch * u * v))
+        _TS_CACHE[key] = nodes
+    return _TS_CACHE[key]
+
+
+def _ts_integral(f, lo: Decimal, hi: Decimal, step_inv: int = 16) -> Decimal:
+    L = hi - lo
+    s = Decimal(0)
+    for u, v, w in _tanh_sinh_nodes(step_inv):
+        x = lo + L * u if u <= Decimal("0.5") else hi - L * v
+        s += w * f(x)
+    return L * s
+
+
+def _ts_split(f, lo: Decimal, hi: Decimal, cuts, step_inv: int) -> Decimal:
+    pts = [lo] + sorted(c for c in cuts if lo < c < hi) + [hi]
+    return sum(_ts_integral(f, p, q, step_inv) for p, q in zip(pts, pts[1:]))
+
+
+def owens_t_D(h: float, a: float, step_inv: int = 16) -> Decimal:
+    """Owen's T(h, a) = exp(-h^2/2) / (2 pi) * [int_0^min(a,1) exp(-h^2 x^2/2) / (1 + x^2) dx
+    + int_(1/a)^1 exp(-h^2 / (2 y^2)) / (1 + y^2) dy  (a > 1, from x = 1/y)], by tanh-sinh
+    quadrature at 45 digits. Both integrands are positive, so tiny results keep their
+    relative accuracy (no reflection formula, no cancellation)."""
+    with localcontext() as ctx:
+        ctx.prec = 45
+        H, A = Decimal(h), abs(Decimal(a))
+        if A == 0:
+            return Decimal(0)
+        hh = H * H / 2
+        # split each range where its integrand turns over (x ~ 1/|h|, y ~ |h|), so tanh-sinh
+        # sees smooth pieces even when that scale is far below the interval length
+        ah = abs(H)
+        s = _ts_split(lambda x: (-hh * x * x).exp() / (1 + x * x), Decimal(0), min(A, Decimal(1)),
+                      [Decimal(2) ** k / ah for k in range(-1, 4)] if ah > 0 else [], step_inv)
+        if A > 1:
+            s += _ts_split(lambda y: (-hh / (y * y)).exp() / (1 + y * y), 1 / A, Decimal(1),
+                           [ah * Decimal(2) ** k for k in range(-2, 4)], step_inv)
+        r = (-hh).exp() / (2 * _PI_75) * s
+        return +(r if a > 0 else -r)
+
+
+def _hyp_series_D(a: Decimal, b: Decimal, c: Decimal, w: Decimal):
+    """sum_n (a)_n (b)_n / ((c)_n n!) w^n for 0 <= |w| < 1; returns (sum, largest |term|)."""
+    eps = Decimal(10) ** -(getcontext().prec - 2)
+    s, term, n, big = Decimal(1), Decimal(1), 0, Decimal(1)
+    while True:
+        r = (a + n) * (b + n) * w / ((c + n) * (n + 1))
+        term *= r
+        n += 1
+        s += term
+        big = max(big, abs(term))
+        if term == 0 or (abs(term) <= eps * abs(s) and abs(r) < 1):
+            return s, big
+
+
+def hyp2f1_D(a: float, b: float, c: float, z: float) -> Decimal:
+    """2F1(a, b; c; z) for z < 1 (c not a non-positive integer unless the series ends first):
+    the defining series for 0 <= z < 1, Pfaff's transformation (1 - z)^-a 2F1(a, c - b; c;
+    z / (z - 1)) for z < 0 (exact in Decimal), so the series argument is in [0, 1). Carried at
+    50 digits plus the digits lost to cancellation between terms (rerun when terms exceed
+    the sum)."""
+    prec = 50
+    for _ in range(3):
+        with localcontext() as ctx:
+            ctx.prec = prec
+            A, B, C, Z = Decimal(a), Decimal(b), Decimal(c), Decimal(z)
+            if Z < 0:
+                s, big = _hyp_series_D(A, C - B, C, Z / (Z - 1))
+                pref = (-A * (1 - Z).ln()).exp()
+            else:
+                s, big = _hyp_series_D(A, B, C, Z)
+                pref = Decimal(1)
+            lost = 0 if s == 0 else max(0, int((big / abs(s)).log10()))
+            if lost <= prec - 45:
+                return +(pref * s)
+            prec = 50 + lost + 5
+    return +(pref * s)

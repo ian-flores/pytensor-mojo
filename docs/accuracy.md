@@ -211,6 +211,56 @@ cancels). SciPy's error on the same points is shown for comparison.
   in quantile functions and random draws, not in logp graphs); `missing_ops` reports them.
 </div>
 
+## Owen's T and the Gauss hypergeometric function
+
+Added for issue #21: `Owens_t` (T(h, a), the skew-normal CDF term) and `Hyp2F1`
+(2F1(a, b; c; z)). Both kernels (`mojo_owens_hyp`, per lane) are ports of the routines SciPy
+uses for real arguments, so they agree with `scipy.special` value for value, including where
+SciPy returns inf or NaN. 20k points per function (`pixi run python
+bench/owens_hyp_accuracy.py`; raw data in `bench/owens_hyp_accuracy.json`) against `Decimal`
+references in `bench/hiprec_ref.py`, which agree with mpmath to 1e-17 or better on spot checks:
+
+- **T(h, a) reference**: tanh-sinh quadrature at 45 digits of
+  exp(-h^2/2) / (2 pi) [int_0^min(a, 1) exp(-h^2 x^2 / 2) / (1 + x^2) dx + int_(1/a)^1
+  exp(-h^2 / (2 y^2)) / (1 + y^2) dy], split where the integrands turn over. The integrands are
+  positive, so results down to 1e-300 keep their relative accuracy.
+- **2F1 reference**: the defining series at 50 digits plus the digits lost to cancellation
+  between terms, after Pfaff's transformation (1 - z)^-a 2F1(a, c - b; c; z / (z - 1)) for
+  z < 0, so the series argument is always in [0, 1).
+- **Owen's T** (`vowens_t`): Patefield and Tandy's algorithm (SciPy's `owens_t`, from
+  Boost): T1-T4 series, the 13-point Gauss rule T5 or the closed form T6, chosen by a table on
+  (h, a) after reducing to 0 <= a <= 1. erf and erfc are the vectorized kernels above.
+- **2F1** (`vhyp2f1`): Cephes `hyp2f1` (SciPy's real-argument routine): the power series,
+  with the two-term recurrence in a when |a| >> |c|; Pfaff and Euler transformations for
+  z < -1/2 and c - a - b <= -1; AMS 15.3.6 for z > 0.9, and its digamma form 15.3.10-12
+  when c - a - b is an integer; 15.3.7 (1/z) for z < -2; a recurrence on c to make
+  c - a - b > 0; polynomials for non-positive integer a or b.
+- **Gradients**: dT/dh and dT/da are PyTensor's closed forms (exp and erf). d2F1/dz is
+  (a b / c) 2F1(a + 1, b + 1; c + 1; z); d/da, d/db and d/dc are PyTensor's `Grad2F1Loop`, a
+  `ScalarLoop` emitted as a per-lane while loop like the incomplete gamma / beta gradients. It
+  needed no new code once `Hyp2F1` existed.
+
+<div class="ds-spec" markdown>
+
+--8<-- "accuracy_oh_spec.md"
+
+</div>
+
+<div class="ds-conditions" markdown>
+- **Same accuracy as SciPy, not better.** The maximum errors come from the algorithms, not
+  from this port: where 15.3.6 or 15.3.7 subtract two large terms, or the function is near one
+  of its zeros, both SciPy and this kernel lose digits (up to about 1e-10 relative on these
+  sets; Cephes documents a peak of 1.2e-11). The median error is 2e-16 to 1e-15 throughout.
+  Owen's T is 2.5e-13 at worst (where T is small next to its terms: |h| above 5, or a near
+  0.8 for h near 3.4).
+- **Domain**: real z <= 1 (and any z for polynomials). Like SciPy, 2F1 is inf for z > 1 (the
+  real-valued function is not defined there), at the poles c = 0, -1, -2, ... unless the
+  series ends first, and at z = 1 when c - a - b <= 0; z = -inf is NaN.
+- **Gradient limits**: PyTensor's 2F1 parameter gradient is NaN wherever its series does not
+  converge (|z| >= 1, c a pole), and 0 at z = 0. Its loop stops at an increment of 1e-14, so
+  near z = -1 or z = 1 it is about 1e-9 accurate (both backends; checked against mpmath).
+</div>
+
 ## All special functions
 
 <div class="ds-spec" markdown>
@@ -241,6 +291,7 @@ cancels). SciPy's error on the same points is shown for comparison.
 | gamma, exp2 (libm) | 4 ulp, 1 ulp | Measured max 3.39 ulp (gamma at negative x) and 0.51 ulp |
 | erfinv, erfcinv (vectorized) | 3 ulp | Measured max 2.45 ulp |
 | P, Q, I_x (incomplete gamma, beta) | 5e-15 to 4e-13 relative, per set | Set limits about 2x the 40k-point maxima; the 3e-13 and 4e-13 limits are for sets reaching results near 1e-250 (error ~ abs(ln result) eps) |
+| Owen's T, 2F1 | 1e-15 to 5e-10 relative, per set, and at most max(3x SciPy's error on the same points, 1e-13) | Same algorithms as SciPy; the loose limits are for sets where SciPy is as far off (cancellation in the transformations, results near zeros) |
 
 ## Notes
 
@@ -260,3 +311,7 @@ cancels). SciPy's error on the same points is shown for comparison.
   is less accurate than that: d/da of P and Q for large a (the series derivative cancels; both
   backends are about 1e-12 from an 80-digit finite difference) at 2e-11, and the beta
   gradients, whose loop stops at a relative change of 1e-12, at 1e-10.
+- **Owen's T and 2F1 gradients** (`tests/test_owens_hyp.py`) match the Python backend at rtol
+  1e-12 (Owen's T) and 1e-11 (2F1); 1e-9 near z = 1 and 1e-8 near z = -1, where
+  `Grad2F1Loop`'s stopping step moves with ulp-level input differences (both backends are
+  about 1.5e-9 from an mpmath derivative there).

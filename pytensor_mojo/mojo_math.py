@@ -57,6 +57,8 @@ from . import mojo_incomplete as _incomplete  # noqa: E402
 # Bessel J0, J1, Jv, K0e, K1e, Kve kernels (issue #19).
 from . import mojo_bessel as _bessel_jk  # noqa: E402
 from .mojo_bessel import JV_MAX_ORDER, KV_MAX_ORDER  # noqa: E402,F401  (order limits for ndcodegen)
+# Owen's T and Gauss 2F1 kernels (issue #21).
+from . import mojo_owens_hyp as _owens_hyp  # noqa: E402
 from fractions import Fraction as _Fraction  # noqa: E402
 from math import factorial as _factorial  # noqa: E402
 
@@ -1048,7 +1050,7 @@ def prelude() -> str:
             .replace("__ERFCX_A__", repr(ERFCX_A)).replace("__ERFCX_B__", repr(ERFCX_B))
             .replace("__ERFCX_MID__", repr(ERFCX_MID)).replace("__ERFCX_C0_LO__", repr(ERFCX_C0_LO)).replace("__ERFCX_N__", str(len(ERFCX_COEFS)))
             .replace("__ERFCX_COEFS__", ", ".join(repr(float(c)) for c in ERFCX_COEFS))
-            + _bessel_src() + _incomplete.source() + _bessel_jk.source())
+            + _bessel_src() + _incomplete.source() + _bessel_jk.source() + _owens_hyp.source())
 
 
 # scalar-op name -> (SIMD implementation, libm per-lane fallback). Templates take (w, arg).

@@ -11,6 +11,7 @@ Writes into docs/_generated/:
   accuracy_sf_spec.md   Bessel I, trigamma, polygamma, gamma, exp2, erfinv, erfcinv accuracy (200k points each)
   accuracy_bjk_spec.md  Bessel J0, J1, Jv, Kve accuracy (100k points each)
   accuracy_inc_spec.md  incomplete gamma P, Q and beta I_x accuracy (40k points each)
+  accuracy_oh_spec.md   Owen's T and 2F1 accuracy (20k points each)
   supported_ops.md      tensor and scalar op tables, read from ndcodegen's dispatch and op table
                         (and the extension ops in ndcodegen_ext)
   posteriordb_*.md      posteriordb coverage and missing-op ranking, from bench/posteriordb_results.json
@@ -191,6 +192,16 @@ def accuracy_inc_spec():
     return "\n".join(lines) + "\n"
 
 
+def accuracy_oh_spec():
+    rows = json.loads((BENCH / "owens_hyp_accuracy.json").read_text())
+    lines = ["| Parameter | Conditions | n | Median rel. error | Max rel. error | SciPy max rel. error |",
+             "|---|---|---:|---:|---:|---:|"]
+    for r in rows:
+        lines.append(f"| {r['func']} error | {r['set']} | {r['n']:,} | {r['median_rel']:.1e} | "
+                     f"{r['max_rel']:.1e} | {r['scipy_max_rel']:.1e} |")
+    return "\n".join(lines) + "\n"
+
+
 K10_LABEL = {"beta_binomial_G200": "Beta-Binomial G=200 (psi, lgamma)",
              "probit_N5000": "probit regression N=5k (erfc)",
              "censored_normal_N5000": "censored normal N=5k (erfc, erfcx)"}
@@ -252,7 +263,7 @@ SCALAR_NOTES = {
 
 
 def _impl_of(fn, arity):
-    e = fn(*["x", "y", "z"][:arity])
+    e = fn(*["x", "y", "z", "u"][:arity])
     if "slgamma" in e:
         return "vectorized: Chebyshev kernel at the zeros, recurrence, Stirling (`mojo_math`); libm for x <= 0"
     for k, nm in (("sexpm1", "expm1"), ("slog1p", "log1p"), ("sexp", "exp"), ("slog", "log")):
@@ -293,6 +304,12 @@ def _impl_of(fn, arity):
                                "fractions otherwise; exact x or 1 - x throughout")):
         if k + "[" in e:
             return f"own per-lane implementation, {nm} (`mojo_incomplete`)"
+    for k, nm in (("vowens_t", "Patefield-Tandy (SciPy / Boost owens_t): series T1-T4, Gauss rule T5 or T6 "
+                               "by a table on (h, a)"),
+                  ("vhyp2f1", "Cephes hyp2f1 (SciPy's real routine): series, recurrence in a, Pfaff / "
+                              "Euler and AMS 15.3.6 / 15.3.7 transformations; inf for z > 1 as SciPy")):
+        if k + "[" in e:
+            return f"own per-lane implementation, {nm} (`mojo_owens_hyp`)"
     if "vpolygamma" in e:
         return "own per-lane implementation: (-1)^(n+1) n! zeta(n+1, x), compensated sum and Euler-Maclaurin tail; n = 0, 1 use psi, trigamma"
     if "vpsi" in e:
@@ -334,7 +351,7 @@ def supported_ops():
             ar = 2
         rows.append((cls.__name__, SCALAR_NOTES.get(cls.__name__) or _impl_of(fn, ar)))
     rows += [("ScalarLoop", "per-lane while loop over the inner scalar graph (finished lanes keep their "
-                            "state); the gradients of GammaInc, GammaIncC, BetaInc")]
+                            "state); the gradients of GammaInc, GammaIncC, BetaInc and Hyp2F1 (Grad2F1Loop)")]
     rows.sort()
     tensor = sorted({c.__name__ for c in nd._TENSOR_OK} | {"Sum", "All"})
     missing = [t for t in tensor if t not in TENSOR_NOTES]
@@ -532,6 +549,7 @@ def build():
         "accuracy_sf_spec.md": accuracy_sf_spec(),
         "accuracy_inc_spec.md": accuracy_inc_spec(),
         "accuracy_bjk_spec.md": accuracy_bjk_spec(),
+        "accuracy_oh_spec.md": accuracy_oh_spec(),
         "supported_ops.md": supported_ops(),
         "distributions.md": distributions(),
         **posteriordb_tables(),

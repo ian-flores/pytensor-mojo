@@ -26,8 +26,12 @@ gallery notebook or test model):
   does PyMC's automatic imputation of `NaN`s in `observed=`;
 - Bessel functions whose order is computed at run time or is not supported (`Ive` other than
   an integer in -2..2, `Jv` other than an integer in -50..50, `Kve` other than an integer or
-  half-integer in -50..50; not planned), `owens_t` and `hyp2f1` (not planned for now), and eigen, SVD and QR decompositions (Cholesky, solves,
+  half-integer in -50..50; not planned), and eigen, SVD and QR decompositions (Cholesky, solves,
   inverses and determinants do work);
+- `hyp2f1` where SciPy has no real value either: it returns inf for z > 1 (outside the
+  polynomial cases) and at poles of c, as `scipy.special.hyp2f1` does; complex arguments are
+  not planned (`owens_t` and `hyp2f1` with their gradients do work, see
+  [accuracy](../accuracy.md));
 - PyMC helpers built from `OpFromGraph` whose inside uses any of the above;
 - minibatching, variational inference, discrete variables and non-NUTS samplers: these are
   outside the project's scope; use PyMC directly for them.

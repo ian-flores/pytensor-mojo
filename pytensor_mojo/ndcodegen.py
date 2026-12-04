@@ -479,6 +479,9 @@ def _sop_table(w):
         psm.GammaInc: lambda k, x: f"vgammainc[{w}]({k}, {x})",
         psm.GammaIncC: lambda k, x: f"vgammaincc[{w}]({k}, {x})",
         psm.BetaInc: lambda a, b, x: f"vbetainc[{w}]({a}, {b}, {x})",
+        # issue #21: Owen's T and Gauss 2F1 (per-lane kernels, mojo_owens_hyp.py)
+        psm.Owens_t: lambda h, a: f"vowens_t[{w}]({h}, {a})",
+        psm.Hyp2F1: lambda a, b, c, z: f"vhyp2f1[{w}]({a}, {b}, {c}, {z})",
         **_pymc_bessel(w),
         ps.Expm1: lambda a: mm.call("expm1", w, a),
         psm.Log1mexp: lambda a: f"vlog1mexp[{w}]({a})",
