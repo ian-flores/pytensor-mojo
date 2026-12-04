@@ -111,7 +111,13 @@ def test_cholesky_not_positive_definite_is_nan_like_c(case):
     f = pytensor.function([x], pt.linalg.cholesky(x) * 1.0, mode=MOJO_ND)
     g = pytensor.function([x], pt.linalg.cholesky(x) * 1.0)
     a, b = f(S), g(S)
-    assert np.isnan(b).all(), "C backend contract changed"
+    if case == "nan_diagonal":
+        # LAPACK's dpotrf only reports a pivot that is <= 0. Accelerate also reports a NaN
+        # pivot (so PyTensor returns all NaN); OpenBLAS does not, and returns a factor with
+        # NaN from that column on. We return all NaN on every platform.
+        assert np.isnan(b).any(), "C backend contract changed"
+    else:
+        assert np.isnan(b).all(), "C backend contract changed"
     assert np.isnan(a).all()
 
 
