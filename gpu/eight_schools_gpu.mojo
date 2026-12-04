@@ -1,4 +1,6 @@
-# Batched float32 eight-schools logp + grad on the Apple GPU (Metal).
+# Batched float32 eight-schools logp + grad on a GPU (Apple Metal or NVIDIA).
+# gpu/run_gpu_check.py derives the float64 variant from this file by replacing Float32 /
+# DType.float32 / BYTES (NVIDIA only: Apple GPUs have no float64).
 # Usage: mojo run gpu/eight_schools_gpu.mojo <in_q.f32> <out_lp.f32> <out_g.f32> <n>
 #   in_q:  n x 10 float32 row-major unconstrained points [mu, log_tau, theta_tilde x 8]
 #   out_lp: n float32 logp; out_g: n x 10 float32 gradient
@@ -11,6 +13,7 @@ from std.time import perf_counter_ns
 comptime J = 8
 comptime D = J + 2
 comptime BLOCK = 256
+comptime BYTES = 4
 comptime HALF_LOG_2PI = Float32(0.91893853320467274178)
 comptime LOG_2_OVER_PI = Float32(-0.45158270528945486473)
 comptime LOG5 = Float32(1.6094379124341003746)
@@ -57,7 +60,7 @@ def main() raises:
     var raw: List[UInt8]
     with open(String(args[1]), "r") as f:
         raw = f.read_bytes()
-    if len(raw) != n * D * 4:
+    if len(raw) != n * D * BYTES:
         raise Error("input size mismatch")
     with qb.map_to_host() as h:
         var src = raw.unsafe_ptr().unsafe_bitcast[Float32]()
@@ -77,7 +80,7 @@ def main() raises:
           " ns/point:", Float64(t1 - t0) / REPS / Float64(n))
     with lb.map_to_host() as h:
         with open(String(args[2]), "w") as f:
-            f.write_bytes(Span(unsafe_ptr=h.unsafe_ptr().unsafe_bitcast[UInt8](), length=n * 4))
+            f.write_bytes(Span(unsafe_ptr=h.unsafe_ptr().unsafe_bitcast[UInt8](), length=n * BYTES))
     with gb.map_to_host() as h:
         with open(String(args[3]), "w") as f:
-            f.write_bytes(Span(unsafe_ptr=h.unsafe_ptr().unsafe_bitcast[UInt8](), length=n * D * 4))
+            f.write_bytes(Span(unsafe_ptr=h.unsafe_ptr().unsafe_bitcast[UInt8](), length=n * D * BYTES))

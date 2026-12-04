@@ -30,8 +30,7 @@ gallery notebook or test model):
   inverses and determinants do work);
 - `hyp2f1` where SciPy has no real value either: it returns inf for z > 1 (outside the
   polynomial cases) and at poles of c, as `scipy.special.hyp2f1` does; complex arguments are
-  not planned (`owens_t` and `hyp2f1` with their gradients do work, see
-  [accuracy](../accuracy.md));
+  not planned (`owens_t` and `hyp2f1` with their gradients do work);
 - PyMC helpers built from `OpFromGraph` whose inside uses any of the above;
 - minibatching, variational inference, discrete variables and non-NUTS samplers: these are
   outside the project's scope; use PyMC directly for them.
