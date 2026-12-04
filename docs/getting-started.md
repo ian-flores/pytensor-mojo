@@ -149,8 +149,9 @@ nothing in your model needs to change.
 
 **Divergences or high R-hat.** pytensor-mojo uses the same NUTS as nutpie, so the usual
 remedies apply: a non-centered parameterization, a higher `target_accept`, more `tune`
-steps, or `mass_matrix="low_rank"` for strongly correlated posteriors. If the chains freeze
-with a tiny step size on a model that PyMC samples fine, use `mass_matrix="draw"`.
+steps, or `mass_matrix="low_rank"` for strongly correlated posteriors. The default mass-matrix
+estimate falls back to the draw-based one by itself when it breaks down (flat exponential
+tails, #29); `mass_matrix="draw"` uses the draw-based estimate from the start.
 
 **`mojo-nuts not found`.** The sampler is not built: run `pixi run build-sampler`.
 

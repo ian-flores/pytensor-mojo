@@ -279,6 +279,23 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Fixed
 
+- The default mass-matrix adaptation no longer freezes on flat exponential tails (#29).
+  nuts-rs's gradient-based diagonal estimate `sqrt(var(draws) / var(gradients))` blows up
+  when a warmup window sees a constant gradient (log-scale rates under `Gamma(0.01, 0.01)`
+  priors with no events). `mojo-nuts` now guards it: when an update from a window of 10 or
+  more draws has a coordinate whose estimate exceeds its draw variance more than 1e6 times
+  (it is at most 1x for any proper posterior), that chain uses the draw-variance estimate
+  (nutpie's `draw_diag`) for the rest of warmup. The gallery's `survival_analysis` now passes
+  (max R-hat 1.007, bulk ESS 731; PyMC 1.007 and 774; before 5.5 and 4), so 184 of 199
+  gallery calls match PyMC. On a full gallery rerun (203 tier-A sampler calls) the guard
+  fires on 2 (`survival_analysis`, and `putting_workflow` call 2, which stays a fail); on
+  the other 201 the draws are bit-identical to the unguarded sampler's for the same inputs
+  and seed. Sound windows reach a ratio of 3.1e4, hence the 1e6 threshold. The guard wraps nuts-rs's `Math`
+  backend (`sampler/src/guard.rs`) instead of forking nuts-rs, whose adaptation strategies
+  are private. `mojo-nuts --mass-matrix-guard RATIO|off` and
+  `sample(mass_matrix_guard=1e6 | False)` set or disable it; the JSON result reports it under
+  `mass_matrix_guard` and `sample_stats.attrs["mass_matrix_guard_fallback_chains"]` counts
+  the chains that fell back. `mass_matrix="draw"` is unchanged.
 - `pm.AR` as a latent (unobserved) variable failed with `cannot infer loop length` (#26). The
   cause was not a Scan (PyMC's AR logp is vectorized) but an Elemwise on a length-1 view typed
   `(?,)`, such as `-q[:1]`, whose only input was skipped as a broadcast dim. Latent AR models

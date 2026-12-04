@@ -91,8 +91,9 @@ _IGNORED_WHY = {
 # on the left).
 _NUTS_KEYS = {"target_accept": "target_accept", "max_treedepth": "maxdepth",
               "maxdepth": "maxdepth", "max_energy_error": "max_energy_error",
-              "mass_matrix": "mass_matrix"}
-_DEFAULTS = {"target_accept": 0.8, "maxdepth": 10, "max_energy_error": 1000.0, "mass_matrix": "diag"}
+              "mass_matrix": "mass_matrix", "mass_matrix_guard": "mass_matrix_guard"}
+_DEFAULTS = {"target_accept": 0.8, "maxdepth": 10, "max_energy_error": 1000.0, "mass_matrix": "diag",
+             "mass_matrix_guard": 1e6}
 
 
 def _resolve_seed(random_seed, seed) -> int:
@@ -170,7 +171,7 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
            nuts: dict | None = None, nuts_sampler_kwargs: dict | None = None,
            nuts_sampler: str | None = None, maxdepth: int | None = None,
            max_energy_error: float | None = None, mass_matrix: str | None = None,
-           name: str | None = None, return_raw: bool = False,
+           mass_matrix_guard: float | bool | None = None, name: str | None = None, return_raw: bool = False,
            progressbar_theme=None, jitter_max_retries: int = 10, n_init: int = 200_000,
            mp_ctx=None, blas_cores="auto", backend=None, compile_kwargs=None,
            keep_warning_stat: bool = False, **kwargs):
@@ -256,15 +257,22 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
         and ``pm.sample``).
     mass_matrix : {"diag", "draw", "low_rank"}
         Mass-matrix adaptation. ``"diag"`` (default): diagonal, nutpie's default, estimated
-        as ``sqrt(var(draws) / var(gradients))``. ``"draw"``: diagonal from the draw variance
-        only, as PyMC's and Stan's NUTS (nutpie's ``adaptation="draw_diag"``). Use it when a
-        posterior has flat, exponential tails in the unconstrained space, such as log-scale
-        rates under ``Gamma(0.01, 0.01)`` priors with little data: there the gradient is
-        nearly constant, the ``"diag"`` estimate blows up and the chains freeze (step size
-        near 1e-10, every draw at the maximum tree depth, R-hat far above 1; issue #29).
+        as ``sqrt(var(draws) / var(gradients))``, with a guard: on posteriors with flat,
+        exponential tails in the unconstrained space (log-scale rates under
+        ``Gamma(0.01, 0.01)`` priors with little data) the gradient is nearly constant and
+        that estimate blows up, freezing the chains (issue #29). When an update's estimate
+        exceeds the draw variance by more than 1e6 times in some coordinate (it can never
+        exceed it in the population), that chain switches to the draw-variance estimate for
+        the rest of warmup. Chains that never trip it sample exactly as nutpie's ``Diag``;
+        ``sample_stats.attrs["mass_matrix_guard_fallback_chains"]`` counts those that did.
+        ``"draw"``: diagonal from the draw variance only, as PyMC's and Stan's NUTS (nutpie's
+        ``adaptation="draw_diag"``), for the whole warmup.
         ``"low_rank"``: nutpie's low-rank plus diagonal adaptation
         (``nutpie.sample(..., low_rank_modified_mass_matrix=True)``), for posteriors with
         strong correlations. A dense mass matrix is not available (nuts-rs 0.18.3 has none).
+    mass_matrix_guard : float or False
+        The guard ratio of ``mass_matrix="diag"`` (default 1e6); ``False`` turns the guard
+        off, giving nutpie's unguarded estimate (same draws as nutpie for the same settings).
     name : str, optional
         Symbol prefix for the generated library (default derived from the model name).
     return_raw : bool
@@ -324,12 +332,18 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
             warnings.warn(f"`{k}` is ignored by pytensor-mojo: {_IGNORED_WHY[k]}",
                           UserWarning, stacklevel=2)
     opts = _nuts_options(dict(target_accept=target_accept, maxdepth=maxdepth,
-                              max_energy_error=max_energy_error, mass_matrix=mass_matrix),
+                              max_energy_error=max_energy_error, mass_matrix=mass_matrix,
+                              mass_matrix_guard=mass_matrix_guard),
                          nuts, nuts_sampler_kwargs, kwargs)
     target_accept, maxdepth = opts["target_accept"], opts["maxdepth"]
     max_energy_error, mass_matrix = opts["max_energy_error"], opts["mass_matrix"]
     if mass_matrix not in MASS_MATRICES:
         raise ValueError(f"mass_matrix must be one of {MASS_MATRICES}, got {mass_matrix!r}")
+    guard = opts["mass_matrix_guard"]
+    if guard is True:
+        guard = _DEFAULTS["mass_matrix_guard"]
+    if guard is not False and not (isinstance(guard, (int, float, np.number)) and guard >= 1):
+        raise ValueError(f"mass_matrix_guard must be a ratio >= 1 or False, got {guard!r}")
     if not (isinstance(maxdepth, (int, np.integer)) and 1 <= maxdepth <= 30):
         raise ValueError(f"maxdepth must be an integer in [1, 30], got {maxdepth!r}")
     if not max_energy_error > 0:
@@ -387,6 +401,10 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
             cmd += ["--max-energy-error", repr(float(max_energy_error))]
         if mass_matrix != "diag":
             cmd += ["--mass-matrix", {"draw": "draw", "low_rank": "low-rank"}[mass_matrix]]
+        if guard is False:
+            cmd += ["--mass-matrix-guard", "off"]
+        elif guard != _DEFAULTS["mass_matrix_guard"]:
+            cmd += ["--mass-matrix-guard", repr(float(guard))]
         if init != "uniform":
             ip = pathlib.Path(d) / "init.f64"
             x0 = _start_point(cmodel, initvals)
@@ -514,6 +532,9 @@ def raw_to_datatree(model, raw, *, source_model=None, include_transformed: bool 
     attrs = {g: arviz_base.make_attrs(run if g in ("posterior", "sample_stats") else None,
                                       inference_library=pytensor_mojo)
              for g in groups}
+    guard = raw.get("mass_matrix_guard") or {}
+    if guard.get("threshold") is not None:     # absent from older builds; None: guard unused
+        attrs["sample_stats"]["mass_matrix_guard_fallback_chains"] = int(guard["fallback_chains"])
     dt = arviz_base.from_dict(groups, coords=all_coords, dims=all_dims,
                               sample_dims=["chain", "draw"], attrs=attrs)
     dt.attrs["sampling_time"] = raw["sample_seconds"]

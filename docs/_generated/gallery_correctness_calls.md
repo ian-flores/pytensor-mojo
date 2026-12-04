@@ -16,5 +16,4 @@
 | probabilistic_matrix_factorization | 0 | not-reached | notebook timeout before our backend ran | - | - | - / - | - | - |
 | putting_workflow | 2 | fail | R-hat 1.744 (PyMC 1.541, nutpie 1.019) | 1.744 | 6 | 1017 / 1514 | 1.1 | 0.9 |
 | putting_workflow | 3 | unconverged | no sampler converges: best R-hat 1.54, ours 1.01 | 1.006 | 991 | 0 / 0 | 1.2 | 3.4 |
-| survival_analysis | 0 | fail (nutpie too) | mean z 7.6 (lambda0[36]); sd z 25.1 (lambda0[49]) | 5.545 | 4 | 0 / 0 | 7.6 | 25.1 |
 | variational_api_quickstart | 2 | unconverged | no sampler converges: best R-hat 1.07, ours 1.26 | 1.261 | 12 | 0 / 0 | 0.4 | 0.4 |

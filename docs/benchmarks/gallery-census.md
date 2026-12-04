@@ -4,9 +4,10 @@
     We ran all 151 notebooks of the PyMC example gallery on one laptop.
     92 no longer run on current PyMC (old PyMC3, Theano or ArviZ code). Of the rest,
     41 have models that pytensor-mojo compiles in full. Across their 199 sampler calls,
-    **183 give the same posterior as PyMC**. The other 16 are explained
-    [below](#does-it-give-the-same-answers-as-pymc); one of them (`survival_analysis`) is a real
-    sampler problem that nutpie shares. Speed across the whole gallery has not been timed on a
+    **184 give the same posterior as PyMC**. The other 15 are explained
+    [below](#does-it-give-the-same-answers-as-pymc): models no sampler handles reliably
+    (three of them borderline fails) and one time-out. `survival_analysis`, where nutpie's sampler fails, passes since the
+    mass-matrix guard (#29). Speed across the whole gallery has not been timed on a
     quiet machine yet (the next phase); a first 10-notebook pilot measured a median 3.5x
     over nutpie. Terms: [glossary](../glossary.md).
 
@@ -42,7 +43,7 @@ How to read this:
   way, which points at the sampler both share rather than at the compiled model;
 - **not-reached**: the notebook ran out of time before our sampler's turn.
 
-Why the four failures fail:
+Why the three failures fail:
 
 - **conditional_autoregressive_priors, call 2: chance.** Its convergence score (R-hat) came out
   at 1.053, just over the line. Re-run with a different random seed, it passes (1.009), as do
@@ -56,13 +57,17 @@ Why the four failures fail:
   1,000 to 2,000 divergences, a sign the results cannot be trusted. pytensor-mojo's answer agrees
   with PyMC's; it counts as a fail only because nutpie's convergence score happened to look
   better.
-- **survival_analysis, call 0: a real, open problem in the sampler.** PyMC's own sampler
-  handles this model. The sampler that nutpie and pytensor-mojo share (nuts-rs) does not: its
-  chains end up disagreeing (R-hat 5.5 for pytensor-mojo, 13.2 for nutpie), although all three
-  samplers take similarly long trajectories. Tracked in
-  [#29](https://github.com/ian-flores/pytensor-mojo/issues/29). The compiled
-  model is not the cause: its output matches PyMC's to 10 digits. For now, sample this model
-  with PyMC's own sampler.
+
+**survival_analysis, call 0: fixed by the mass-matrix guard.** This call used to fail: the
+sampler pytensor-mojo shares with nutpie (nuts-rs) estimates the mass matrix from the
+variance of the gradients, and on this model's flat exponential tails (vague
+`Gamma(0.01, 0.01)` hazards with no events) that estimate blows up, so the chains froze in
+different places (R-hat 5.5 for pytensor-mojo, 13.2 for nutpie). pytensor-mojo now detects
+the blow-up and falls back to the draw variance, as PyMC does: R-hat 1.007 and bulk ESS 731
+(PyMC 1.007 and 774), and the call passes
+([#29](https://github.com/ian-flores/pytensor-mojo/issues/29)). nutpie still fails it. The
+guard also fires on putting_workflow call 2, which stays a fail (R-hat 1.736 against 1.744
+before). On every other call it leaves the draws exactly as they were.
 
 Every call that did not pass outright:
 
