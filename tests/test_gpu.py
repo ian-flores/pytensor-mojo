@@ -97,3 +97,20 @@ def test_data_parallel_poisson_on_gpu_matches_cpu_kernel(gpu, dtype, tol):
     print(r)
     assert r["lp_rel_err"] < tol
     assert r["grad_rel_err"] < tol
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_nuts_with_gpu_evaluations_matches_cpu_posterior(gpu, dtype):
+    # mojo-nuts sampling a library whose logp + gradient run on the GPU (the sampler ABI's
+    # `_gpu_init` path), against the generated CPU kernel for the same model.
+    if dtype == "float64" and sys.platform == "darwin":
+        pytest.skip("Apple GPUs have no float64")
+    import sample_on_gpu
+    from nuts_bench.runners import BIN
+    if not BIN.exists():
+        pytest.skip("build sampler: pixi run build-sampler")
+    r = sample_on_gpu.run(5000, dtype, chains=2, tune=300, draws=500, seed=1)
+    print(r)
+    assert r["gpu_divergences"] == 0
+    assert r["mean_diff_in_sd"] < 0.2      # two independent 1000-draw runs
+    assert r["sd_ratio_off"] < 0.2

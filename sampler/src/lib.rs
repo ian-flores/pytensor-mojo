@@ -27,6 +27,16 @@ use thiserror::Error;
 
 type DimFn = unsafe extern "C" fn(*const f64) -> i32;
 type LogpGradFn = unsafe extern "C" fn(*const f64, *const f64, *mut f64, *mut f64) -> i32;
+type GpuInitFn = unsafe extern "C" fn(*const f64) -> usize;
+type GpuFreeFn = unsafe extern "C" fn(usize);
+
+/// State of a model whose `logp_grad` runs on a GPU: the context handle returned by
+/// `<name>_gpu_init`, and a lock, because one GPU context serves every chain.
+struct GpuState {
+    handle: usize,
+    free: Option<GpuFreeFn>,
+    lock: std::sync::Mutex<()>,
+}
 
 /// A loaded Mojo model: the library handle, the two symbols and the model data buffer.
 pub struct MojoLib {
@@ -34,10 +44,26 @@ pub struct MojoLib {
     logp_grad: LogpGradFn,
     data: Vec<f64>,
     dim: usize,
+    gpu: Option<GpuState>,
+}
+
+impl Drop for MojoLib {
+    fn drop(&mut self) {
+        if let Some(g) = &self.gpu
+            && let Some(free) = g.free
+        {
+            // SAFETY: the handle came from this library's `_gpu_init` and is freed once.
+            unsafe { free(g.handle) }
+        }
+    }
 }
 
 impl MojoLib {
     /// Load `path`, resolve `<name>_dim` and `<name>_logp_grad`, and bind `data`.
+    ///
+    /// A library that also exports `<name>_gpu_init(data) -> handle` keeps its data on a GPU:
+    /// it is initialized once here, `logp_grad` then receives the handle in place of `data`,
+    /// and calls from different chains are serialized. `<name>_gpu_free(handle)` is optional.
     pub fn load(path: &str, name: &str, data: Vec<f64>) -> Result<Self> {
         // SAFETY: loading a library we built ourselves; symbols have the documented ABI.
         unsafe {
@@ -54,11 +80,30 @@ impl MojoLib {
             if dim <= 0 {
                 return Err(anyhow!("{name}_dim returned {dim}"));
             }
+            let gpu = match lib.get::<GpuInitFn>(format!("{name}_gpu_init").as_bytes()) {
+                Ok(init) => {
+                    let handle = (*init)(dptr);
+                    if handle == 0 {
+                        return Err(anyhow!("{name}_gpu_init failed (no GPU context?)"));
+                    }
+                    let free = lib
+                        .get::<GpuFreeFn>(format!("{name}_gpu_free").as_bytes())
+                        .ok()
+                        .map(|f| *f);
+                    Some(GpuState {
+                        handle,
+                        free,
+                        lock: std::sync::Mutex::new(()),
+                    })
+                }
+                Err(_) => None,
+            };
             Ok(Self {
                 _lib: lib,
                 logp_grad,
                 data,
                 dim: dim as usize,
+                gpu,
             })
         }
     }
@@ -72,6 +117,19 @@ impl MojoLib {
         assert_eq!(x.len(), self.dim);
         assert_eq!(grad.len(), self.dim);
         let mut lp = 0.0f64;
+        if let Some(g) = &self.gpu {
+            let _one_at_a_time = g.lock.lock().unwrap_or_else(|e| e.into_inner());
+            // SAFETY: as below; the handle stands in for the data pointer by the GPU ABI.
+            let rc = unsafe {
+                (self.logp_grad)(
+                    g.handle as *const f64,
+                    x.as_ptr(),
+                    grad.as_mut_ptr(),
+                    &mut lp,
+                )
+            };
+            return (rc, lp);
+        }
         let dptr = if self.data.is_empty() {
             std::ptr::null()
         } else {

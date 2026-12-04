@@ -35,3 +35,17 @@ from pytensor_mojo.ndlinker import CapiModel
 cm = CapiModel(so_path, "m", data)
 status, logp, grad = cm(x)
 ```
+
+## Libraries that evaluate on a GPU
+
+A model library may keep its data on a GPU. It then also exports:
+
+| Symbol | Purpose |
+|---|---|
+| `<name>_gpu_init(data) -> handle` | Called once after loading. Creates the GPU context, copies the data to the device and returns a non-zero handle (0 on failure). |
+| `<name>_gpu_free(handle)` | Optional. Called when the sampler drops the library. |
+
+When `_gpu_init` is present, `mojo-nuts` passes the handle to `<name>_logp_grad` in place of
+the `data` pointer and holds a lock around each call, because one GPU context serves all
+chains. Chains therefore take turns on the GPU. `gpu/poisson_glm_gpu.mojo` is the one
+library that does this so far (hand-written; see issue #56).
