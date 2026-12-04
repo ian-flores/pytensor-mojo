@@ -68,5 +68,3 @@ three). The raw results are in `bench/phase3_results.json` and `bench/phase4_res
   same on both sides, so the result is decided by sampler and thread overhead. That overhead
   was already 0.93x in rev 0.1.0. The vectorized math adds 13 ns per evaluation here, which is
   about 0.7 ms of a 17.6 ms run, so rev 0.2-dev has a small regression on this model.
-- **The full log**, with controls such as the same algorithm hand-written in numba and the
-  hand-written Mojo kernels, is in the [research log](FINDINGS.md).

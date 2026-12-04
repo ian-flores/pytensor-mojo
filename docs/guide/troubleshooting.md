@@ -77,4 +77,4 @@ and ours does not on some other model, please report it.
 PyTensor stores Python float literals such as the `5.0` in `pm.Normal("mu", 0, 5.0)` as
 float32 constants. pytensor-mojo reproduces PyTensor's graph exactly, so it agrees with PyMC,
 but a comparison against SciPy will differ slightly. Write `np.float64(5.0)` when you need
-exact constants. See [Upstream issues](../upstream-issues.md).
+exact constants.

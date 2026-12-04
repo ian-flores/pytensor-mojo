@@ -7,10 +7,15 @@ edit_uri: ""
 copyright: Apache-2.0
 
 docs_dir: docs
+# Development notes stay in the repository but are not part of the site.
 exclude_docs: |
   _generated/
   gen/
   overrides/
+  plans/
+  FINDINGS.md
+  backend_interface.md
+  upstream-issues.md
 
 theme:
   name: material
@@ -78,33 +83,25 @@ validation:
   anchors: warn
 
 nav:
-  - Start here:
-      - Home: index.md
-      - Results: results.md
-      - Getting started: getting-started.md
-      - Glossary: glossary.md
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Results: results.md
   - User guide:
       - Compiling models: guide/compiling.md
       - The mojo-nuts sampler: guide/sampler-cli.md
       - Troubleshooting: guide/troubleshooting.md
-      - Environment flags: guide/flags.md
-      - The C ABI: guide/c-abi.md
-      - The MOJO_ND PyTensor mode: guide/pytensor-mode.md
   - Reference:
       - Supported distributions and ops: reference/supported.md
       - Python API: reference/api.md
-      - How it works: concepts.md
+      - Environment flags: guide/flags.md
+      - The C ABI: guide/c-abi.md
+      - Glossary: glossary.md
   - Benchmark details:
       - Sampling performance: benchmarks.md
       - posteriordb: benchmarks/posteriordb.md
       - PyMC gallery: benchmarks/gallery-census.md
       - Special-function accuracy: accuracy.md
-  - Project:
+  - About:
+      - How it works: concepts.md
       - Limitations and roadmap: limitations.md
       - Revision history: changelog.md
-      - Contributing: contributing.md
-      - Upstream issues: upstream-issues.md
-  - Development notes:
-      - "Plan: PyMC gallery benchmark": plans/pymc-gallery-benchmark.md
-      - Research log, phases 1-4: FINDINGS.md
-      - Backend interface notes: backend_interface.md

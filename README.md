@@ -130,8 +130,7 @@ PYTHONPATH=. pixi run python example.py  # repository checkout, not installed
 
 The first call compiles the model in about a second, and later calls are served from a
 cache. Pass parameters as `np.float64(...)` rather than Python floats, because PyTensor
-otherwise stores them as float32 constants (see
-[Upstream issues](https://ian-flores.github.io/pytensor-mojo/upstream-issues/)).
+otherwise stores them as float32 constants (see [Upstream issues](docs/upstream-issues.md)).
 
 ## Correctness
 
@@ -167,7 +166,7 @@ otherwise stores them as float32 constants (see
 - [User guide](https://ian-flores.github.io/pytensor-mojo/guide/compiling/): compiling models,
   the C ABI, the `mojo-nuts` CLI, environment flags, troubleshooting
 - [Limitations and roadmap](https://ian-flores.github.io/pytensor-mojo/limitations/)
-- [Upstream issues found](https://ian-flores.github.io/pytensor-mojo/upstream-issues/): Mojo
+- [Upstream issues found](docs/upstream-issues.md): Mojo
   `exp` accuracy, a nuts-rs storage panic, PyMC float32 literals, SciPy `gammaln` near its
   zeros
 - [Research log](docs/FINDINGS.md): every measurement, phase by phase

@@ -23,8 +23,7 @@ compiled function against PyMC, then samples the model three ways: with PyMC's o
 (the reference), with nutpie, and with pytensor-mojo. The notebook then carries on with PyMC's
 result, so it runs as its authors intended.
 
-This page has the results first and the method at the end. It is part of a larger
-[gallery benchmark plan](../plans/pymc-gallery-benchmark.md); timing every notebook is the
+This page has the results first and the method at the end. Timing every notebook is the
 next step.
 
 ## Does it give the same answers as PyMC?

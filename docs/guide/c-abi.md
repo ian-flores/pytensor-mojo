@@ -17,7 +17,7 @@ int32_t m_run(int64_t* tab, int64_t* shp);
 |---|---|
 | `m_dim` | Returns the length of `x` and `grad` |
 | `m_logp_grad` | Reads `x[0..dim)`, writes `grad[0..dim)` and `*logp`. Returns 0 on success, or 1 if a parameter check failed or logp is not finite. A non-zero status is reported to nuts-rs as a recoverable error, so the point is rejected. |
-| `m_run` | Generic entry point. `tab` holds buffer addresses (inputs, array constants, outputs) and `shp` the input dims. Used by the [MOJO_ND mode](pytensor-mode.md). |
+| `m_run` | Generic entry point. `tab` holds buffer addresses (inputs, array constants, outputs) and `shp` the input dims. Used by the [MOJO_ND mode](compiling.md#running-your-own-pytensor-graphs-mojo_nd). |
 
 Properties of `m_logp_grad`:
 
