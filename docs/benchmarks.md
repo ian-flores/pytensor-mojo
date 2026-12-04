@@ -1,15 +1,20 @@
 # Benchmarks
 
-Everything here was measured on **one machine: an Apple M1 Pro laptop** (8 performance + 2
-efficiency cores, macOS 27.2).
+pytensor-mojo is built and tested on three kinds of machine. The detailed results on this
+page come from the Apple laptop; the five-model benchmark was repeated on the two Linux
+servers.
 
-| Platform | Status |
-|---|---|
-| macOS, Apple Silicon (M1 Pro) | tested: all results below |
-| Linux, x86-64 | not yet built or tested |
-| Linux, ARM64 | not yet built or tested |
-| NVIDIA GPU | not yet built or tested |
-| Apple GPU | one early experiment only (float32, about 1e-7 error); not usable yet |
+| Platform | Machine | Test suite | Benchmarked |
+|---|---|---|---|
+| macOS, Apple Silicon | Apple M1 Pro laptop, 10 cores | passes | yes |
+| Linux, x86-64 | Google Cloud c4-standard-16 (Intel Xeon 8581C), 16 cores | passes, with one known difference (below) | yes |
+| Linux, ARM64 | Google Cloud c4a-standard-16 (Arm Neoverse-V2), 16 cores | passes | yes |
+| NVIDIA GPU | | not built or tested | no |
+| Apple GPU | | one early float32 experiment; not usable yet | no |
+
+The known difference on x86-64: one test documents a failure of nutpie's default sampler
+tuning on a particular model and random seed. On x86-64 that seed happens not to trigger
+it, so the test does not apply there.
 
 Three samplers are compared. All three run the same algorithm (NUTS) on the same PyMC model:
 
@@ -43,6 +48,16 @@ so it gains a lot. Eight schools has 8 observations: evaluating it takes about 5
 nanoseconds, the sampler's own work about 700 per step, and there is nothing left to speed up.
 
 PyMC's own sampler was not part of this benchmark.
+
+### The same five models on three machines
+
+Each cell shows nutpie's time, then pytensor-mojo's, on that machine.
+
+--8<-- "machines_table.md"
+
+The gain is largest on the x86 server and smallest on the ARM server, where pytensor-mojo's
+own code runs about half as fast as on the other two machines. Eight schools is slower
+than nutpie everywhere, for the reason given above.
 
 ### 196 real models from PyMC's example notebooks
 

@@ -33,7 +33,7 @@ gallery notebook or test model):
 
 ## Other limits
 
-- **Platform:** Apple Silicon Macs only so far.
+- **Platform:** Apple Silicon Macs, and Linux on x86-64 or ARM64. No GPUs.
 - **Sampler:** NUTS with a diagonal or low-rank mass matrix; no dense mass matrix.
 - **Linear algebra:** plain loops without BLAS, meant for matrices up to about 100 x 100.
   Larger Gaussian processes run, but slower than nutpie.

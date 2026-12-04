@@ -24,7 +24,8 @@ idata = sample(model, chains=4, tune=1000, draws=1000)   # instead of pm.sample(
 <figcaption>Time to sample 4 chains of 1000 warmup + 1000 draws, compile time excluded. Median of 5 runs on an Apple M1 Pro. Lower is better.</figcaption>
 </figure>
 
-- **Models with thousands of observations: 2x to 5.5x faster than nutpie.**
+- **Models with thousands of observations: 2x to 5.5x faster than nutpie** on this laptop,
+  1.6x to 7.9x on Linux servers.
 - **Small models: about the same as nutpie**, because the sampler's own work dominates.
 - Across 196 sampler calls from PyMC's example notebooks, the median is 2.1x faster than
   nutpie and 23x faster than PyMC's own sampler.
@@ -44,12 +45,12 @@ posterior. The other 16 are almost all models that no sampler converges on.
 |---|---|
 | **Good fit** | Continuous PyMC models sampled with NUTS: GLMs, hierarchical models, mixtures, Gaussian processes, time series and simple ODEs, especially with a lot of data |
 | **Not supported** | Discrete parameters, samplers other than NUTS, variational inference, minibatching. [What's supported](reference/supported.md) |
-| **Where it runs** | **Apple Silicon Macs only**, so far |
+| **Where it runs** | Apple Silicon Macs, and Linux on x86-64 or ARM64. No GPUs yet |
 
 ## Status
 
 An experimental research prototype by a single maintainer, not part of PyMC, with no stable
-API. Every number on this site was measured on one Apple M1 Pro laptop. It has not yet been
-built or tested on Linux (x86-64 or ARM) or on GPUs; that is the next piece of work.
+API. It is tested on an Apple M1 Pro laptop and on Linux x86-64 and ARM64 servers; most
+numbers on this site come from the laptop. It does not run on GPUs.
 
 Next: [get started](getting-started.md), or read the [benchmarks](benchmarks.md).

@@ -1,0 +1,287 @@
+[
+ {
+  "model": "robust_studentt_N5000",
+  "dim": 6,
+  "gen_build_s": 3.516986905000067,
+  "nutpie_compile_s": 2.557361247000017,
+  "gen_kernel_us": 19.5844369,
+  "numba_kernel_us": 75.90269843499982,
+  "rows": [
+   {
+    "impl": "generated-mojo+nuts-rs",
+    "seconds": 0.239474603,
+    "grad_evals": 38219,
+    "min_ess": 2505.335135529249,
+    "max_rhat": 1.0005901092904599,
+    "divergences": 0
+   },
+   {
+    "impl": "nutpie-numba",
+    "seconds": 1.9883768770000643,
+    "seconds_full": 1.9439167630002885,
+    "grad_evals": 37781,
+    "min_ess": 2539.1987088743094,
+    "max_rhat": 1.00106147142771,
+    "divergences": 0
+   },
+   {
+    "impl": "generated-mojo+nuts-rs",
+    "seconds": 0.328887547,
+    "grad_evals": 38393,
+    "min_ess": 2619.2511560152257,
+    "max_rhat": 1.0013744069382027,
+    "divergences": 0
+   },
+   {
+    "impl": "nutpie-numba",
+    "seconds": 2.5191836260000855,
+    "seconds_full": 2.1599070030001712,
+    "grad_evals": 38075,
+    "min_ess": 2585.1941780354578,
+    "max_rhat": 1.0016157864677868,
+    "divergences": 0
+   },
+   {
+    "impl": "generated-mojo+nuts-rs",
+    "seconds": 0.242276822,
+    "grad_evals": 38228,
+    "min_ess": 2773.4344054947933,
+    "max_rhat": 1.0010822686262961,
+    "divergences": 0
+   },
+   {
+    "impl": "nutpie-numba",
+    "seconds": 1.9316901899996992,
+    "seconds_full": 2.0544668980001006,
+    "grad_evals": 38734,
+    "min_ess": 2604.0459904766863,
+    "max_rhat": 1.001206014786755,
+    "divergences": 0
+   },
+   {
+    "impl": "generated-mojo+nuts-rs",
+    "seconds": 0.318060847,
+    "grad_evals": 38679,
+    "min_ess": 2839.621577199668,
+    "max_rhat": 1.001896644083668,
+    "divergences": 0
+   },
+   {
+    "impl": "nutpie-numba",
+    "seconds": 1.68737923100025,
+    "seconds_full": 1.9723950140000852,
+    "grad_evals": 37456,
+    "min_ess": 2502.3035050330573,
+    "max_rhat": 1.0015076627445971,
+    "divergences": 0
+   },
+   {
+    "impl": "generated-mojo+nuts-rs",
+    "seconds": 0.261728215,
+    "grad_evals": 39007,
+    "min_ess": 2585.5978502682724,
+    "max_rhat": 1.0017192963229644,
+    "divergences": 0
+   },
+   {
+    "impl": "nutpie-numba",
+    "seconds": 1.6396557009998105,
+    "seconds_full": 2.066403984000317,
+    "grad_evals": 37522,
+    "min_ess": 2449.1362890414794,
+    "max_rhat": 1.002373745250912,
+    "divergences": 0
+   }
+  ]
+ },
+ {
+  "model": "poisson_glm_N10000",
+  "dim": 6,
+  "gen_build_s": 3.1160383379997256,
+  "nutpie_compile_s": 0.7119019070000832,
+  "gen_kernel_us": 22.90052675,
+  "numba_kernel_us": 82.02698636999912,
+  "rows": [
+   {
+    "impl": "generated-mojo+nuts-rs",
+    "seconds": 0.315023098,
+    "grad_evals": 32815,
+    "min_ess": 5005.1006053615165,
+    "max_rhat": 1.001227275089958,
+    "divergences": 0
+   },
+   {
+    "impl": "nutpie-numba",
+    "seconds": 1.706551338999816,
+    "seconds_full": 1.7751898370001982,
+    "grad_evals": 32308,
+    "min_ess": 4815.274837616492,
+    "max_rhat": 1.0030302059869598,
+    "divergences": 0
+   },
+   {
+    "impl": "generated-mojo+nuts-rs",
+    "seconds": 0.295554695,
+    "grad_evals": 32520,
+    "min_ess": 4662.087489243197,
+    "max_rhat": 1.0028392992554154,
+    "divergences": 0
+   },
+   {
+    "impl": "nutpie-numba",
+    "seconds": 1.7790656090000994,
+    "seconds_full": 1.6720285700002933,
+    "grad_evals": 31809,
+    "min_ess": 4922.786924053471,
+    "max_rhat": 1.001489244106634,
+    "divergences": 0
+   },
+   {
+    "impl": "generated-mojo+nuts-rs",
+    "seconds": 0.3125152,
+    "grad_evals": 32559,
+    "min_ess": 4709.889480237929,
+    "max_rhat": 1.001561505954963,
+    "divergences": 0
+   },
+   {
+    "impl": "nutpie-numba",
+    "seconds": 1.6989883770002052,
+    "seconds_full": 1.566377121000187,
+    "grad_evals": 32081,
+    "min_ess": 5142.406547096094,
+    "max_rhat": 1.002897144931194,
+    "divergences": 0
+   },
+   {
+    "impl": "generated-mojo+nuts-rs",
+    "seconds": 0.25317731,
+    "grad_evals": 31881,
+    "min_ess": 5023.171045352973,
+    "max_rhat": 1.0028059794359385,
+    "divergences": 0
+   },
+   {
+    "impl": "nutpie-numba",
+    "seconds": 1.672463561999848,
+    "seconds_full": 1.3981272470000476,
+    "grad_evals": 32336,
+    "min_ess": 4872.863690521161,
+    "max_rhat": 1.0016012301046275,
+    "divergences": 0
+   },
+   {
+    "impl": "generated-mojo+nuts-rs",
+    "seconds": 0.318527093,
+    "grad_evals": 32273,
+    "min_ess": 5022.458037382296,
+    "max_rhat": 1.002288844275069,
+    "divergences": 0
+   },
+   {
+    "impl": "nutpie-numba",
+    "seconds": 1.8166599500000302,
+    "seconds_full": 1.7521662979997927,
+    "grad_evals": 33046,
+    "min_ess": 5024.689595929525,
+    "max_rhat": 1.001555429553292,
+    "divergences": 0
+   }
+  ]
+ },
+ {
+  "model": "beta_binomial_G200",
+  "dim": 202,
+  "gen_build_s": 3.553460097000425,
+  "nutpie_compile_s": 1.0102926320000734,
+  "gen_kernel_us": 2.1164495000000003,
+  "numba_kernel_us": 7.912442999895575,
+  "rows": [
+   {
+    "impl": "generated-mojo+nuts-rs",
+    "seconds": 0.092207091,
+    "grad_evals": 97750,
+    "min_ess": 2559.213520291078,
+    "max_rhat": 1.0057354971089811,
+    "divergences": 0
+   },
+   {
+    "impl": "nutpie-numba",
+    "seconds": 0.3217147489999661,
+    "seconds_full": 0.3863948640000672,
+    "grad_evals": 94551,
+    "min_ess": 2274.031157688752,
+    "max_rhat": 1.006383744136847,
+    "divergences": 0
+   },
+   {
+    "impl": "generated-mojo+nuts-rs",
+    "seconds": 0.091394166,
+    "grad_evals": 94648,
+    "min_ess": 2152.415520125801,
+    "max_rhat": 1.0048688262191168,
+    "divergences": 0
+   },
+   {
+    "impl": "nutpie-numba",
+    "seconds": 0.314148337000006,
+    "seconds_full": 0.37397953500021686,
+    "grad_evals": 92667,
+    "min_ess": 2128.4378254982066,
+    "max_rhat": 1.0049861298996239,
+    "divergences": 0
+   },
+   {
+    "impl": "generated-mojo+nuts-rs",
+    "seconds": 0.095995532,
+    "grad_evals": 96777,
+    "min_ess": 2155.834166551185,
+    "max_rhat": 1.0072834294671331,
+    "divergences": 0
+   },
+   {
+    "impl": "nutpie-numba",
+    "seconds": 0.3326456390000203,
+    "seconds_full": 0.39550840899983086,
+    "grad_evals": 97039,
+    "min_ess": 2347.4836120818763,
+    "max_rhat": 1.007090799223291,
+    "divergences": 0
+   },
+   {
+    "impl": "generated-mojo+nuts-rs",
+    "seconds": 0.093892427,
+    "grad_evals": 92255,
+    "min_ess": 1976.177640843915,
+    "max_rhat": 1.0102671735864124,
+    "divergences": 0
+   },
+   {
+    "impl": "nutpie-numba",
+    "seconds": 0.3554779639998742,
+    "seconds_full": 0.3925703740001154,
+    "grad_evals": 94360,
+    "min_ess": 1993.3855856344649,
+    "max_rhat": 1.0052169151685884,
+    "divergences": 0
+   },
+   {
+    "impl": "generated-mojo+nuts-rs",
+    "seconds": 0.094342325,
+    "grad_evals": 96946,
+    "min_ess": 2139.7944300700783,
+    "max_rhat": 1.0053261018409543,
+    "divergences": 0
+   },
+   {
+    "impl": "nutpie-numba",
+    "seconds": 0.343231939999896,
+    "seconds_full": 0.390352052000253,
+    "grad_evals": 95526,
+    "min_ess": 2191.328016817209,
+    "max_rhat": 1.0046045865644553,
+    "divergences": 0
+   }
+  ]
+ }
+]
