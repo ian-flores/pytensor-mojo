@@ -9,8 +9,8 @@ servers.
 | macOS, Apple Silicon | Apple M1 Pro laptop, 10 cores | passes | yes |
 | Linux, x86-64 | Google Cloud c4-standard-16 (Intel Xeon 8581C), 16 cores | passes, with one known difference (below) | yes |
 | Linux, ARM64 | Google Cloud c4a-standard-16 (Arm Neoverse-V2), 16 cores | passes | yes |
-| NVIDIA GPU | | not built or tested | no |
-| Apple GPU | | one early float32 experiment; not usable yet | no |
+| NVIDIA GPU | Google Cloud g2-standard-8 (NVIDIA L4) | one hand-written test kernel only ([below](#gpus)) | no sampling yet |
+| Apple GPU | Apple M1 Pro | the same test kernel, float32 only | no sampling yet |
 
 The known difference on x86-64: one test documents a failure of nutpie's default sampler
 tuning on a particular model and random seed. On x86-64 that seed happens not to trigger
@@ -73,6 +73,23 @@ these models are small (the median nutpie time is 0.07 s).
 **Where it is slower than nutpie.** Mostly Gaussian-process models, 2x to 6x slower. Their
 time goes into Cholesky factorizations and matrix products, which pytensor-mojo computes with
 plain loops where nutpie calls an optimized BLAS library.
+
+## GPUs
+
+pytensor-mojo cannot sample on a GPU yet. What exists is one hand-written test: the eight
+schools model evaluated at a million points at once, one GPU thread per point. It shows
+that Mojo's GPU support works on these machines and how accurate it is, nothing more.
+
+| GPU | Precision | Time per point | Largest error against the CPU |
+|---|---|---:|---:|
+| NVIDIA L4 | 32-bit | 0.36 ns | 1.7e-6 |
+| NVIDIA L4 | 64-bit | 1.21 ns | 1.2e-11 |
+| Apple M1 Pro | 32-bit | 2.4 ns | 1.7e-6 |
+
+One CPU thread takes 90 to 200 ns per point on these machines. Apple GPUs have no 64-bit
+numbers. The times cover the GPU computation only, not moving data to and from the GPU, and
+nothing here is generated from a PyMC model. Sampling on a GPU is tracked in
+[issue #56](https://github.com/ian-flores/pytensor-mojo/issues/56).
 
 ## Does it give the same answers as PyMC?
 

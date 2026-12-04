@@ -1,4 +1,4 @@
-"""Apple-GPU (Metal) float32 checks. Skipped when the GPU build/run is unavailable."""
+"""GPU checks (Apple Metal float32; NVIDIA float32 and float64). Skipped when no supported GPU."""
 import pathlib, subprocess, sys
 import pytest
 
@@ -31,3 +31,14 @@ def test_float32_gpu_eight_schools_close_to_float64_cpu(gpu, scale):
     assert r["finite"]
     assert r["lp_max_rel"] < 1e-5
     assert r["g_max_normrel"] < 1e-5
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="Apple GPUs have no float64")
+@pytest.mark.parametrize("scale", [0.5, 1.0, 3.0])
+def test_float64_gpu_eight_schools_matches_float64_cpu(gpu, scale):
+    import run_gpu_check
+    r = run_gpu_check.run(20_000, scale=scale, seed=3, dtype="float64")
+    print(r)
+    assert r["finite"]
+    assert r["lp_max_rel"] < 1e-9
+    assert r["g_max_normrel"] < 1e-9

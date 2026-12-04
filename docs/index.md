@@ -51,6 +51,6 @@ posterior. The other 16 are almost all models that no sampler converges on.
 
 An experimental research prototype by a single maintainer, not part of PyMC, with no stable
 API. It is tested on an Apple M1 Pro laptop and on Linux x86-64 and ARM64 servers; most
-numbers on this site come from the laptop. It does not run on GPUs.
+numbers on this site come from the laptop. It does not sample on GPUs yet.
 
 Next: [get started](getting-started.md), or read the [benchmarks](benchmarks.md).
