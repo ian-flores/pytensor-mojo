@@ -46,6 +46,27 @@ def test_generated_gpu_kernel_matches_cpu_kernel(gpu, which, dtype, tol):
         g.close()
 
 
+@pytest.mark.parametrize("dtype,tol", DTYPES)
+@pytest.mark.parametrize("which", ["groups", "groups_poisson", "crossed", "groups_noncentered"])
+def test_generated_gpu_kernel_with_group_lookups_matches_cpu_kernel(gpu, which, dtype, tol):
+    """a[idx] and its scatter-add gradient: rows sorted by group, one partial sum per chunk."""
+    if dtype == "float64" and sys.platform == "darwin":
+        pytest.skip("Apple GPUs have no float64")
+    sys.path.insert(0, str(ROOT / "gpu"))
+    import generated_check as gcheck
+    r = gcheck.run(which, 20000 if which == "crossed" else 6000, dtype)  # 1000 crossed cells need rows
+    assert r["lp_err"] < tol and r["grad_err"] < tol
+    assert r["gpu_threads"][0] >= (1000 if which == "crossed" else 50)
+
+
+def test_group_lookups_with_too_few_rows_per_group_stay_on_cpu(gpu):
+    sys.path.insert(0, str(ROOT / "gpu"))
+    import generated_check as gcheck
+    from pytensor_mojo import gpucodegen as gc
+    with pytest.raises(NotImplementedError, match="rows per GPU thread"):
+        gc.compile_model_gpu(gcheck.groups(4000, G=1000), "tg_sparse_groups", "float32")
+
+
 def test_model_without_a_long_loop_is_refused(gpu):
     import phase4_sampling as p4
     from pytensor_mojo import gpucodegen as gc
@@ -70,3 +91,24 @@ def test_nuts_samples_a_generated_gpu_library(gpu):
     assert g["divergences"] == 0
     assert np.max(np.abs(G.mean(0) - C.mean(0)) / C.std(0)) < 0.2
     assert np.max(np.abs(G.std(0) / C.std(0) - 1)) < 0.2
+
+
+def test_sample_with_device_gpu_matches_cpu(gpu):
+    from nuts_bench.runners import BIN
+    if not BIN.exists():
+        pytest.skip("build sampler: pixi run build-sampler")
+    sys.path.insert(0, str(ROOT / "gpu"))
+    import generated_check as gcheck
+    from pytensor_mojo.sample import sample
+    model = gcheck.groups(6000)
+    kw = dict(chains=2, tune=300, draws=400, random_seed=3, compute_convergence_checks=False)
+    g = sample(model, device="gpu", **kw)
+    c = sample(model, **kw)
+    assert g.attrs["device"].startswith("gpu") and c.attrs["device"] == "cpu"
+    assert int(g["sample_stats"]["diverging"].sum()) == 0
+    for v in ("mu_a", "sd_a", "b", "s", "a"):
+        gm, cm = g["posterior"][v].mean(("chain", "draw")).values, c["posterior"][v].mean(("chain", "draw")).values
+        sd = c["posterior"][v].std(("chain", "draw")).values
+        assert np.max(np.abs(gm - cm) / sd) < 0.25, v
+    with pytest.raises(ValueError, match="device must be"):
+        sample(model, device="tpu", **kw)

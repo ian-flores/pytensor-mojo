@@ -174,7 +174,8 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
            mass_matrix_guard: float | bool | None = None, name: str | None = None, return_raw: bool = False,
            progressbar_theme=None, jitter_max_retries: int = 10, n_init: int = 200_000,
            mp_ctx=None, blas_cores="auto", backend=None, compile_kwargs=None,
-           keep_warning_stat: bool = False, **kwargs):
+           keep_warning_stat: bool = False, device: str = "cpu", gpu_dtype: str | None = None,
+           **kwargs):
     """Compile ``model`` with ``ndcodegen`` and sample it with ``mojo-nuts``.
 
     Takes ``pm.sample``'s arguments, so an existing call switches by changing the function:
@@ -275,6 +276,17 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
         off, giving nutpie's unguarded estimate (same draws as nutpie for the same settings).
     name : str, optional
         Symbol prefix for the generated library (default derived from the model name).
+    device : {"cpu", "gpu"}
+        ``"gpu"`` (experimental) evaluates the model's long data loops on the GPU: the data
+        stays on the device and each logp-and-gradient call launches one kernel per loop. It
+        pays off from roughly 100,000 rows per loop on an NVIDIA GPU; below that the fixed
+        cost per call makes it slower than the CPU. Models whose loops cannot move
+        (``pytensor_mojo.gpucodegen`` says why) raise ``NotImplementedError``. Chains share
+        the device, one evaluation at a time.
+    gpu_dtype : {"float32", "float64"}, optional
+        Precision of the device arithmetic with ``device="gpu"``. Default: ``"float64"``, and
+        ``"float32"`` on Apple GPUs, which have no float64. Partial sums are always added in
+        float64 on the host. ``"float32"`` is 2x to 3x faster on NVIDIA GPUs.
     return_raw : bool
         Return the decoded JSON result of ``mojo-nuts`` (unconstrained draws) instead.
     progressbar_theme, jitter_max_retries, n_init, mp_ctx, blas_cores, backend, compile_kwargs, keep_warning_stat
@@ -386,7 +398,17 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
             raise ValueError(f"var_names not in the model: {missing}")
 
     sym = name or _symbol(cmodel)
-    so, data, dim, _ = compile_model_capi(cmodel, sym)
+    if device == "gpu":
+        import sys
+
+        from .gpucodegen import compile_model_gpu
+        gpu_dtype = gpu_dtype or ("float32" if sys.platform == "darwin" else "float64")
+        sym = f"{sym}_gpu_{gpu_dtype}"
+        so, data, dim, _ = compile_model_gpu(cmodel, sym, gpu_dtype)
+    elif device == "cpu":
+        so, data, dim, _ = compile_model_capi(cmodel, sym)
+    else:
+        raise ValueError(f"device must be 'cpu' or 'gpu', got {device!r}")
     with tempfile.TemporaryDirectory() as d:
         dp = pathlib.Path(d) / "data.f64"
         out = pathlib.Path(d) / "out.json"
@@ -419,6 +441,7 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
     dt = raw_to_datatree(cmodel, raw, source_model=model, include_transformed=include_transformed,
                          coords=coords, dims=dims, tuning_steps=tune)
     dt.attrs["random_seed"] = base_seed
+    dt.attrs["device"] = device if device == "cpu" else f"gpu ({gpu_dtype})"
     if log_likelihood:
         dt = pm.compute_log_likelihood(dt, var_names=None if log_likelihood is True else log_likelihood,
                                        model=model, extend_inferencedata=True, progressbar=False)

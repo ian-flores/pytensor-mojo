@@ -1,4 +1,0 @@
-{'n': 100000, 'dtype': 'float32', 'gpu_seconds': 8.165, 'cpu_seconds': 1.936, 'mean_diff_in_sd': 0.0514, 'gpu_div': 0, 'gpu_steps': 16824, 'cpu_steps': 16822}
-{'n': 1000000, 'dtype': 'float32', 'gpu_seconds': 11.76, 'cpu_seconds': 34.028, 'mean_diff_in_sd': 0.0348, 'gpu_div': 0, 'gpu_steps': 16329, 'cpu_steps': 16815}
-{'n': 100000, 'dtype': 'float64', 'gpu_seconds': 13.909, 'cpu_seconds': 1.938, 'mean_diff_in_sd': 0.0131, 'gpu_div': 0, 'gpu_steps': 16894, 'cpu_steps': 16822}
-{'n': 1000000, 'dtype': 'float64', 'gpu_seconds': 20.258, 'cpu_seconds': 34.105, 'mean_diff_in_sd': 0.0181, 'gpu_div': 0, 'gpu_steps': 16559, 'cpu_steps': 16815}
