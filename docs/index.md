@@ -45,12 +45,13 @@ posterior. The other 15 are almost all models that no sampler converges on.
 |---|---|
 | **Good fit** | Continuous PyMC models sampled with NUTS: GLMs, hierarchical models, mixtures, Gaussian processes, time series and simple ODEs, especially with a lot of data |
 | **Not supported** | Discrete parameters, samplers other than NUTS, variational inference, minibatching. [What's supported](reference/supported.md) |
-| **Where it runs** | Apple Silicon Macs, and Linux on x86-64 or ARM64. No GPUs yet |
+| **Where it runs** | Apple Silicon Macs, and Linux on x86-64 or ARM64. Experimental: models with 100,000 or more rows can evaluate on an NVIDIA GPU ([results](benchmarks.md#gpus)) |
 
 ## Status
 
 An experimental research prototype by a single maintainer, not part of PyMC, with no stable
 API. It is tested on an Apple M1 Pro laptop and on Linux x86-64 and ARM64 servers; most
-numbers on this site come from the laptop. It does not sample on GPUs yet.
+numbers on this site come from the laptop. Sampling with the model evaluated on a GPU is new
+and covers only some models ([what works](benchmarks.md#gpus)).
 
 Next: [get started](getting-started.md), or read the [benchmarks](benchmarks.md).

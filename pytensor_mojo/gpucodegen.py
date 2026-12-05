@@ -1,0 +1,553 @@
+"""GPU code generation, first slice: run a model's fused data loop on the GPU.
+
+The CPU generator (``ndcodegen``) turns the per-row work of a model into one fused loop that
+accumulates sums. Here that loop becomes a GPU kernel: each GPU thread runs the scalar loop body
+over a chunk of rows and writes its partial sums; the host adds the partials in float64 and
+carries on with the rest of the generated code unchanged. Array constants (the data) live on the
+device, repacked so that everything a row reads is adjacent (one row-major table per loop, with
+identical columns stored once); per call the host uploads only the loop's scalar inputs.
+
+A loop is moved to the GPU when it is long enough, reads constant arrays and host scalars, and
+only accumulates (sums, column dots, all()). Group lookups are supported too: ``a[idx]`` with a
+constant index, and the matching scatter-add of the gradient. For those the rows are sorted by
+group on the device and cut into chunks that never cross a group boundary, so a lookup is one
+value per GPU thread and a scatter-add is one more partial sum that the host adds to its group.
+Loops with stored outputs or special functions without a device implementation stay on the CPU.
+Experimental; see issue #56.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+import subprocess
+
+import numpy as np
+
+from . import mojo_math as mm
+from . import ndcodegen as nd
+from ._paths import find_mojo, mojo_env
+
+CHUNK = 256      # rows per GPU thread: fewer, larger chunks mean less to copy back
+BLOCK = 256
+MIN_ROWS = 2048  # shorter loops are not worth a launch
+MIN_CHUNK = 16   # refuse group lookups that leave fewer rows than this per GPU thread on average
+
+# CPU prelude helpers with a device equivalent (std.math, generic over float32 / float64)
+DEVICE_FUNCS = {"sexp": "exp", "slog": "log", "slog1p": "log1p"}
+_STD = {"log", "log1p", "sqrt", "exp", "abs", "min", "max", "round"}
+
+
+class NotGpu(Exception):
+    """This loop stays on the CPU; the message says why."""
+
+
+def _prelude_defs():
+    return set(re.findall(r"^def (\w+)", nd.HEADER + mm.prelude(), flags=re.M))
+
+
+def _rewrite_loads(line):
+    """``p.unsafe_offset(E).unsafe_load[width=1]()`` -> ``p[unsafe_offset=E]`` (E may nest parens)."""
+    key = ".unsafe_offset("
+    out, i = "", 0
+    while True:
+        j = line.find(key, i)
+        if j < 0:
+            return out + line[i:]
+        k, depth = j + len(key), 1
+        while depth:
+            depth += {"(": 1, ")": -1}.get(line[k], 0)
+            k += 1
+        tail = ".unsafe_load[width=1]()"
+        if line.startswith(tail, k):
+            out += line[i:j] + "[unsafe_offset=" + line[j + len(key):k - 1] + "]"
+            i = k + len(tail)
+        else:
+            out += line[i:k]
+            i = k
+
+
+class GpuCodegen(nd.Codegen):
+    def __init__(self, fgraph, name, dtype="float64", chunk=CHUNK, min_rows=MIN_ROWS):
+        super().__init__(fgraph, name, nd.W)
+        self.T = {"float32": "Float32", "float64": "Float64"}[dtype]
+        self.gdt = f"DType.{dtype}"
+        self.chunk, self.min_rows = chunk, min_rows
+        self.kernels = []        # dicts: id, source, slots, n_scalars, n_threads, n_partials, ...
+        self.extra = []          # int64 tables appended to the data buffer (row order, chunks)
+        self.kept_on_cpu = []    # reasons
+        self._prelude = _prelude_defs()
+
+    def fused_loop(self, p):
+        start = len(self.lines)
+        super().fused_loop(p)
+        try:
+            self._to_gpu(start)
+        except NotGpu as e:
+            self.kept_on_cpu.append(str(e))
+
+    def _lookups(self, body, iv):
+        """Take group lookups and scatter-adds out of the scalar loop body.
+
+        ``g = src[idx[i]]`` becomes a read of the chunk's group value and ``tgt[idx[i]] += v`` a
+        partial sum ``gsk``; returns the body, ``(host expression of element g_j, j)`` per lookup, ``(tgt, j)`` per
+        scatter-add and the index constants, ``j`` counting those.
+        """
+        out, gathers, scatters, idx = [], [], [], []
+
+        def slot(name):
+            if name not in idx:
+                idx.append(name)
+            return idx.index(name)
+
+        i = 0
+        while i < len(body):
+            three = body[i:i + 3]
+            if len(three) == 3:
+                m0 = re.fullmatch(r"var (g\d+) = SIMD\[DType\.float64, 1\]\(\)", three[0])
+                m2 = re.fullmatch(rf"    (\w+)\[l\] = (\w+)\[unsafe_offset=(?:(\d+) \+ )?Int\((\w+)\[unsafe_offset=\({iv} \+ l\)\]\)\]", three[2])
+                if m0 and m2 and three[1] == "comptime for l in range(1):" and m2.group(1) == m0.group(1):
+                    j = slot(m2.group(4))
+                    key = (f"{m2.group(2)}[unsafe_offset={m2.group(3) or 0} + g_j]", j)
+                    if key not in gathers:
+                        gathers.append(key)
+                    out.append(f"var {m0.group(1)} = SIMD[DType.float64, 1](gsc[unsafe_offset="
+                               f"__GOFF{gathers.index(key)}__ + gq{j}])")
+                    i += 3
+                    continue
+                m1 = re.fullmatch(rf"    var q = Int\((\w+)\[unsafe_offset=\({iv} \+ l\)\]\)", three[1])
+                m2 = re.fullmatch(r"    (\w+)\[unsafe_offset=q\] \+= (\w+)\[l\]", three[2])
+                if m1 and m2 and three[0] == "comptime for l in range(1):":
+                    scatters.append((m2.group(1), slot(m1.group(1))))
+                    out.append(f"gsk{len(scatters) - 1} = gsk{len(scatters) - 1} + {m2.group(2)}[0]")
+                    i += 3
+                    continue
+            out.append(body[i])
+            i += 1
+        return out, gathers, scatters, idx
+
+    def _chunks(self, idx_names, host, n):
+        """Sort the rows by group and cut them into chunks of at most ``chunk`` rows within a group.
+
+        Returns the row order, the chunk starts (one more than chunks) and each chunk's groups.
+        """
+        nin = len(self.fg.inputs)
+        cols = []
+        for name in idx_names:
+            m = re.fullmatch(r"_pi64\(tab, (\d+)\)", host.get(name, ""))
+            if not m:
+                raise NotGpu(f"lookup index {name} is not a constant")
+            a = np.asarray(self.consts[int(m.group(1)) - nin].data)
+            if a.ndim != 1 or a.size != n or a.min() < 0:
+                raise NotGpu(f"lookup index {name} is not one non-negative index per row")
+            cols.append(a.astype(np.int64))
+        keys = np.stack(cols, axis=1)
+        perm = np.lexsort(keys.T[::-1]).astype(np.int64)
+        keys = keys[perm]
+        new = np.r_[True, np.any(keys[1:] != keys[:-1], axis=1)]
+        run_start = np.maximum.accumulate(np.where(new, np.arange(n), 0))
+        starts = np.flatnonzero(new | ((np.arange(n) - run_start) % self.chunk == 0))
+        if n // len(starts) < MIN_CHUNK:
+            raise NotGpu(f"group lookups leave {n / len(starts):.1f} rows per GPU thread")
+        return perm, np.r_[starts, n].astype(np.int64), keys[starts]
+
+    def _row_table(self, kb, bufs, iv, n):
+        """Point every array read of the loop body at one row-major table.
+
+        The CPU loop reads ``b[c * n + i]``: column ``c`` of a constant, far from column ``c + 1``.
+        On the device each row's values sit together, ``gdat[i * R + slot]``, and columns with
+        equal contents (the data matrix appears once for the mean and once for the gradient)
+        share a slot. Returns the rewritten body and the slots as ``(table index, column)``.
+        """
+        nin = len(self.fg.inputs)
+        tabk = dict(bufs)
+        flat = {}
+        slots, seen, pending = [], {}, []
+        pat = re.compile(r"\b(%s)\[unsafe_offset=" % "|".join(map(re.escape, tabk)))
+
+        def column(name, expr):
+            if expr == iv:
+                c = 0
+            else:
+                m = re.fullmatch(rf"(?:\((\d+)\) \* \({n}\)|{n}) \+ {iv}", expr)
+                if not m:
+                    raise NotGpu(f"loop reads {name} at {expr}, not at a row offset")
+                c = int(m.group(1) or 1)
+            k = tabk[name]
+            if k not in flat:
+                v = self.consts[k - nin]
+                a = nd.const_array(v, self.const_order.get(v, "C"), self.const_dtype[v])
+                flat[k] = np.asarray(a, dtype=np.float64).ravel(order="K")
+            if (c + 1) * n > flat[k].size:
+                raise NotGpu(f"loop reads {name} past its end")
+            col = flat[k][c * n:(c + 1) * n]
+            if col.size != n:
+                raise NotGpu(f"loop reads {name} past its end")
+            key = hashlib.sha256(col.tobytes()).digest()
+            if key not in seen:
+                seen[key] = len(slots)
+                slots.append((k, c))
+            return seen[key]
+
+        out = []
+        for ln in kb:
+            res, i = "", 0
+            while True:
+                m = pat.search(ln, i)
+                if not m:
+                    res += ln[i:]
+                    break
+                j, depth = m.end(), 1
+                while depth:
+                    depth += {"[": 1, "]": -1}.get(ln[j], 0)
+                    j += 1
+                pending.append((len(out), m.group(1), ln[m.end():j - 1]))
+                res += ln[i:m.start()] + f"gdat[unsafe_offset={iv} * __R__ + __S{len(pending) - 1}__]"
+                i = j
+            out.append(res)
+        for q, (_, name, expr) in enumerate(pending):
+            pending[q] = column(name, expr)
+        R = len(slots)
+        out = [re.sub(r"__S(\d+)__", lambda m: str(pending[int(m.group(1))]), ln).replace("__R__", str(R))
+               for ln in out]
+        return out, slots
+
+    # ------------------------------------------------------------------ one loop
+    def _to_gpu(self, start):
+        seg = self.lines[start:]
+        a = next((i for i, ln in enumerate(seg) if re.match(r"\s*while i\d+ \+ W <= .+:$", ln)), None)
+        if a is None:
+            raise NotGpu("no fused loop found")
+        m = re.match(r"(\s*)while (i\d+) \+ W <= (.+):$", seg[a])
+        ind, iv, n = m.group(1), m.group(2), m.group(3)
+        if not n.isdigit() or int(n) < self.min_rows:
+            raise NotGpu(f"loop of length {n}: too short or not static")
+        if seg[a - 1].strip() != f"var {iv} = 0":
+            raise NotGpu("unexpected loop preamble")
+        w_end = next(i for i in range(a + 1, len(seg)) if seg[i] == f"{ind}    {iv} += W")
+        b = next((i for i in range(w_end + 1, min(w_end + 12, len(seg))) if seg[i] == f"{ind}while {iv} < {n}:"), None)
+        between = seg[w_end + 1:b] if b else [""]
+        if any(not re.match(r"\s*(if rq\d+ >= 0:|\w+\[unsafe_offset=rq\d+\] \+= ra\d+\.reduce_add\(\))$", ln)
+               for ln in between):
+            raise NotGpu("unexpected code between the vector loop and its tail")
+        c = next(i for i in range(b + 1, len(seg)) if seg[i] == f"{ind}    {iv} += 1")
+        body = [ln[len(ind) + 4:] for ln in seg[b + 1:c]]
+        body, gathers, scatters, idx_names = self._lookups(body, iv)
+
+        host = {}
+        for ln in self.lines[:start + a - 1]:
+            d = re.match(r"\s*var (\w+) = (.*)$", ln)
+            if d:
+                host[d.group(1)] = d.group(2)
+        text = "\n".join(body)
+        tokens = set(re.findall(r"\b[A-Za-z_]\w*\b", text))
+        local = set(re.findall(r"^\s*var (\w+)", text, flags=re.M))
+        sums = [x for x in dict.fromkeys(re.findall(r"^(\w+) \+= ", text, flags=re.M)) if x not in local]
+        ands = [x for x in dict.fromkeys(re.findall(r"^(\w+) = \1 and ", text, flags=re.M)) if x not in local]
+        if re.search(r"^\s*\w+(\[|\.unsafe_offset\().*\)? = |unsafe_store", text, flags=re.M):
+            raise NotGpu("loop stores an array output")
+        for bad in ("arena", "tab", "shp", "status"):
+            if bad in tokens:
+                raise NotGpu(f"loop body uses {bad}")
+        for f in sorted(tokens & self._prelude):
+            if f not in DEVICE_FUNCS:
+                raise NotGpu(f"no device implementation of {f}")
+        bufs, scalars = [], []
+        for t in sorted(tokens & set(host) - local - set(sums) - set(ands) - {iv}):
+            rhs = host[t]
+            if rhs.startswith("_p64(tab, "):
+                bufs.append((t, int(rhs[len("_p64(tab, "):-1])))
+            elif rhs.startswith("_pi64(") or "arena" in rhs or "unsafe_alloc" in rhs:
+                raise NotGpu(f"loop reads {t}, which is not a float64 constant or input array")
+            elif rhs.startswith(("Int(", "SIMD[DType.bool", "True", "False")):
+                raise NotGpu(f"loop reads the non-float scalar {t}")
+            else:
+                scalars.append(t)
+        nin = len(self.fg.inputs)
+        if any(k < nin for _, k in bufs):
+            raise NotGpu("loop reads the parameter vector as an array")
+
+        kid = len(self.kernels)
+        T, n_int = self.T, int(n)
+        nt = (n_int + self.chunk - 1) // self.chunk
+        J = len(idx_names)
+        keys = None
+        if J:
+            perm, starts, keys = self._chunks(idx_names, host, n_int)
+            nt = len(starts) - 1
+            x_perm = sum(a.size for a in self.extra)
+            self.extra += [perm, starts, keys.ravel()]
+        P = len(sums) + len(ands) + len(scatters)
+        # gathered host arrays ride in the scalar buffer, after the scalars
+        goff, ns = [], len(scalars)
+        for src, j in gathers:
+            goff.append(ns)
+            ns += int(keys[:, j].max()) + 1
+        body = [re.sub(r"__GOFF(\d+)__", lambda m: str(goff[int(m.group(1))]), ln) for ln in body]
+        # ---- the kernel
+        kb = []
+        for ln in body:
+            ln = _rewrite_loads(ln)
+            for cpu, dev in DEVICE_FUNCS.items():
+                ln = re.sub(rf"\b{cpu}\[1\]\(", f"{dev}(", ln)
+            ln = ln.replace("DType.float64", self.gdt).replace("Float64", T)
+            ln = re.sub(r"\b(NEG_INF|POS_INF|NAN)\b", r"G\1", ln)
+            kb.append(ln)
+        kb, slots = self._row_table(kb, bufs, iv, n_int)
+        params = [f"gdat: Pointer[{T}, MutAnyOrigin]"] if slots else []
+        params += ["gch: Pointer[Int32, MutAnyOrigin]"] if J else []
+        params += [f"gsc: Pointer[{T}, MutAnyOrigin]", f"gres: Pointer[{T}, MutAnyOrigin]", "g_nt: Int32"]
+        k = [f"def _gk{kid}({', '.join(params)}):",
+             "    var g_t = Int(block_idx.x * block_dim.x + thread_idx.x)",
+             "    if g_t >= Int(g_nt):",
+             "        return"]
+        k += [f"    var {s} = gsc[unsafe_offset={j}]" for j, s in enumerate(scalars)]
+        k += [f"    var {s} = {T}(0)" for s in sums] + [f"    var {s} = True" for s in ands]
+        k += [f"    var gsk{m} = {T}(0)" for m in range(len(scatters))]
+        if J:
+            k += [f"    var {iv} = Int(gch[unsafe_offset=g_t])",
+                  "    var g_end = Int(gch[unsafe_offset=g_t + 1])"]
+            k += [f"    var gq{j} = Int(gch[unsafe_offset={nt + 1} + g_t * {J} + {j}])" for j in range(J)]
+        else:
+            k += [f"    var {iv} = g_t * {self.chunk}",
+                  f"    var g_end = min({iv} + {self.chunk}, {n_int})"]
+        k += [f"    while {iv} < g_end:"]
+        k += ["        " + ln for ln in kb] + [f"        {iv} += 1"]
+        k += [f"    gres[unsafe_offset=g_t * {P} + {j}] = {s}" for j, s in enumerate(sums)]
+        k += [f"    gres[unsafe_offset=g_t * {P} + {len(sums) + j}] = {T}(1) if {s} else {T}(0)"
+              for j, s in enumerate(ands)]
+        k += [f"    gres[unsafe_offset=g_t * {P} + {len(sums) + len(ands) + m}] = gsk{m}" for m in range(len(scatters))]
+        self.kernels.append(dict(id=kid, source="\n".join(k) + "\n", slots=slots, n_scalars=max(ns, 1),
+                                 n_threads=nt, n_partials=P, rows=n_int, lookups=J,
+                                 x_perm=x_perm if J else None))
+        # ---- the host side, in place of the two loops
+        g = f"gst{kid}"
+        h = [f"var {g} = Pointer[_GpuState, MutAnyOrigin](unsafe_from_address=Int(tab[unsafe_offset=__GPU_SLOT__]))",
+             "try:"]
+        h += [f"    {g}[].hsc{kid}[unsafe_offset={j}] = {T}({s})" for j, s in enumerate(scalars)]
+        for (src, j), off in zip(gathers, goff):
+            h += [f"    for g_j in range({int(keys[:, j].max()) + 1}):",
+                  f"        {g}[].hsc{kid}[unsafe_offset={off} + g_j] = {T}({src})"]
+        h += [f"    {g}[].dsc{kid}.enqueue_copy_from({g}[].hsc{kid})"]
+        args = [f"{g}[].drow{kid}.unsafe_ptr()"] if slots else []
+        args += [f"{g}[].dch{kid}.unsafe_ptr()"] if J else []
+        if scatters:
+            h += [f"    var gkeys{kid} = Pointer[Int64, MutAnyOrigin](unsafe_from_address={g}[].data + 8 * "
+                  f"(__XBASE__ + {x_perm + n_int + nt + 1}))"]
+        args += [f"{g}[].dsc{kid}.unsafe_ptr()", f"{g}[].dres{kid}.unsafe_ptr()", f"Int32({nt})"]
+        h += [f"    {g}[].ctx.enqueue_function[_gk{kid}]({', '.join(args)}, "
+              f"grid_dim={(nt + BLOCK - 1) // BLOCK}, block_dim={BLOCK})",
+              f"    {g}[].dres{kid}.enqueue_copy_to({g}[].hres{kid})",
+              f"    {g}[].ctx.synchronize()",
+              f"    for g_t in range({nt}):"]
+        h += [f"        {s} += Float64({g}[].hres{kid}[unsafe_offset=g_t * {P} + {j}])" for j, s in enumerate(sums)]
+        h += [f"        {s} = {s} and {g}[].hres{kid}[unsafe_offset=g_t * {P} + {len(sums) + j}] != {T}(0)"
+              for j, s in enumerate(ands)]
+        h += [f"        {tgt}[unsafe_offset=Int(gkeys{kid}[unsafe_offset=g_t * {J} + {j}])] += "
+              f"Float64({g}[].hres{kid}[unsafe_offset=g_t * {P} + {len(sums) + len(ands) + m}])"
+              for m, (tgt, j) in enumerate(scatters)]
+        h += ["except:", "    status = Int32(4)"]
+        self.lines[start + a - 1:start + c + 1] = [ind + ln for ln in h]
+
+
+# ---------------------------------------------------------------------- library
+def _state_source(cg, name, flat_dim):
+    T, gdt = cg.T, cg.gdt
+    nin = len(cg.fg.inputs)
+    f = ["struct _GpuState(Movable):", "    var ctx: DeviceContext", "    var data: Int"]
+    f += [f"    var drow{kern['id']}: DeviceBuffer[{gdt}]" for kern in cg.kernels if kern["slots"]]
+    f += [f"    var dch{kern['id']}: DeviceBuffer[DType.int32]" for kern in cg.kernels if kern["lookups"]]
+    for kern in cg.kernels:
+        i = kern["id"]
+        f += [f"    var dsc{i}: DeviceBuffer[{gdt}]", f"    var dres{i}: DeviceBuffer[{gdt}]",
+              f"    var hsc{i}: Pointer[{T}, MutUntrackedOrigin]", f"    var hres{i}: Pointer[{T}, MutUntrackedOrigin]"]
+    f += ["", "    def __init__(out self, data: Pointer[Float64, MutAnyOrigin]) raises:",
+          "        self.data = Int(data)", "        self.ctx = DeviceContext()",
+          "        var hdr = data.unsafe_bitcast[Int64]()"]
+    for kern in cg.kernels:
+        i, n, R = kern["id"], kern["rows"], len(kern["slots"])
+        row = "i"
+        if kern["lookups"]:
+            m = kern["n_threads"] + 1 + kern["n_threads"] * kern["lookups"]
+            row = f"Int(hdr[unsafe_offset=__XBASE__ + {kern['x_perm']} + i])"
+            f += [f"        self.dch{i} = self.ctx.enqueue_create_buffer[DType.int32]({m})",
+                  f"        var tch{i} = unsafe_alloc[Int32]({m})",
+                  f"        for i in range({m}):",
+                  f"            tch{i}[unsafe_offset=i] = Int32(hdr[unsafe_offset=__XBASE__ + {kern['x_perm'] + n} + i])",
+                  f"        self.dch{i}.enqueue_copy_from(tch{i})",
+                  "        self.ctx.synchronize()",
+                  f"        tch{i}.unsafe_free()"]
+        if not R:
+            continue
+        f += [f"        self.drow{i} = self.ctx.enqueue_create_buffer[{gdt}]({n * R})",
+              f"        var tmp{i} = unsafe_alloc[{T}]({n * R})"]
+        for slot, (k, c) in enumerate(kern["slots"]):
+            f += [f"        var src{i}_{slot} = data.unsafe_offset(Int(hdr[unsafe_offset={1 + k - nin}]) + {c * n})",
+                  f"        for i in range({n}):",
+                  f"            tmp{i}[unsafe_offset=i * {R} + {slot}] = {T}(src{i}_{slot}[unsafe_offset={row}])"]
+        f += [f"        self.drow{i}.enqueue_copy_from(tmp{i})",
+              "        self.ctx.synchronize()",
+              f"        tmp{i}.unsafe_free()"]
+    for kern in cg.kernels:
+        i, ns, nr = kern["id"], kern["n_scalars"], kern["n_threads"] * kern["n_partials"]
+        f += [f"        self.dsc{i} = self.ctx.enqueue_create_buffer[{gdt}]({ns})",
+              f"        self.dres{i} = self.ctx.enqueue_create_buffer[{gdt}]({nr})",
+              f"        self.hsc{i} = unsafe_alloc[{T}]({ns})",
+              f"        self.hres{i} = unsafe_alloc[{T}]({nr})"]
+    nconst = len(cg.consts)
+    frees = "".join(f"    st[].hsc{k['id']}.unsafe_free()\n    st[].hres{k['id']}.unsafe_free()\n" for k in cg.kernels)
+    return "\n".join(f) + f"""
+
+
+@export
+def {name}_dim(data: Pointer[Float64, MutAnyOrigin]) abi("C") -> Int32:
+    return Int32({flat_dim})
+
+
+@export
+def {name}_gpu_init(data: Pointer[Float64, MutAnyOrigin]) abi("C") -> Int:
+    try:
+        var p = unsafe_alloc[_GpuState](1)
+        p.unsafe_write(_GpuState(data))
+        return Int(p)
+    except:
+        return 0
+
+
+@export
+def {name}_gpu_free(handle: Int) abi("C"):
+    var st = Pointer[_GpuState, MutAnyOrigin](unsafe_from_address=handle)
+{frees}    st.unsafe_deinit_pointee()
+    st.unsafe_free()
+
+
+@export
+def {name}_logp_grad(
+    handle: Pointer[Float64, MutAnyOrigin],
+    x: Pointer[Float64, MutAnyOrigin],
+    grad: Pointer[Float64, MutAnyOrigin],
+    lp: Pointer[Float64, MutAnyOrigin],
+) abi("C") -> Int32:
+    var st = Pointer[_GpuState, MutAnyOrigin](unsafe_from_address=Int(handle))
+    var data = Pointer[Float64, MutAnyOrigin](unsafe_from_address=st[].data)
+    var tab_s = Array[Int64, {1 + nconst + 3}](fill=0)
+    var shp_s = Array[Int64, 1](fill=Int64({flat_dim}))
+    var tab = tab_s.unsafe_ptr()
+    var shp = shp_s.unsafe_ptr()
+    tab[unsafe_offset=0] = Int64(Int(x))
+    var hdr = data.unsafe_bitcast[Int64]()
+    for c in range({nconst}):
+        tab[unsafe_offset=1 + c] = Int64(Int(data.unsafe_offset(Int(hdr[unsafe_offset=1 + c]))))
+    tab[unsafe_offset={1 + nconst}] = Int64(Int(lp))
+    tab[unsafe_offset={2 + nconst}] = Int64(Int(grad))
+    tab[unsafe_offset={3 + nconst}] = Int64(Int(handle))
+    var rc = _run_{name}(
+        Pointer[Int64, MutAnyOrigin](unsafe_from_address=Int(tab)),
+        Pointer[Int64, MutAnyOrigin](unsafe_from_address=Int(shp)),
+    )
+    if rc == 0 and not (lp[unsafe_offset=0] == lp[unsafe_offset=0] and abs(lp[unsafe_offset=0]) < POS_INF):
+        rc = Int32(1)
+    return rc
+"""
+
+
+def build_gpu_library(fgraph, name, flat_input_dim, dtype="float64", chunk=CHUNK, min_rows=MIN_ROWS):
+    """Like ``ndcodegen.build_library`` with the sampler ABI, but long fused loops run on the GPU.
+
+    Returns ``(so_path, info)``; ``info["gpu_kernels"]`` lists the loops moved to the GPU and
+    ``info["kept_on_cpu"]`` why the others were not. Raises ``NotImplementedError`` when no loop
+    qualifies.
+    """
+    from . import fusion_rewrites
+    fgraph = fusion_rewrites.prepare(fgraph)
+    cg = GpuCodegen(fgraph, name, dtype, chunk, min_rows)
+    body = cg.generate()
+    if not cg.kernels:
+        raise NotImplementedError("MojoND GPU: no loop can run on the GPU: " + "; ".join(cg.kept_on_cpu or ["no fused loop"]))
+    if len(fgraph.inputs) != 1 or len(fgraph.outputs) != 2 or cg.dyn_out:
+        raise NotImplementedError("MojoND GPU: needs one flat input and (logp, grad) outputs")
+    T = cg.T
+    body = body.replace("__GPU_SLOT__", str(1 + len(cg.consts) + 2))
+    consts = [(c, cg.const_order.get(c, "C"), cg.const_dtype[c]) for c in cg.consts]
+    xbase = 1 + len(consts) + sum(int(np.asarray(c.data).size) for c, _, _ in consts)
+    src = nd.HEADER.replace("{W}", str(nd.W)) + mm.prelude()
+    src += f"""
+from max.gpu import thread_idx, block_idx, block_dim
+from max.gpu.host import DeviceContext, DeviceBuffer
+from std.math import exp
+
+comptime GPOS_INF = {T}(1.0) / {T}(0.0)
+comptime GNEG_INF = {T}(-1.0) / {T}(0.0)
+comptime GNAN = {T}(0.0) / {T}(0.0)
+
+"""
+    src += "\n\n".join(k["source"] for k in cg.kernels) + "\n\n"
+    state = _state_source(cg, name, flat_input_dim)
+    i = state.index("\n\n\n@export")
+    src += state[:i] + "\n"
+    src += f"\ndef _run_{name}(tab: Pointer[Int64, MutAnyOrigin], shp: Pointer[Int64, MutAnyOrigin]) -> Int32:\n" + body
+    src += state[i:]
+    src = src.replace("__XBASE__", str(xbase))
+    digest = hashlib.sha256(src.encode()).hexdigest()[:12]
+    nd.CACHE.mkdir(parents=True, exist_ok=True)
+    so = nd.CACHE / f"lib{name}_gpu_{digest}.dylib"
+    srcf = nd.CACHE / f"{name}_gpu_{digest}.mojo"
+    if not so.exists():
+        srcf.write_text(src)
+        mojo = find_mojo()
+        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(so)],
+                           capture_output=True, text=True, env=mojo_env(mojo))
+        if r.returncode != 0 or not so.exists():
+            raise RuntimeError(f"mojo build failed for {srcf}:\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}")
+    extra = np.concatenate(cg.extra).view(np.float64) if cg.extra else np.zeros(0)
+    info = dict(consts=consts, extra=extra, xbase=xbase, source=src, src_path=srcf, kept_on_cpu=cg.kept_on_cpu,
+                gpu_kernels=[{k: v for k, v in kern.items() if k != "source"} for kern in cg.kernels])
+    return so, info
+
+
+def compile_model_gpu(model, name, dtype="float64", chunk=CHUNK, min_rows=MIN_ROWS):
+    """Compile a PyMC model's logp and gradient with its long data loops on the GPU.
+
+    Same returns as ``ndlinker.compile_model_capi``: ``(so_path, data, dim, info)``. The library
+    exports the sampler ABI with ``<name>_gpu_init`` (see ``docs/guide/c-abi.md``), so ``mojo-nuts``
+    samples it directly. ``dtype`` is the device precision: Apple GPUs need ``"float32"``.
+    """
+    import pytensor
+    from pytensor.compile.mode import Mode
+
+    from .ndlinker import QUERY, _Capture, flat_logp_grad
+    q, lp, g, dim = flat_logp_grad(model)
+    _Capture.sink.clear()
+    pytensor.function([q], [lp, g], mode=Mode(_Capture(), QUERY))
+    so, info = build_gpu_library(_Capture.sink[-1], name, dim, dtype, chunk, min_rows)
+    data = nd.pack_data(info["consts"])
+    assert info["extra"].size == 0 or data.size == info["xbase"]
+    return so, np.concatenate([data, info["extra"]]), dim, info
+
+
+class GpuModel:
+    """A library from ``compile_model_gpu`` loaded for direct calls: ``m(x) -> (status, logp, grad)``."""
+
+    def __init__(self, so, name, data, dim):
+        import ctypes
+        self.lib, self.dim = ctypes.CDLL(str(so)), dim
+        self.data = np.ascontiguousarray(data)
+        init = getattr(self.lib, f"{name}_gpu_init")
+        init.restype, init.argtypes = ctypes.c_void_p, [ctypes.c_void_p]
+        self.f = getattr(self.lib, f"{name}_logp_grad")
+        self.f.restype, self.f.argtypes = ctypes.c_int32, [ctypes.c_void_p] * 4
+        self._free = getattr(self.lib, f"{name}_gpu_free")
+        self._free.argtypes = [ctypes.c_void_p]
+        self.handle = init(self.data.ctypes.data)
+        if not self.handle:
+            raise RuntimeError("no GPU context")
+
+    def __call__(self, x):
+        x = np.ascontiguousarray(x, dtype=np.float64)
+        g, lp = np.empty(self.dim), np.empty(1)
+        rc = self.f(self.handle, x.ctypes.data, g.ctypes.data, lp.ctypes.data)
+        return rc, lp[0], g
+
+    def close(self):
+        if self.handle:
+            self._free(self.handle)
+            self.handle = None

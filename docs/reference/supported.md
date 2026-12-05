@@ -37,11 +37,16 @@ gallery notebook or test model):
 
 ## Other limits
 
-- **Platform:** Apple Silicon Macs, and Linux on x86-64 or ARM64. No GPUs.
+- **Platform:** Apple Silicon Macs, and Linux on x86-64 or ARM64.
+- **GPUs:** experimental, with `sample(model, device="gpu")`. Only a model's long loops over
+  the data move to the GPU, and only when they use exp, log, log1p and arithmetic, with
+  optional group lookups such as `a[group]`. Other models raise `NotImplementedError` with
+  the reason. [Measurements](../benchmarks.md#gpus).
 - **Sampler:** NUTS with a diagonal or low-rank mass matrix; no dense mass matrix.
 - **Linear algebra:** plain loops without BLAS, meant for matrices up to about 100 x 100.
   Larger Gaussian processes run, but slower than nutpie.
-- **Numbers:** all computation is float64.
+- **Numbers:** all computation is float64. The one exception is `device="gpu"` with
+  `gpu_dtype="float32"`, the only choice on Apple GPUs.
 - **Compatibility:** `sample()` takes `pm.sample`'s arguments, with the differences listed in
   [Get started](../getting-started.md#switch-an-existing-pmsample-call).
 

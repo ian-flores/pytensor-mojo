@@ -9,8 +9,8 @@ servers.
 | macOS, Apple Silicon | Apple M1 Pro laptop, 10 cores | passes | yes |
 | Linux, x86-64 | Google Cloud c4-standard-16 (Intel Xeon 8581C), 16 cores | passes, with one known difference (below) | yes |
 | Linux, ARM64 | Google Cloud c4a-standard-16 (Arm Neoverse-V2), 16 cores | passes | yes |
-| NVIDIA GPU | Google Cloud g2-standard-8 (NVIDIA L4) | one hand-written test kernel only ([below](#gpus)) | no sampling yet |
-| Apple GPU | Apple M1 Pro | the same test kernel, float32 only | no sampling yet |
+| NVIDIA GPU | Google Cloud g2-standard-8 (NVIDIA L4) | GPU tests pass, 32-bit and 64-bit | yes, experimental ([below](#gpus)) |
+| Apple GPU | Apple M1 Pro | GPU tests pass, 32-bit only | no |
 
 The known difference on x86-64: one test documents a failure of nutpie's default sampler
 tuning on a particular model and random seed. On x86-64 that seed happens not to trigger
@@ -76,19 +76,49 @@ plain loops where nutpie calls an optimized BLAS library.
 
 ## GPUs
 
-pytensor-mojo cannot sample on a GPU yet. What exists is one hand-written test: the eight
-schools model evaluated at a million points at once, one GPU thread per point. It shows
-that Mojo's GPU support works on these machines and how accurate it is, nothing more.
+Experimental. `sample(model, device="gpu")` keeps the data on the GPU and computes the
+model's log-probability and gradient there; the NUTS sampler itself stays on the CPU. It
+works for models whose cost is a long loop over the rows of the data, including models with
+group effects such as `a[group]`. Other models are refused with the reason.
 
-| GPU | Precision | Time per point | Largest error against the CPU |
-|---|---|---:|---:|
-| NVIDIA L4 | 32-bit | 0.36 ns | 1.7e-6 |
-| NVIDIA L4 | 64-bit | 1.21 ns | 1.2e-11 |
-| Apple M1 Pro | 32-bit | 2.4 ns | 1.7e-6 |
+**Sampling a million rows.** Four chains, 1,000 warmup draws and 10,000 kept draws per chain,
+on a Google Cloud g2-standard-8: one NVIDIA L4 against four threads of the same machine's
+Intel Xeon. The GPU kernels are generated from the PyMC model.
 
-One CPU thread takes 90 to 200 ns per point on these machines. Apple GPUs have no 64-bit
-numbers. The times cover the GPU computation only, not moving data to and from the GPU, and
-nothing here is generated from a PyMC model. Sampling on a GPU is tracked in
+| Model | CPU, 4 threads | GPU, 32-bit | | GPU, 64-bit | |
+|---|---:|---:|---:|---:|---:|
+| Poisson regression, 5 predictors | 334 s | 56 s | 6.0x | 144 s | 2.3x |
+| Varying intercept (50 groups), normal | 464 s | 66 s | 7.0x | 191 s | 2.4x |
+| Varying intercept (50 groups), Poisson | 715 s | 91 s | 7.9x | 260 s | 2.8x |
+| Two crossed group effects (50 and 20 levels) | 683 s | 52 s | 13x | 211 s | 3.2x |
+
+**Smaller data gains less.** At 100,000 rows the 32-bit GPU run is 1.1x to 2.9x faster for
+the three group models and 2.8x slower for the Poisson regression (54 s against 19 s). Each
+call to the GPU has a fixed cost, and all four chains share one GPU and take turns on it.
+
+**The posteriors match.** In 64-bit the GPU run takes exactly the same number of steps as the
+CPU run and its posterior means are the same to four decimal places. In 32-bit, means differ
+from the CPU run by at most 0.015 posterior standard deviations and standard deviations by
+at most 3%, which is the size of the Monte Carlo error. Every run has R-hat of at most 1.001, no
+divergences and an effective sample size above 50,000.
+
+**One evaluation.** Time for one log-probability and gradient at a million rows, against one
+CPU thread, copies to and from the GPU included:
+
+| Model | CPU | GPU, 32-bit | | GPU, 64-bit | |
+|---|---:|---:|---:|---:|---:|
+| Poisson regression | 8.4 ms | 0.36 ms | 23x | 0.92 ms | 8.8x |
+| Varying intercept, normal | 6.3 ms | 0.22 ms | 29x | 0.62 ms | 10x |
+| Varying intercept, Poisson | 9.5 ms | 0.29 ms | 33x | 0.84 ms | 12x |
+| Two crossed group effects | 8.9 ms | 0.17 ms | 53x | 0.69 ms | 13x |
+
+Sampling gains less than one evaluation does because the comparison there is against four
+CPU threads, and the four chains queue for the one GPU.
+
+**Limits.** Measured on one GPU model (L4) and four synthetic models. Apple GPUs work in
+32-bit only and are slower per call, so they pay off later (from a few hundred thousand rows).
+Sampling many chains in parallel on the GPU exists only as a hand-written test for one
+model. The logs are in `bench/gcp/gpu-l4/`, and progress is tracked in
 [issue #56](https://github.com/ian-flores/pytensor-mojo/issues/56).
 
 ## Does it give the same answers as PyMC?
