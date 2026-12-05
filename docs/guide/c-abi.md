@@ -47,5 +47,14 @@ A model library may keep its data on a GPU. It then also exports:
 
 When `_gpu_init` is present, `mojo-nuts` passes the handle to `<name>_logp_grad` in place of
 the `data` pointer and holds a lock around each call, because one GPU context serves all
-chains. Chains therefore take turns on the GPU. `gpu/poisson_glm_gpu.mojo` is the one
-library that does this so far (hand-written; see issue #56).
+chains. Chains therefore take turns on the GPU.
+
+Two kinds of library do this (experimental; see issue #56):
+
+- `pytensor_mojo.gpucodegen.compile_model_gpu(model, name, dtype)` generates one from a PyMC
+  model, and `sample(model, device="gpu")` uses it. Its `data` buffer is the usual packed
+  constants followed by extra int64 tables (the row order and chunk boundaries of loops with
+  group lookups), so pass the buffer that `compile_model_gpu` returns, not the one from
+  `compile_model_capi`.
+- `gpu/poisson_glm_gpu.mojo` is a hand-written one, kept as the speed reference for the
+  generated kernels.
