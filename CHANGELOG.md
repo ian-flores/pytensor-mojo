@@ -360,7 +360,8 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   of stored arrays read SIMD chunks. `tanh` is vectorized (`stanh`, fdlibm's algorithm on
   the existing `expm1`; within 1e-15 relative of libm on the test points). One evaluation of
   the 50-region media mix model: 1.9 ms to 0.7 ms on an M1 Pro. The two million-row
-  regression kernels are unchanged, byte for byte.
+  regression kernels are unchanged, byte for byte. The GPU generators, which rewrite these
+  loops by pattern, keep the previous loop shape (`Codegen.narrow_steps = False`).
 
 - Faster compiles for large Scan bodies (#26). PyTensor rewrites every Scan inner graph with
   the compiling mode's rewrites; for `MOJO_ND` (and `compile_model_capi`) that pass now skips

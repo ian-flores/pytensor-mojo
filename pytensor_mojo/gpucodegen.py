@@ -76,6 +76,7 @@ def _rewrite_loads(line):
 class GpuCodegen(nd.Codegen):
     def __init__(self, fgraph, name, dtype="float64", chunk=CHUNK, min_rows=MIN_ROWS):
         super().__init__(fgraph, name, nd.W)
+        self.narrow_steps = False        # loops are rewritten by pattern: keep the classic shape
         self.T = {"float32": "Float32", "float64": "Float64"}[dtype]
         self.gdt = f"DType.{dtype}"
         self.chunk, self.min_rows = chunk, min_rows

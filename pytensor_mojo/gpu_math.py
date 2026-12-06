@@ -29,7 +29,7 @@ NAMES = {n: f"g_{n}" for n in (
 CALLS = {"sexp": "exp", "slog": "log", "slog1p": "g_log1p", "vexp": "exp", "sexpm1": "g_expm1",
          "slgamma": "g_lgamma", "vlgamma": "g_lgamma", "serf": "g_erf", "serfc": "g_erfc",
          "serfcx": "g_erfcx", "spsi": "g_psi", "vpsi": "g_psi", "strigamma": "g_trigamma",
-         "vpow": "g_pow", "vlog1mexp": "g_log1mexp", "vsign": "g_sign", "_isnan": "g_isnan"}
+         "vpow": "g_pow", "stanh": "g_tanh", "vlog1mexp": "g_log1mexp", "vsign": "g_sign", "_isnan": "g_isnan"}
 # libm functions the CPU generator calls by name: vlibm1["tanh", 1](x)
 LIBM = {"tgamma": "g_gamma", "atan2": "g_atan2",
         **{n: f"g_{n}" for n in ("exp2", "floor", "ceil", "log2", "log10", "tanh", "cos", "sin", "tan", "sinh",

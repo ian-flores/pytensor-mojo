@@ -108,3 +108,25 @@ def test_sum_of_a_stored_array_keeps_no_running_sum_in_memory():
     e = pt.exp(X)
     body = source_of([X], [e.sum(axis=2), e.sum(axis=(0, 1)), e], "rsum")
     assert not re.search(r"\] \+= w\d+\[unsafe_offset=", body)      # no element-at-a-time accumulation
+
+
+def test_simd_steps_keep_the_classic_loop_shape_for_the_gpu_generators():
+    """The GPU generators rewrite the CPU generator's loops by pattern (a W-wide loop followed
+    by a scalar tail), so they turn the narrower steps off."""
+    from pytensor_mojo import ndcodegen as nd
+    cg = nd.Codegen.__new__(nd.Codegen)
+    cg.W, cg.narrow_steps = 8, True
+    assert cg._simd_steps("6") == [("4", "4"), ("2", "2")]
+    assert cg._simd_steps("13") == [("W", "W"), ("4", "4"), ("1", "1")]
+    assert cg._simd_steps("n7") == [("W", "W"), ("1", "1")]
+    cg.narrow_steps = False
+    for n in ("6", "8", "13", "n7"):
+        assert cg._simd_steps(n) == [("W", "W"), ("1", "1")]
+
+
+def test_gpu_generators_turn_narrow_steps_off_and_know_the_vector_tanh():
+    from pytensor_mojo import gpu_math, gpucodegen, gpu_chains
+    import inspect
+    assert gpu_math.rewrite_calls("var t = stanh[1](x)", {"stanh"}) == "var t = g_tanh(x)"
+    assert "narrow_steps = False" in inspect.getsource(gpucodegen.GpuCodegen.__init__)
+    assert "narrow_steps = False" in inspect.getsource(gpu_chains)

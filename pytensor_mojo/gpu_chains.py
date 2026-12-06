@@ -338,6 +338,7 @@ def build_chain_library(fgraph, name, dim, dtype="float64"):
     from . import fusion_rewrites
     fgraph = fusion_rewrites.prepare(fgraph)
     cg = nd.Codegen(fgraph, name, nd.W)
+    cg.narrow_steps = False              # _device_body drops W-wide loops and keeps the scalar tails
     T = {"float32": "Float32", "float64": "Float64"}[dtype]
     lines, arena, fdata, idata = _device_body(cg, cg.generate(), dim, T, f"DType.{dtype}")
     ws = 3 * dim + 1 + arena
