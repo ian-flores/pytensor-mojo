@@ -343,6 +343,22 @@ def sexpm1[w: Int](x0: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
     return _isnan[w](x0).select(x0, res)
 
 
+@always_inline
+def stanh[w: Int](x: SIMD[DType.float64, w]) -> SIMD[DType.float64, w]:
+    # fdlibm s_tanh: with t = expm1(2|x|), tanh|x| = t / (t + 2) below 1 and 1 - 2 / (t + 2)
+    # from 1 to 22; 1 beyond. |x| < 2^-28 returns x (exact, keeps -0 and subnormals).
+    comptime F = SIMD[DType.float64, w]
+    var ax = abs(x)
+    var t = sexpm1[w](F(2) * ax.lt(F(22)).select(ax, F(22)))
+    var small = ax.lt(F(1))
+    var q = small.select(t, F(2)) / (t + F(2))        # one division serves both ranges
+    var r = small.select(q, F(1) - q)
+    r = ax.ge(F(22)).select(F(1), r)
+    r = x.lt(F(0)).select(-r, r)
+    r = ax.lt(F(3.725290298461914e-09)).select(x, r)
+    return _isnan[w](x).select(x, r)
+
+
 comptime _CHEB_A = __CHEB_A__
 comptime _CHEB_B = __CHEB_B__
 comptime _CHEB_N = __CHEB_N__
@@ -1055,7 +1071,7 @@ def prelude() -> str:
 
 # scalar-op name -> (SIMD implementation, libm per-lane fallback). Templates take (w, arg).
 _SIMD = {"exp": "sexp[{w}]({a})", "log": "slog[{w}]({a})", "log1p": "slog1p[{w}]({a})",
-         "expm1": "sexpm1[{w}]({a})", "gammaln": "slgamma[{w}]({a})",
+         "expm1": "sexpm1[{w}]({a})", "tanh": "stanh[{w}]({a})", "gammaln": "slgamma[{w}]({a})",
          "psi": "spsi[{w}]({a})", "erf": "serf[{w}]({a})", "erfc": "serfc[{w}]({a})",
          "erfcx": "serfcx[{w}]({a})",
          "i0e": "sive0[{w}]({a})", "i1e": "sive1[{w}]({a})",
@@ -1063,7 +1079,7 @@ _SIMD = {"exp": "sexp[{w}]({a})", "log": "slog[{w}]({a})", "log1p": "slog1p[{w}]
          "j0": "sj0[{w}]({a})", "j1": "sj1[{w}]({a})",
          "trigamma": "strigamma[{w}]({a})", "erfinv": "serfinv[{w}]({a})", "erfcinv": "serfcinv[{w}]({a})"}
 _LIBM = {"exp": "vexp[{w}]({a})", "log": 'vlibm1["log", {w}]({a})', "log1p": 'vlibm1["log1p", {w}]({a})',
-         "expm1": 'vlibm1["expm1", {w}]({a})', "gammaln": "vlgamma[{w}]({a})",
+         "expm1": 'vlibm1["expm1", {w}]({a})', "tanh": 'vlibm1["tanh", {w}]({a})', "gammaln": "vlgamma[{w}]({a})",
          "psi": "vpsi[{w}]({a})", "erf": 'vlibm1["erf", {w}]({a})', "erfc": 'vlibm1["erfc", {w}]({a})',
          "erfcx": "verfcx_libm[{w}]({a})",
          # no libm Bessel I: the vectorized kernels serve both modes

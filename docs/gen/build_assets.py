@@ -561,6 +561,19 @@ def fig_arch():
 
 
 # ------------------------------------------------------------------ main
+def launch_tables():
+    """End-to-end (compile included) and large-model benchmarks: the laptop's results from
+    bench/launch/ and the Linux x86-64 server's from bench/gcp/launch-x86/."""
+    sys.path[:0] = [p for p in (str(ROOT), str(BENCH)) if p not in sys.path]
+    import launch_bench as lb
+    out = {}
+    for suffix, base in (("", BENCH / "launch"), ("_x86", BENCH / "gcp" / "launch-x86")):
+        e2e, large = lb.load(base / "end_to_end.jsonl"), lb.load(base / "large.jsonl")
+        out[f"launch_end_to_end{suffix}.md"] = lb.end_to_end_table(e2e) + "\n"
+        out[f"launch_large{suffix}.md"] = lb.large_table(large, gaps=lb.gaps(large, base / "summaries")) + "\n"
+    return out
+
+
 def build():
     models = load_runs()
     return {
@@ -578,6 +591,7 @@ def build():
         "supported_ops.md": supported_ops(),
         "distributions.md": distributions(),
         **posteriordb_tables(),
+        **launch_tables(),
         "fig-speedup.svg": fig_speedup(models),
         "fig-seconds.svg": fig_seconds(models),
         "speed_table.md": speed_table(models),
