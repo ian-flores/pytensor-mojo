@@ -1,0 +1,20 @@
+geo_mmm mojo: fit 1795.7s, min ESS 4161, max R-hat 1.0007, divergences 0
+geo_mmm nutpie: fit 1228.2s, min ESS 4650, max R-hat 1.0006, divergences 0
+poisson_glm mojo: fit 700.6s, min ESS 46217, max R-hat 1.0001, divergences 0
+poisson_glm nutpie: fit 1219.7s, min ESS 47348, max R-hat 1.0003, divergences 0
+hier_regression mojo: fit 840.2s, min ESS 51150, max R-hat 1.0006, divergences 0
+hier_regression nutpie: fit 1143.0s, min ESS 52305, max R-hat 1.0008, divergences 0
+| Model | Sampler | Total time | Min. ESS | ESS per second | Max. R-hat | Max. MCSE/SD | Divergences | vs nutpie |
+|---|---|---|---|---|---|---|---|---|
+| Poisson regression, 1,000,000 rows | pytensor-mojo | 11 min 41 s | 46,217 | 66 | 1.000 | 0.005 | 0 | 1.7x faster |
+| | nutpie | 20 min 20 s | 47,348 | 39 | 1.000 | 0.005 | 0 | |
+| Varying-intercept regression, 1,000,000 rows, 200 groups | pytensor-mojo | 14 min 0 s | 51,150 | 61 | 1.001 | 0.004 | 0 | 1.4x faster |
+| | nutpie | 19 min 3 s | 52,305 | 46 | 1.001 | 0.004 | 0 | |
+| Media mix model, 50 regions, 156 weeks, 6 channels | pytensor-mojo | 29 min 56 s | 4,161 | 2.3 | 1.001 | 0.016 | 0 | 1.5x slower |
+| | nutpie | 20 min 28 s | 4,650 | 3.8 | 1.001 | 0.015 | 0 | |
+
+Media mix model, 50 regions, 156 weeks, 6 channels: the two samplers' posterior means differ by at most 0.03 posterior standard deviations.
+
+Varying-intercept regression, 1,000,000 rows, 200 groups: the two samplers' posterior means differ by at most 0.02 posterior standard deviations.
+
+Poisson regression, 1,000,000 rows: the two samplers' posterior means differ by at most 0.01 posterior standard deviations.

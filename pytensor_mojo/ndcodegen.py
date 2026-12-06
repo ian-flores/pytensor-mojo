@@ -493,7 +493,7 @@ def _sop_table(w):
         ps.Ceil: lambda a: f'vlibm1["ceil", {w}]({a})',
         ps.Log2: lambda a: f'vlibm1["log2", {w}]({a})',
         ps.Log10: lambda a: f'vlibm1["log10", {w}]({a})',
-        ps.Tanh: lambda a: f'vlibm1["tanh", {w}]({a})',
+        ps.Tanh: lambda a: mm.call("tanh", w, a),
         ps.Cos: lambda a: f'vlibm1["cos", {w}]({a})',
         ps.Sin: lambda a: f'vlibm1["sin", {w}]({a})',
         ps.Tan: lambda a: f'vlibm1["tan", {w}]({a})',
@@ -1825,7 +1825,7 @@ class Codegen:
             if e is None:
                 e = "1"
             shape.append(e)
-        red = self._row_sum_consumer(node)   # Elemwise -> Sum(last axis): one loop, nothing stored
+        red = self._axis_sum_consumer(node)  # Elemwise -> Sum(axes): one pass, nothing stored
         scat = None if red is not None else self._row_scatter_consumer(node)   # Elemwise -> rows +=
         outs = []
         for o in ([] if red is not None or scat is not None else node.outputs):
@@ -1876,25 +1876,41 @@ class Codegen:
             for ix, s_ in zip(outer[1:], sbuf.strides[1:-1]):
                 soff = _add(soff, _mul(ix, s_))
             srow = Buf(sbuf.ptr, "float64", [sbuf.shape[-1]], [sbuf.strides[-1]], soff)
+        rrow = None
         if red is not None:
-            rnode, rptr, rbuf = red
-            acc = self.fresh("acc")
-            self.emit(f"var {acc} = SIMD[DType.float64, W](0)")
-            self.emit(f"var {acc}_t = Float64(0)")
+            rnode, rptr, rbuf, raxes = red
+            rkeep = [ix for ix, d in zip(outer, odims) if d not in raxes]
+            if va in raxes:                  # last axis summed: accumulate, add to one output cell
+                acc = self.fresh("acc")
+                self.emit(f"var {acc} = SIMD[DType.float64, W](0)")
+                self.emit(f"var {acc}_t = Float64(0)")
+            else:                            # last axis kept: add each chunk into the output row
+                roff = rbuf.offset
+                for ix, s_ in zip(rkeep, rbuf.strides[:-1]):
+                    roff = _add(roff, _mul(ix, s_))
+                rrow = Buf(rbuf.ptr, "float64", [rbuf.shape[-1]], [rbuf.strides[-1]], roff)
+
+        def add_into(row, i, w, e):
+            at = row.index([i])
+            if w == "1":
+                self.emit(f"{row.ptr}[unsafe_offset={at}] += {e}")
+            else:
+                self.emit(f"{row.ptr}.unsafe_offset({at}).unsafe_store("
+                          f"{row.ptr}.unsafe_offset({at}).unsafe_load[width={w}]() + {e})")
 
         def body(w, i):
             args = [self.loader(v, i, w) for v in ins]
             res = self.scalar_expr(node.op.scalar_op, args, w, [x.type.dtype for x in node.inputs], node.outputs[0].type.dtype)
             if red is not None:
-                self.emit(f"{acc} += {res[0]}" if w != "1" else f"{acc}_t += {res[0]}")
+                if rrow is not None:
+                    add_into(rrow, i, w, res[0])
+                elif w == "W":
+                    self.emit(f"{acc} += {res[0]}")
+                else:
+                    self.emit(f"{acc}_t += {res[0]}" if w == "1" else f"{acc}_t += ({res[0]}).reduce_add()")
                 return
             if scat is not None:
-                at = srow.index([i])
-                if w == "1":
-                    self.emit(f"{srow.ptr}[unsafe_offset={at}] += {res[0]}")
-                else:
-                    self.emit(f"{srow.ptr}.unsafe_offset({at}).unsafe_store("
-                              f"{srow.ptr}.unsafe_offset({at}).unsafe_load[width=W]() + {res[0]})")
+                add_into(srow, i, w, res[0])
                 return
             for b, e in zip(osub, res):
                 if b.mask:
@@ -1906,19 +1922,35 @@ class Codegen:
 
         iv = self.fresh("i")
         self.emit(f"var {iv} = 0")
-        self.emit(f"while {iv} + W <= {n}:")
-        self.ind += 1
-        body("W", iv)
-        self.emit(f"{iv} += W")
-        self.ind -= 1
-        self.emit(f"while {iv} < {n}:")
-        self.ind += 1
-        body("1", iv)
-        self.emit(f"{iv} += 1")
-        self.ind -= 1
-        if red is not None:
-            self.emit(f"{rptr}[unsafe_offset={rbuf.index(outer)}] = {acc}.reduce_add() + {acc}_t")
+        for w, step in self._simd_steps(n):
+            self.emit(f"while {iv} + {step} <= {n}:" if step != "1" else f"while {iv} < {n}:")
+            self.ind += 1
+            body(w, iv)
+            self.emit(f"{iv} += {step}")
+            self.ind -= 1
+        if red is not None and rrow is None:
+            self.emit(f"{rptr}[unsafe_offset={rbuf.index(rkeep)}] += {acc}.reduce_add() + {acc}_t")
         self.ind -= len(outer)
+
+    def _simd_steps(self, n):
+        """(width, step) of the loops over an axis of length ``n``: full SIMD width, then 4 and
+        2 lanes, then single elements. For a static length only the loops that can run are
+        emitted, so an axis shorter than the SIMD width (6 channels, say) is still vectorized."""
+        try:
+            m = int(n)
+        except (TypeError, ValueError):
+            return [("W", "W"), ("1", "1")]
+        steps = []
+        if m >= self.W:
+            steps.append(("W", "W"))
+            m %= self.W
+        for k in (4, 2):
+            if k < self.W and m >= k:
+                steps.append((str(k), str(k)))
+                m %= k
+        if m:
+            steps.append(("1", "1"))
+        return steps
 
     def _scatter_first_order(self, order):
         """Stable reorder: for ``inc_subtensor(base[idx], v)`` with ``v`` from an Elemwise, emit
@@ -2001,11 +2033,14 @@ class Codegen:
         self.done.add(c)
         return out, self.vals[idx]
 
-    def _row_sum_consumer(self, node):
-        """(sum node, ptr, Buf) when ``node``'s only use is a Sum over its last axis, else None.
+    def _axis_sum_consumer(self, node):
+        """(sum node, ptr, Buf, axes) when ``node``'s only use is a Sum over some (not all) of
+        its axes, else None.
 
-        The row sums are accumulated in the Elemwise loop itself, so the N-d Elemwise result
-        (e.g. U[i] * V[j] in matrix factorization) is never written to memory. Phase 14.
+        The sums are accumulated in the Elemwise loop itself, so the N-d Elemwise result (e.g.
+        U[i] * V[j] in matrix factorization, or spend[g, t, lag, c] * weight[lag, c] in a media
+        mix model's adstock) is never written to memory. The output buffer is zeroed here and
+        the loop adds into it. Phase 14 (last axis); any axes since the launch benchmarks.
         """
         if node.outputs[0] not in self.fg.clients:
             return None                       # e.g. a Scan inner-graph node: outer-graph fusions only
@@ -2022,19 +2057,20 @@ class Codegen:
         if isinstance(c, str) or not isinstance(c.op, Sum) or c in self.plans:
             return None
         ax = c.op.axis
-        if ax is None or tuple(a % nd_ for a in ax) != (nd_ - 1,) or c.outputs[0].type.dtype != "float64":
+        if ax is None or c.outputs[0].type.dtype != "float64":
             return None
-        shape = []
-        for d in range(nd_ - 1):
-            e = str(o.type.shape[d]) if o.type.shape[d] is not None else None
-            if e is None:
-                return None
-            shape.append(e)
+        axes = tuple(sorted({a % nd_ for a in ax}))
+        if not axes or len(axes) == nd_ or any(v is None for v in o.type.shape):
+            return None
+        shape = [str(o.type.shape[d]) for d in range(nd_) if d not in axes]
         ptr = self.alloc("float64", shape)
         b = Buf(ptr, "float64", shape, self.c_strides(shape))
+        z = self.fresh("j")
+        self.emit(f"for {z} in range({_prod([int(v) for v in shape])}):")
+        self.emit(f"    {ptr}[unsafe_offset={z}] = 0.0")
         self.vals[c.outputs[0]] = b
         self.done.add(c)
-        return c, ptr, b
+        return c, ptr, b, axes
 
     # ------------------------------------------------------------ other ops
     def reduce_sum(self, node):
@@ -2050,6 +2086,9 @@ class Codegen:
             raise RuntimeError("Sum of virtual value not fused")
         nd = val.ndim
         axes = tuple(range(nd)) if axis is None else tuple(a % nd for a in axis)
+        if isinstance(val, Buf) and nd >= 1 and val.dtype == "float64" and val.strides[-1] == "1" \
+                and val.shape[-1] != "1":
+            return self._reduce_sum_simd(o, val, axes)
         if len(axes) == nd:
             s = self.fresh("s")
             self.emit(f"var {s} = Float64(0)")
@@ -2078,6 +2117,82 @@ class Codegen:
         self.emit(f"{ptr}[unsafe_offset={ob.index([idx[d] for d in keep])}] += {self.raw_of(val, idx)}")
         self.ind -= nd
         self.vals[o] = ob
+
+    def _reduce_sum_simd(self, o, val, axes):
+        """Sum of a float64 buffer whose last axis is contiguous, read in SIMD chunks.
+
+        Last axis summed: each row is accumulated in registers and added to its output cell
+        (or to the one total). Last axis kept: each row is added to its output row. Either way
+        no running sum goes through memory one element at a time."""
+        nd = val.ndim
+        va = nd - 1
+        full = len(axes) == nd
+        src = Buf(val.ptr, "float64", val.shape, val.strides, val.offset)   # masks read as 0/1
+        if not full:
+            keep = [d for d in range(nd) if d not in axes]
+            oshape = [val.shape[d] for d in keep]
+            ptr = self.alloc("float64", oshape)
+            ob = Buf(ptr, "float64", oshape, self.c_strides(oshape))
+            z = [self.fresh("j") for _ in keep]
+            for ix, n in zip(z, oshape):
+                self.emit(f"for {ix} in range({n}):")
+                self.ind += 1
+            self.emit(f"{ptr}[unsafe_offset={ob.index(z)}] = 0.0")
+            self.ind -= len(z)
+        row_acc = va in axes
+        acc = self.fresh("acc")
+        if full:
+            self.emit(f"var {acc} = SIMD[DType.float64, W](0)")
+            self.emit(f"var {acc}_t = Float64(0)")
+        outer = [self.fresh("j") for _ in range(nd - 1)]
+        for ix, n in zip(outer, val.shape[:-1]):
+            self.emit(f"for {ix} in range({n}):")
+            self.ind += 1
+        off = src.offset
+        for ix, st in zip(outer, src.strides[:-1]):
+            off = _add(off, _mul(ix, st))
+        row = Buf(src.ptr, "float64", [src.shape[va]], ["1"], off)
+        if not full:
+            kidx = [ix for ix, d in zip(outer, range(nd - 1)) if d not in axes]
+            if row_acc:
+                self.emit(f"var {acc} = SIMD[DType.float64, W](0)")
+                self.emit(f"var {acc}_t = Float64(0)")
+            else:
+                ooff = ob.offset
+                for ix, st in zip(kidx, ob.strides[:-1]):
+                    ooff = _add(ooff, _mul(ix, st))
+                orow = Buf(ob.ptr, "float64", [ob.shape[-1]], [ob.strides[-1]], ooff)
+        n = src.shape[va]
+        iv = self.fresh("i")
+        self.emit(f"var {iv} = 0")
+        for w, step in self._simd_steps(n):
+            self.emit(f"while {iv} + {step} <= {n}:" if step != "1" else f"while {iv} < {n}:")
+            self.ind += 1
+            e = self.loader(row, iv, w)
+            if full or row_acc:
+                if w == "W":
+                    self.emit(f"{acc} += {e}")
+                else:
+                    self.emit(f"{acc}_t += {row.ptr}[unsafe_offset={row.index([iv])}]" if w == "1"
+                              else f"{acc}_t += ({e}).reduce_add()")
+            else:
+                at = orow.index([iv])
+                if w == "1":
+                    self.emit(f"{orow.ptr}[unsafe_offset={at}] += {row.ptr}[unsafe_offset={row.index([iv])}]")
+                else:
+                    self.emit(f"{orow.ptr}.unsafe_offset({at}).unsafe_store("
+                              f"{orow.ptr}.unsafe_offset({at}).unsafe_load[width={w}]() + {e})")
+            self.emit(f"{iv} += {step}")
+            self.ind -= 1
+        if not full and row_acc:
+            self.emit(f"{ptr}[unsafe_offset={ob.index(kidx)}] += {acc}.reduce_add() + {acc}_t")
+        self.ind -= len(outer)
+        if full:
+            sv = self.fresh("s")
+            self.emit(f"var {sv} = {acc}.reduce_add() + {acc}_t")
+            self.vals[o] = Scal(sv, "float64")
+        else:
+            self.vals[o] = ob
 
     def reduce_all(self, node):
         """All over a bool value: scalars/broadcasts/MakeVector lists only (arrays are fused)."""
