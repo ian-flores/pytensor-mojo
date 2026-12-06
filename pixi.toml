@@ -25,6 +25,8 @@ test-rust = { cmd = "cargo fmt --check && cargo clippy --release --all-targets -
 bench-phase2 = { cmd = "python bench/phase2_nuts.py --reps 5", depends-on = ["build", "build-sampler"] }
 bench-phase3 = { cmd = "python bench/phase2_nuts.py --reps 5 --out bench/phase3_results.json", depends-on = ["build", "build-sampler"] }
 bench-phase4 = { cmd = "python bench/phase4_sampling.py --reps 5", depends-on = ["build", "build-sampler"] }
+bench-end-to-end = { cmd = "python bench/launch_bench.py end-to-end", depends-on = ["build", "build-sampler"] }
+bench-large = { cmd = "python bench/launch_bench.py large", depends-on = ["build", "build-sampler"] }
 accuracy = "python bench/phase4_accuracy.py"
 census-phase4 = "python bench/phase4_census.py"
 docs-assets = "python docs/gen/build_assets.py"

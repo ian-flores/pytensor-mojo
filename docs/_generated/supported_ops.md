@@ -132,7 +132,7 @@
 | `Sub` | inline SIMD |
 | `Switch` | inline SIMD |
 | `Tan` | libm `tan` per lane |
-| `Tanh` | libm `tanh` per lane |
+| `Tanh` | inline SIMD |
 | `TriGamma` | vectorized trigamma: double-double recurrence, asymptotic series; reflection for x <= 0 (`mojo_math`) |
 | `TrueDiv` | inline SIMD |
 | `Trunc` | libm `trunc` per lane |

@@ -23,8 +23,9 @@ Three samplers are compared. All three run the same algorithm (NUTS) on the same
 - **pytensor-mojo**: this project. It uses nutpie's NUTS code with nutpie's default
   settings, so any difference from nutpie comes from how fast the model itself is evaluated.
 
-Times are for sampling only; compiling the model (a few seconds, once) is excluded for all
-three.
+Unless a section says otherwise, times are for sampling only and exclude compiling the
+model. [Whole fits, compile time included](#whole-fits-compile-time-included) measures what
+that leaves out, and [Large models](#large-models) covers fits that take minutes.
 
 ## How fast is it?
 
@@ -73,6 +74,71 @@ these models are small (the median nutpie time is 0.07 s).
 **Where it is slower than nutpie.** Mostly Gaussian-process models, 2x to 6x slower. Their
 time goes into Cholesky factorizations and matrix products, which pytensor-mojo computes with
 plain loops where nutpie calls an optimized BLAS library.
+
+## Whole fits, compile time included
+
+The tables above time sampling alone. A user waits for more than that: the model has to be
+compiled first. Here each fit runs in a new Python process and is timed from the moment the
+model object exists to the moment the draws are in an `InferenceData`, at `pm.sample`'s
+defaults (4 chains, 1000 warmup + 1000 draws).
+
+- **First run**: every compile cache is empty (pytensor-mojo's compiled models, PyTensor's C
+  modules, Numba).
+- **Later runs**: the same script again, with the caches from the first run.
+
+Linux x86-64 server (Google Cloud c4-standard-8, Intel Xeon 8581C, 4 cores), nothing else
+running, median of 5:
+
+--8<-- "launch_end_to_end_x86.md"
+
+Apple M1 Pro laptop, median of 3, with other programs running:
+
+--8<-- "launch_end_to_end.md"
+
+On the first run pytensor-mojo is level with nutpie on eight schools and faster on the other
+three models. Both spend most of a first run compiling: on the server, 4 to 6 seconds for
+pytensor-mojo and 4 to 18 seconds for nutpie. From the second run on, pytensor-mojo loads the
+compiled model from disk in about a second, while nutpie still spends 2 to 4 seconds
+compiling in every new process. Starting Python, importing the libraries and building the
+model add 1 to 3 seconds for every sampler and are not included.
+
+The benchmark is `bench/launch_bench.py end-to-end`; the records are in `bench/launch/` and
+`bench/gcp/launch-x86/`.
+
+## Large models
+
+Three models that take minutes to fit: two regressions with a million rows, and a media mix
+model with 50 regions, 156 weeks and 6 channels (geometric adstock over 12 weeks, a
+saturation curve, and channel effects that vary by region; 382 parameters). 4 chains, 1000
+warmup + 10,000 draws, compile time included.
+
+Linux x86-64 server, nothing else running:
+
+--8<-- "launch_large_x86.md"
+
+Apple M1 Pro laptop, with other programs running:
+
+--8<-- "launch_large.md"
+
+"Min. ESS" is the smallest bulk effective sample size over all parameters, and "Max.
+MCSE/SD" the largest Monte Carlo standard error of a posterior mean, as a fraction of that
+parameter's posterior standard deviation.
+
+**How much to trust the ratios.** Each large fit was run once or twice. On the server, two
+runs of the same pytensor-mojo fit of the varying-intercept model took 14 min 0 s and 15 min
+49 s, so a single time is good to about 10%. The gain at a million rows is larger on the
+laptop than on the server; with one run per machine we cannot say how much of that is the
+machines and how much is noise.
+
+**The media mix model was slower than nutpie when first measured** (1.4x slower on the
+laptop, 1.5x on the server). Its innermost array axis is the 6 channels, shorter than the 8 numbers
+pytensor-mojo processes per step, so every loop ran one element at a time, and each adstock
+sum stored a four-dimensional intermediate array. Both are fixed: short axes are processed 4
+and 2 numbers at a time, and a product that is only summed is never stored. The earlier
+records are kept in `before-fix/` next to the current ones.
+
+The benchmark is `bench/launch_bench.py large`, and the models are in
+`bench/launch_models.py`.
 
 ## GPUs
 
