@@ -1,19 +1,28 @@
-"""GPU code generation, first slice: run a model's fused data loop on the GPU.
+"""GPU code generation for large data: run a model's fused data loops on the GPU.
 
-The CPU generator (``ndcodegen``) turns the per-row work of a model into one fused loop that
-accumulates sums. Here that loop becomes a GPU kernel: each GPU thread runs the scalar loop body
-over a chunk of rows and writes its partial sums; the host adds the partials in float64 and
-carries on with the rest of the generated code unchanged. Array constants (the data) live on the
-device, repacked so that everything a row reads is adjacent (one row-major table per loop, with
-identical columns stored once); per call the host uploads only the loop's scalar inputs.
+The CPU generator (``ndcodegen``) turns the per-row work of a model into fused loops. Here each
+long loop becomes a GPU kernel: every GPU thread runs the scalar loop body over a chunk of rows
+and writes its partial sums; the host adds the partials in float64 and carries on with the rest
+of the generated code unchanged. Array constants (the data) live on the device, repacked so that
+everything a row reads is adjacent (one row-major table per loop, with identical columns stored
+once); per call the host uploads the loop's scalar inputs.
 
-A loop is moved to the GPU when it is long enough, reads constant arrays and host scalars, and
-only accumulates (sums, column dots, all()). Group lookups are supported too: ``a[idx]`` with a
-constant index, and the matching scatter-add of the gradient. For those the rows are sorted by
-group on the device and cut into chunks that never cross a group boundary, so a lookup is one
-value per GPU thread and a scatter-add is one more partial sum that the host adds to its group.
-Loops with stored outputs or special functions without a device implementation stay on the CPU.
-Experimental; see issue #56.
+What a loop may do:
+
+* accumulate (sums, column dots, all());
+* look up a group value, ``a[idx]`` or ``A[i, j]`` with constant indices, and scatter-add the
+  matching gradient. The rows are sorted by group on the device and cut into chunks that never
+  cross a group boundary, so a lookup is one value per GPU thread and a scatter-add is one more
+  partial sum that the host adds to its group;
+* store one value per row. The array stays on the device for the loops that read it next and is
+  copied back only if host code reads it (a gradient with one entry per row, for example);
+* read a host array row by row (the parameter vector of a model with one parameter per row):
+  it is uploaded on every call;
+* call the math functions of ``gpu_math``.
+
+Loops shorter than ``MIN_ROWS``, of dynamic length, or needing anything else stay on the CPU,
+and ``info["kept_on_cpu"]`` says why. Experimental; see issue #56. ``gpu_chains`` is the other
+GPU path: many chains of a small model.
 """
 from __future__ import annotations
 
@@ -23,6 +32,7 @@ import subprocess
 
 import numpy as np
 
+from . import gpu_math
 from . import mojo_math as mm
 from . import ndcodegen as nd
 from ._paths import find_mojo, mojo_env
@@ -32,9 +42,6 @@ BLOCK = 256
 MIN_ROWS = 2048  # shorter loops are not worth a launch
 MIN_CHUNK = 16   # refuse group lookups that leave fewer rows than this per GPU thread on average
 
-# CPU prelude helpers with a device equivalent (std.math, generic over float32 / float64)
-DEVICE_FUNCS = {"sexp": "exp", "slog": "log", "slog1p": "log1p"}
-_STD = {"log", "log1p", "sqrt", "exp", "abs", "min", "max", "round"}
 
 
 class NotGpu(Exception):
@@ -75,6 +82,8 @@ class GpuCodegen(nd.Codegen):
         self.kernels = []        # dicts: id, source, slots, n_scalars, n_threads, n_partials, ...
         self.extra = []          # int64 tables appended to the data buffer (row order, chunks)
         self.kept_on_cpu = []    # reasons
+        self.dev = {}            # arrays stored by a GPU loop: name -> kernel, slot, ...
+        self._perms = {}         # kernel id -> row order (None: as in the model)
         self._prelude = _prelude_defs()
 
     def fused_loop(self, p):
@@ -150,35 +159,73 @@ class GpuCodegen(nd.Codegen):
             raise NotGpu(f"group lookups leave {n / len(starts):.1f} rows per GPU thread")
         return perm, np.r_[starts, n].astype(np.int64), keys[starts]
 
-    def _row_table(self, kb, bufs, iv, n):
-        """Point every array read of the loop body at one row-major table.
+    @staticmethod
+    def _offset(expr, iv):
+        """The constant ``c`` of a row access ``c + i`` (as the CPU generator writes it), or None."""
+        if expr == iv:
+            return 0
+        m = re.fullmatch(rf"(\d+) \+ {iv}", expr)
+        if m:
+            return int(m.group(1))
+        m = re.fullmatch(rf"\((\d+)\) \* \((\d+)\) \+ {iv}", expr)
+        return int(m.group(1)) * int(m.group(2)) if m else None
 
-        The CPU loop reads ``b[c * n + i]``: column ``c`` of a constant, far from column ``c + 1``.
-        On the device each row's values sit together, ``gdat[i * R + slot]``, and columns with
-        equal contents (the data matrix appears once for the mean and once for the gradient)
-        share a slot. Returns the rewritten body and the slots as ``(table index, column)``.
+    def _arrays(self, kb, consts, uploads, devs, iv, n, perm):
+        """Point every array read of the loop body at device memory.
+
+        Constants: the CPU loop reads ``b[c * n + i]``, column ``c`` of a constant, far from
+        column ``c + 1``. On the device each row's values sit together, ``gdat[i * R + slot]``,
+        and columns with equal contents (the data matrix appears once for the mean and once for
+        the gradient) share a slot. Host arrays (the parameter vector, arrays a CPU loop wrote)
+        are uploaded on every call into ``gup``, laid out the same way. Arrays an earlier GPU
+        loop stored are read where that loop left them, through a row map when the two loops
+        visit the rows in different orders.
+
+        Returns the body, the constant slots ``(table index, column)``, the uploads
+        ``(name, offset)`` and the earlier kernels read ``{kernel id: row map or None}``.
         """
         nin = len(self.fg.inputs)
-        tabk = dict(bufs)
+        tabk = dict(consts)
         flat = {}
-        slots, seen, pending = [], {}, []
-        pat = re.compile(r"\b(%s)\[unsafe_offset=" % "|".join(map(re.escape, tabk)))
+        slots, seen, ups, srcs, pending = [], {}, [], {}, []
+        names = list(tabk) + list(uploads) + list(devs)
+        if not names:
+            return kb, slots, ups, srcs
+        pat = re.compile(r"\b(%s)\[unsafe_offset=" % "|".join(map(re.escape, names)))
 
-        def column(name, expr):
-            if expr == iv:
-                c = 0
-            else:
-                m = re.fullmatch(rf"(?:\((\d+)\) \* \({n}\)|{n}) \+ {iv}", expr)
-                if not m:
+        def place(name, expr):
+            off = self._offset(expr, iv)
+            if off is None:
+                raise NotGpu(f"loop reads {name} at {expr}, not at a row offset")
+            if name in devs:
+                d = self.dev[name]
+                if off:
                     raise NotGpu(f"loop reads {name} at {expr}, not at a row offset")
-                c = int(m.group(1) or 1)
-            k = tabk[name]
+                A = d["kid"]
+                if A not in srcs:
+                    pa = self._perms.get(A)
+                    same = (pa is None and perm is None) or (pa is not None and perm is not None and np.array_equal(pa, perm))
+                    if same:
+                        srcs[A] = None
+                    else:
+                        pos = np.arange(n, dtype=np.int64)
+                        if pa is not None:
+                            pos = np.empty(n, dtype=np.int64)
+                            pos[pa] = np.arange(n)
+                        srcs[A] = pos if perm is None else pos[perm]
+                row = iv if srcs[A] is None else f"Int(gmap{A}[unsafe_offset={iv}])"
+                return f"gin{A}[unsafe_offset={row} * {d['K']} + {d['slot']}]"
+            if name in uploads:
+                if (name, off) not in ups:
+                    ups.append((name, off))
+                return f"gup[unsafe_offset={iv} * __U__ + {ups.index((name, off))}]"
+            if off % n:
+                raise NotGpu(f"loop reads {name} at {expr}, not at a row offset")
+            c, k = off // n, tabk[name]
             if k not in flat:
                 v = self.consts[k - nin]
                 a = nd.const_array(v, self.const_order.get(v, "C"), self.const_dtype[v])
                 flat[k] = np.asarray(a, dtype=np.float64).ravel(order="K")
-            if (c + 1) * n > flat[k].size:
-                raise NotGpu(f"loop reads {name} past its end")
             col = flat[k][c * n:(c + 1) * n]
             if col.size != n:
                 raise NotGpu(f"loop reads {name} past its end")
@@ -186,7 +233,7 @@ class GpuCodegen(nd.Codegen):
             if key not in seen:
                 seen[key] = len(slots)
                 slots.append((k, c))
-            return seen[key]
+            return f"gdat[unsafe_offset={iv} * __R__ + {seen[key]}]"
 
         out = []
         for ln in kb:
@@ -200,16 +247,14 @@ class GpuCodegen(nd.Codegen):
                 while depth:
                     depth += {"[": 1, "]": -1}.get(ln[j], 0)
                     j += 1
-                pending.append((len(out), m.group(1), ln[m.end():j - 1]))
-                res += ln[i:m.start()] + f"gdat[unsafe_offset={iv} * __R__ + __S{len(pending) - 1}__]"
+                pending.append((m.group(1), ln[m.end():j - 1]))
+                res += ln[i:m.start()] + f"__A{len(pending) - 1}__"
                 i = j
             out.append(res)
-        for q, (_, name, expr) in enumerate(pending):
-            pending[q] = column(name, expr)
-        R = len(slots)
-        out = [re.sub(r"__S(\d+)__", lambda m: str(pending[int(m.group(1))]), ln).replace("__R__", str(R))
-               for ln in out]
-        return out, slots
+        done = [place(name, expr) for name, expr in pending]
+        out = [re.sub(r"__A(\d+)__", lambda m: done[int(m.group(1))], ln)
+               .replace("__R__", str(len(slots))).replace("__U__", str(len(ups))) for ln in out]
+        return out, slots, ups, srcs
 
     # ------------------------------------------------------------------ one loop
     def _to_gpu(self, start):
@@ -230,7 +275,7 @@ class GpuCodegen(nd.Codegen):
                for ln in between):
             raise NotGpu("unexpected code between the vector loop and its tail")
         c = next(i for i in range(b + 1, len(seg)) if seg[i] == f"{ind}    {iv} += 1")
-        body = [ln[len(ind) + 4:] for ln in seg[b + 1:c]]
+        body = [_rewrite_loads(ln[len(ind) + 4:]) for ln in seg[b + 1:c]]
         body, gathers, scatters, idx_names = self._lookups(body, iv)
 
         host = {}
@@ -238,44 +283,60 @@ class GpuCodegen(nd.Codegen):
             d = re.match(r"\s*var (\w+) = (.*)$", ln)
             if d:
                 host[d.group(1)] = d.group(2)
+        # stores of one value per row: they stay on the device (gout)
+        stores = []
+        for q, ln in enumerate(body):
+            d = re.fullmatch(rf"(\w+)\[unsafe_offset={iv}\] = (.+)", ln)
+            if d and host.get(d.group(1), "").startswith("arena.unsafe_offset("):
+                if d.group(1) in stores:
+                    raise NotGpu(f"loop stores {d.group(1)} twice")
+                stores.append(d.group(1))
+                body[q] = f"gout[unsafe_offset={iv} * __K__ + {len(stores) - 1}] = {d.group(2)}"
+        body = [ln.replace("__K__", str(len(stores))) for ln in body]
         text = "\n".join(body)
         tokens = set(re.findall(r"\b[A-Za-z_]\w*\b", text))
         local = set(re.findall(r"^\s*var (\w+)", text, flags=re.M))
         sums = [x for x in dict.fromkeys(re.findall(r"^(\w+) \+= ", text, flags=re.M)) if x not in local]
         ands = [x for x in dict.fromkeys(re.findall(r"^(\w+) = \1 and ", text, flags=re.M)) if x not in local]
-        if re.search(r"^\s*\w+(\[|\.unsafe_offset\().*\)? = |unsafe_store", text, flags=re.M):
-            raise NotGpu("loop stores an array output")
+        if re.search(r"^\s*(?!gout\[)\w+(\[|\.unsafe_offset\().*\)? = |unsafe_store", text, flags=re.M):
+            raise NotGpu("loop stores an array output that is not one value per row")
         for bad in ("arena", "tab", "shp", "status"):
             if bad in tokens:
                 raise NotGpu(f"loop body uses {bad}")
-        for f in sorted(tokens & self._prelude):
-            if f not in DEVICE_FUNCS:
-                raise NotGpu(f"no device implementation of {f}")
-        bufs, scalars = [], []
+        try:
+            body = [gpu_math.rewrite_calls(ln, self._prelude) for ln in body]
+        except gpu_math.NoDeviceFunction as e:
+            raise NotGpu(f"no device implementation of {e}")
+        nin = len(self.fg.inputs)
+        n_int = int(n)
+        bufs, uploads, devs, scalars = [], [], [], []
         for t in sorted(tokens & set(host) - local - set(sums) - set(ands) - {iv}):
             rhs = host[t]
             if rhs.startswith("_p64(tab, "):
-                bufs.append((t, int(rhs[len("_p64(tab, "):-1])))
+                k = int(rhs[len("_p64(tab, "):-1])
+                if k < nin:
+                    uploads.append(t)
+                else:
+                    bufs.append((t, k))
+            elif rhs.startswith("arena.unsafe_offset("):
+                if t in stores:
+                    raise NotGpu(f"loop reads {t}, which it also stores")
+                (devs if t in self.dev and self.dev[t]["rows"] == n_int else uploads).append(t)
             elif rhs.startswith("_pi64(") or "arena" in rhs or "unsafe_alloc" in rhs:
-                raise NotGpu(f"loop reads {t}, which is not a float64 constant or input array")
+                raise NotGpu(f"loop reads {t}, which is not a float64 array")
             elif rhs.startswith(("Int(", "SIMD[DType.bool", "True", "False")):
                 raise NotGpu(f"loop reads the non-float scalar {t}")
             else:
                 scalars.append(t)
-        nin = len(self.fg.inputs)
-        if any(k < nin for _, k in bufs):
-            raise NotGpu("loop reads the parameter vector as an array")
 
         kid = len(self.kernels)
-        T, n_int = self.T, int(n)
+        T = self.T
         nt = (n_int + self.chunk - 1) // self.chunk
         J = len(idx_names)
-        keys = None
+        keys = perm = x_perm = None
         if J:
             perm, starts, keys = self._chunks(idx_names, host, n_int)
             nt = len(starts) - 1
-            x_perm = sum(a.size for a in self.extra)
-            self.extra += [perm, starts, keys.ravel()]
         P = len(sums) + len(ands) + len(scatters)
         # gathered host arrays ride in the scalar buffer, after the scalars
         goff, ns = [], len(scalars)
@@ -286,15 +347,29 @@ class GpuCodegen(nd.Codegen):
         # ---- the kernel
         kb = []
         for ln in body:
-            ln = _rewrite_loads(ln)
-            for cpu, dev in DEVICE_FUNCS.items():
-                ln = re.sub(rf"\b{cpu}\[1\]\(", f"{dev}(", ln)
             ln = ln.replace("DType.float64", self.gdt).replace("Float64", T)
             ln = re.sub(r"\b(NEG_INF|POS_INF|NAN)\b", r"G\1", ln)
             kb.append(ln)
-        kb, slots = self._row_table(kb, bufs, iv, n_int)
+        kb, slots, ups, srcs = self._arrays(kb, bufs, uploads, devs, iv, n_int, perm)
+        # nothing below can refuse the loop: record what it leaves behind
+        if J:
+            x_perm = sum(a.size for a in self.extra)
+            self.extra += [perm, starts, keys.ravel()]
+        maps = {}
+        for A, pos in srcs.items():
+            if pos is not None:
+                maps[A] = sum(a.size for a in self.extra)
+                self.extra.append(pos)
+        self._perms[kid] = perm
+        for q, w in enumerate(stores):
+            self.dev[w] = dict(kid=kid, slot=q, K=len(stores), rows=n_int)
         params = [f"gdat: Pointer[{T}, MutAnyOrigin]"] if slots else []
         params += ["gch: Pointer[Int32, MutAnyOrigin]"] if J else []
+        params += [f"gup: Pointer[{T}, MutAnyOrigin]"] if ups else []
+        for A in srcs:
+            params += [f"gin{A}: Pointer[{T}, MutAnyOrigin]"]
+            params += [f"gmap{A}: Pointer[Int32, MutAnyOrigin]"] if A in maps else []
+        params += [f"gout: Pointer[{T}, MutAnyOrigin]"] if stores else []
         params += [f"gsc: Pointer[{T}, MutAnyOrigin]", f"gres: Pointer[{T}, MutAnyOrigin]", "g_nt: Int32"]
         k = [f"def _gk{kid}({', '.join(params)}):",
              "    var g_t = Int(block_idx.x * block_dim.x + thread_idx.x)",
@@ -317,27 +392,42 @@ class GpuCodegen(nd.Codegen):
               for j, s in enumerate(ands)]
         k += [f"    gres[unsafe_offset=g_t * {P} + {len(sums) + len(ands) + m}] = gsk{m}" for m in range(len(scatters))]
         self.kernels.append(dict(id=kid, source="\n".join(k) + "\n", slots=slots, n_scalars=max(ns, 1),
-                                 n_threads=nt, n_partials=P, rows=n_int, lookups=J,
-                                 x_perm=x_perm if J else None))
+                                 n_threads=nt, n_partials=max(P, 1), rows=n_int, lookups=J, x_perm=x_perm,
+                                 uploads=len(ups), stores=list(stores), maps=maps))
         # ---- the host side, in place of the two loops
         g = f"gst{kid}"
-        h = [f"var {g} = Pointer[_GpuState, MutAnyOrigin](unsafe_from_address=Int(tab[unsafe_offset=__GPU_SLOT__]))",
-             "try:"]
+        row = "g_p"
+        h = [f"var {g} = Pointer[_GpuState, MutAnyOrigin](unsafe_from_address=Int(tab[unsafe_offset=__GPU_SLOT__]))"]
+        if J and (ups or stores):
+            h += [f"var gperm{kid} = Pointer[Int64, MutAnyOrigin](unsafe_from_address={g}[].data + 8 * (__XBASE__ + {x_perm}))"]
+            row = f"Int(gperm{kid}[unsafe_offset=g_p])"
+        h += ["try:"]
         h += [f"    {g}[].hsc{kid}[unsafe_offset={j}] = {T}({s})" for j, s in enumerate(scalars)]
         for (src, j), off in zip(gathers, goff):
             h += [f"    for g_j in range({int(keys[:, j].max()) + 1}):",
                   f"        {g}[].hsc{kid}[unsafe_offset={off} + g_j] = {T}({src})"]
         h += [f"    {g}[].dsc{kid}.enqueue_copy_from({g}[].hsc{kid})"]
+        if ups:
+            h += [f"    for g_p in range({n_int}):"]
+            h += [f"        {g}[].hup{kid}[unsafe_offset=g_p * {len(ups)} + {u}] = {T}({name}[unsafe_offset={off} + {row}])"
+                  for u, (name, off) in enumerate(ups)]
+            h += [f"    {g}[].dup{kid}.enqueue_copy_from({g}[].hup{kid})"]
         args = [f"{g}[].drow{kid}.unsafe_ptr()"] if slots else []
         args += [f"{g}[].dch{kid}.unsafe_ptr()"] if J else []
+        args += [f"{g}[].dup{kid}.unsafe_ptr()"] if ups else []
+        for A in srcs:
+            args += [f"{g}[].dout{A}.unsafe_ptr()"]
+            args += [f"{g}[].dmap{kid}_{A}.unsafe_ptr()"] if A in maps else []
+        args += [f"{g}[].dout{kid}.unsafe_ptr()"] if stores else []
         if scatters:
             h += [f"    var gkeys{kid} = Pointer[Int64, MutAnyOrigin](unsafe_from_address={g}[].data + 8 * "
                   f"(__XBASE__ + {x_perm + n_int + nt + 1}))"]
         args += [f"{g}[].dsc{kid}.unsafe_ptr()", f"{g}[].dres{kid}.unsafe_ptr()", f"Int32({nt})"]
         h += [f"    {g}[].ctx.enqueue_function[_gk{kid}]({', '.join(args)}, "
               f"grid_dim={(nt + BLOCK - 1) // BLOCK}, block_dim={BLOCK})",
-              f"    {g}[].dres{kid}.enqueue_copy_to({g}[].hres{kid})",
-              f"    {g}[].ctx.synchronize()",
+              f"    {g}[].dres{kid}.enqueue_copy_to({g}[].hres{kid})"]
+        h += [f"    __RBCOPY{kid}__"] if stores else []
+        h += [f"    {g}[].ctx.synchronize()",
               f"    for g_t in range({nt}):"]
         h += [f"        {s} += Float64({g}[].hres{kid}[unsafe_offset=g_t * {P} + {j}])" for j, s in enumerate(sums)]
         h += [f"        {s} = {s} and {g}[].hres{kid}[unsafe_offset=g_t * {P} + {len(sums) + j}] != {T}(0)"
@@ -345,8 +435,41 @@ class GpuCodegen(nd.Codegen):
         h += [f"        {tgt}[unsafe_offset=Int(gkeys{kid}[unsafe_offset=g_t * {J} + {j}])] += "
               f"Float64({g}[].hres{kid}[unsafe_offset=g_t * {P} + {len(sums) + len(ands) + m}])"
               for m, (tgt, j) in enumerate(scatters)]
+        h += ["        pass"] if not P else []
+        if stores:
+            h += [f"    for g_p in range({n_int}):"]
+            h += [f"        __RB{kid}_{q}__ {w}[unsafe_offset={row}] = Float64({g}[].hout{kid}[unsafe_offset=g_p * {len(stores)} + {q}])"
+                  for q, w in enumerate(stores)]
+            h += ["        pass"]
         h += ["except:", "    status = Int32(4)"]
         self.lines[start + a - 1:start + c + 1] = [ind + ln for ln in h]
+
+    def finish(self, body):
+        """Copy a stored array back to the host only when host code reads it."""
+        lines = body.split("\n")
+        arena = {}
+        for ln in lines:
+            d = re.match(r"\s*var (\w+) = (arena\.unsafe_offset\(.*\))$", ln)
+            if d:
+                arena.setdefault(d.group(2), set()).add(d.group(1))
+        decl = {w: rhs for rhs, ws in arena.items() for w in ws}
+        for kern in self.kernels:
+            kid, back = kern["id"], []
+            for q, w in enumerate(kern["stores"]):
+                names = arena.get(decl.get(w), {w})
+                pat = re.compile(r"\b(%s)\b" % "|".join(map(re.escape, names)))
+                used = any(pat.search(ln) and f"__RB{kid}_" not in ln and not re.match(r"\s*var \w+ = arena\.", ln)
+                           for ln in lines)
+                back.append(used)
+                tag = f"__RB{kid}_{q}__ "
+                lines = [ln.replace(tag, "") if used else None if tag in ln else ln for ln in lines]
+                lines = [ln for ln in lines if ln is not None]
+            kern["readback"] = back
+            copy = f"gst{kid}[].dout{kid}.enqueue_copy_to(gst{kid}[].hout{kid})"
+            lines = [(ln.replace(f"__RBCOPY{kid}__", copy) if any(back) else None) if f"__RBCOPY{kid}__" in ln else ln
+                     for ln in lines]
+            lines = [ln for ln in lines if ln is not None]
+        return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------- library
@@ -360,6 +483,11 @@ def _state_source(cg, name, flat_dim):
         i = kern["id"]
         f += [f"    var dsc{i}: DeviceBuffer[{gdt}]", f"    var dres{i}: DeviceBuffer[{gdt}]",
               f"    var hsc{i}: Pointer[{T}, MutUntrackedOrigin]", f"    var hres{i}: Pointer[{T}, MutUntrackedOrigin]"]
+        if kern["uploads"]:
+            f += [f"    var dup{i}: DeviceBuffer[{gdt}]", f"    var hup{i}: Pointer[{T}, MutUntrackedOrigin]"]
+        if kern["stores"]:
+            f += [f"    var dout{i}: DeviceBuffer[{gdt}]", f"    var hout{i}: Pointer[{T}, MutUntrackedOrigin]"]
+        f += [f"    var dmap{i}_{A}: DeviceBuffer[DType.int32]" for A in kern["maps"]]
     f += ["", "    def __init__(out self, data: Pointer[Float64, MutAnyOrigin]) raises:",
           "        self.data = Int(data)", "        self.ctx = DeviceContext()",
           "        var hdr = data.unsafe_bitcast[Int64]()"]
@@ -376,6 +504,14 @@ def _state_source(cg, name, flat_dim):
                   f"        self.dch{i}.enqueue_copy_from(tch{i})",
                   "        self.ctx.synchronize()",
                   f"        tch{i}.unsafe_free()"]
+        for A, x in kern["maps"].items():
+            f += [f"        self.dmap{i}_{A} = self.ctx.enqueue_create_buffer[DType.int32]({n})",
+                  f"        var tmap{i}_{A} = unsafe_alloc[Int32]({n})",
+                  f"        for i in range({n}):",
+                  f"            tmap{i}_{A}[unsafe_offset=i] = Int32(hdr[unsafe_offset=__XBASE__ + {x} + i])",
+                  f"        self.dmap{i}_{A}.enqueue_copy_from(tmap{i}_{A})",
+                  "        self.ctx.synchronize()",
+                  f"        tmap{i}_{A}.unsafe_free()"]
         if not R:
             continue
         f += [f"        self.drow{i} = self.ctx.enqueue_create_buffer[{gdt}]({n * R})",
@@ -393,8 +529,14 @@ def _state_source(cg, name, flat_dim):
               f"        self.dres{i} = self.ctx.enqueue_create_buffer[{gdt}]({nr})",
               f"        self.hsc{i} = unsafe_alloc[{T}]({ns})",
               f"        self.hres{i} = unsafe_alloc[{T}]({nr})"]
+        for tag, cols in (("up", kern["uploads"]), ("out", len(kern["stores"]))):
+            if cols:
+                f += [f"        self.d{tag}{i} = self.ctx.enqueue_create_buffer[{gdt}]({kern['rows'] * cols})",
+                      f"        self.h{tag}{i} = unsafe_alloc[{T}]({kern['rows'] * cols})"]
     nconst = len(cg.consts)
     frees = "".join(f"    st[].hsc{k['id']}.unsafe_free()\n    st[].hres{k['id']}.unsafe_free()\n" for k in cg.kernels)
+    frees += "".join(f"    st[].hup{k['id']}.unsafe_free()\n" for k in cg.kernels if k["uploads"])
+    frees += "".join(f"    st[].hout{k['id']}.unsafe_free()\n" for k in cg.kernels if k["stores"])
     return "\n".join(f) + f"""
 
 
@@ -460,7 +602,7 @@ def build_gpu_library(fgraph, name, flat_input_dim, dtype="float64", chunk=CHUNK
     from . import fusion_rewrites
     fgraph = fusion_rewrites.prepare(fgraph)
     cg = GpuCodegen(fgraph, name, dtype, chunk, min_rows)
-    body = cg.generate()
+    body = cg.finish(cg.generate())
     if not cg.kernels:
         raise NotImplementedError("MojoND GPU: no loop can run on the GPU: " + "; ".join(cg.kept_on_cpu or ["no fused loop"]))
     if len(fgraph.inputs) != 1 or len(fgraph.outputs) != 2 or cg.dyn_out:
@@ -474,7 +616,7 @@ def build_gpu_library(fgraph, name, flat_input_dim, dtype="float64", chunk=CHUNK
 from max.gpu import thread_idx, block_idx, block_dim
 from max.gpu.host import DeviceContext, DeviceBuffer
 from std.math import exp
-
+{gpu_math.source(dtype)}
 comptime GPOS_INF = {T}(1.0) / {T}(0.0)
 comptime GNEG_INF = {T}(-1.0) / {T}(0.0)
 comptime GNAN = {T}(0.0) / {T}(0.0)

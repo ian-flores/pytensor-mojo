@@ -59,6 +59,37 @@ def test_generated_gpu_kernel_with_group_lookups_matches_cpu_kernel(gpu, which, 
     assert r["gpu_threads"][0] >= (1000 if which == "crossed" else 50)
 
 
+STORED = ["logistic", "gamma_glm", "beta_binomial", "row_effects", "lookup_2d", "slopes", "mixture",
+          "logistic_groups", "row_effects_groups", "gamma_glm_groups", "negative_binomial", "probit", "weibull",
+          "ordered_logistic"]
+
+
+@pytest.mark.parametrize("dtype,tol", DTYPES)
+@pytest.mark.parametrize("which", STORED)
+def test_generated_gpu_kernel_with_stored_arrays_matches_cpu_kernel(gpu, which, dtype, tol):
+    """Loops that store one value per row (kept on the device for the next loop, copied back
+    only when host code reads them), read the parameter vector per row, or look up A[i, j]."""
+    if dtype == "float64" and sys.platform == "darwin":
+        pytest.skip("Apple GPUs have no float64")
+    sys.path.insert(0, str(ROOT / "gpu"))
+    import generated_check as gcheck
+    r = gcheck.run(which, 6000, dtype)
+    assert r["lp_err"] < tol and r["grad_err"] < tol
+
+
+def test_stored_arrays_stay_on_the_device_unless_the_host_reads_them(gpu):
+    sys.path.insert(0, str(ROOT / "gpu"))
+    import generated_check as gcheck
+    dtype = "float32" if sys.platform == "darwin" else "float64"
+    k = gcheck.compile_both("gamma_glm_groups", 6000, dtype)["info"]["gpu_kernels"]
+    # the first loop sorts rows by group and stores; the second reads them in model order
+    assert k[0]["lookups"] == 1 and k[0]["stores"] and not any(k[0]["readback"])
+    assert list(k[1]["maps"]) == [0]
+    k = gcheck.compile_both("row_effects_groups", 6000, dtype)["info"]["gpu_kernels"]
+    # the gradient of the per-row effects is an output: it has to come back
+    assert k[0]["uploads"] == 1 and k[0]["readback"] == [True]
+
+
 def test_group_lookups_with_too_few_rows_per_group_stay_on_cpu(gpu):
     sys.path.insert(0, str(ROOT / "gpu"))
     import generated_check as gcheck
