@@ -1,0 +1,446 @@
+[
+ {
+  "source": "std",
+  "function": "exp",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 8.188317185333336e-12,
+  "at": -20.0
+ },
+ {
+  "source": "std",
+  "function": "log",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 2.1027268139204604e-16,
+  "at": 0.12099958432599853
+ },
+ {
+  "source": "std",
+  "function": "log1p",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 1.571516043371978e-16,
+  "at": 0.42366298651552625
+ },
+ {
+  "source": "std",
+  "function": "expm1",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 2.0072752050380482e-16,
+  "at": -0.8054194294753
+ },
+ {
+  "source": "std",
+  "function": "sqrt",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 0.0,
+  "at": 0.001
+ },
+ {
+  "source": "std",
+  "function": "sin",
+  "dtype": "float64",
+  "status": "no",
+  "reason": "error: failed to run the pass manager for offload functions"
+ },
+ {
+  "source": "std",
+  "function": "cos",
+  "dtype": "float64",
+  "status": "no",
+  "reason": "error: failed to run the pass manager for offload functions"
+ },
+ {
+  "source": "std",
+  "function": "tan",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 2.0185113453158964e-16,
+  "at": -0.833
+ },
+ {
+  "source": "std",
+  "function": "tanh",
+  "dtype": "float64",
+  "status": "wrong",
+  "max_rel_err": 1.28052057232168e-07,
+  "at": -0.0001
+ },
+ {
+  "source": "std",
+  "function": "sinh",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 2.1389463563405108e-16,
+  "at": -0.032435022868815847
+ },
+ {
+  "source": "std",
+  "function": "cosh",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 8.188241060705774e-12,
+  "at": -20.0
+ },
+ {
+  "source": "std",
+  "function": "atan",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 0.0,
+  "at": -0.001
+ },
+ {
+  "source": "std",
+  "function": "asin",
+  "dtype": "float64",
+  "status": "no",
+  "reason": "error: no libcall available for fasin"
+ },
+ {
+  "source": "std",
+  "function": "acos",
+  "dtype": "float64",
+  "status": "no",
+  "reason": "error: no libcall available for facos"
+ },
+ {
+  "source": "std",
+  "function": "erf",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 1.8965891208545732e-16,
+  "at": -0.032435022868815847
+ },
+ {
+  "source": "std",
+  "function": "erfc",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 3.5249212277217944e-16,
+  "at": 2.9108864165938413
+ },
+ {
+  "source": "std",
+  "function": "lgamma",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 1.5686781836129271e-15,
+  "at": 0.8717676911661478
+ },
+ {
+  "source": "std",
+  "function": "gamma",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 4.064892280190927e-16,
+  "at": 0.8717676911661478
+ },
+ {
+  "source": "std",
+  "function": "log2",
+  "dtype": "float64",
+  "status": "wrong",
+  "max_rel_err": 1.0851342528055144e-09,
+  "at": 0.6574823075818834
+ },
+ {
+  "source": "std",
+  "function": "log10",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 0.0,
+  "at": 0.001
+ },
+ {
+  "source": "std",
+  "function": "floor",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 0.0,
+  "at": -0.001
+ },
+ {
+  "source": "std",
+  "function": "ceil",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 0.0,
+  "at": -0.001
+ },
+ {
+  "source": "device",
+  "function": "exp",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 8.188317185333336e-12,
+  "at": -20.0
+ },
+ {
+  "source": "device",
+  "function": "log",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 2.1027268139204604e-16,
+  "at": 0.12099958432599853
+ },
+ {
+  "source": "device",
+  "function": "log1p",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 1.571516043371978e-16,
+  "at": 0.42366298651552625
+ },
+ {
+  "source": "device",
+  "function": "expm1",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 2.0072752050380482e-16,
+  "at": -0.8054194294753
+ },
+ {
+  "source": "device",
+  "function": "sqrt",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 0.0,
+  "at": 0.001
+ },
+ {
+  "source": "device",
+  "function": "lgamma",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 1.5686781836129271e-15,
+  "at": 0.8717676911661478
+ },
+ {
+  "source": "device",
+  "function": "gamma",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 4.064892280190927e-16,
+  "at": 0.8717676911661478
+ },
+ {
+  "source": "device",
+  "function": "erf",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 1.8965891208545732e-16,
+  "at": -0.032435022868815847
+ },
+ {
+  "source": "device",
+  "function": "erfc",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 3.5249212277217944e-16,
+  "at": 2.9108864165938413
+ },
+ {
+  "source": "device",
+  "function": "erfcx",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 1.2423386771647969e-11,
+  "at": -5.533843058141432
+ },
+ {
+  "source": "device",
+  "function": "psi",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 1.0555408055407438e-14,
+  "at": -7.75
+ },
+ {
+  "source": "device",
+  "function": "trigamma",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 3.512246039994492e-16,
+  "at": 2.032127091156353
+ },
+ {
+  "source": "device",
+  "function": "tanh",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 2.1400715736076018e-16,
+  "at": -0.032435022868815847
+ },
+ {
+  "source": "device",
+  "function": "sin",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 1.23983415392218e-16,
+  "at": -2.032127091156353
+ },
+ {
+  "source": "device",
+  "function": "cos",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 1.3515157732431404e-16,
+  "at": -25.739562105933505
+ },
+ {
+  "source": "device",
+  "function": "tan",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 2.0185113453158964e-16,
+  "at": -0.833
+ },
+ {
+  "source": "device",
+  "function": "sinh",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 2.1389463563405108e-16,
+  "at": -0.032435022868815847
+ },
+ {
+  "source": "device",
+  "function": "cosh",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 8.188241060705774e-12,
+  "at": -20.0
+ },
+ {
+  "source": "device",
+  "function": "asin",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 2.1680242931319228e-16,
+  "at": -0.49
+ },
+ {
+  "source": "device",
+  "function": "acos",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 2.0191560532946032e-16,
+  "at": -0.588
+ },
+ {
+  "source": "device",
+  "function": "atan",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 0.0,
+  "at": -0.001
+ },
+ {
+  "source": "device",
+  "function": "asinh",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 2.0179576214251254e-16,
+  "at": -0.06882567524352631
+ },
+ {
+  "source": "device",
+  "function": "acosh",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 2.1521819906422352e-16,
+  "at": 4.0
+ },
+ {
+  "source": "device",
+  "function": "atanh",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 1.1597239445331694e-15,
+  "at": -0.98
+ },
+ {
+  "source": "device",
+  "function": "log2",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 2.0810661280206747e-16,
+  "at": 0.05190793859251957
+ },
+ {
+  "source": "device",
+  "function": "log10",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 0.0,
+  "at": 0.001
+ },
+ {
+  "source": "device",
+  "function": "exp2",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 5.647038392453396e-12,
+  "at": -20.0
+ },
+ {
+  "source": "device",
+  "function": "floor",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 0.0,
+  "at": -0.001
+ },
+ {
+  "source": "device",
+  "function": "ceil",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 0.0,
+  "at": -0.001
+ },
+ {
+  "source": "device",
+  "function": "trunc",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 0.0,
+  "at": -0.0013700000000000001
+ },
+ {
+  "source": "device",
+  "function": "round",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 0.0,
+  "at": -0.0013700000000000001
+ },
+ {
+  "source": "device",
+  "function": "rint",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 0.0,
+  "at": -0.0013700000000000001
+ },
+ {
+  "source": "device",
+  "function": "log1mexp",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 1.0447037045810008e-11,
+  "at": -25.739562105933505
+ },
+ {
+  "source": "device",
+  "function": "sign",
+  "dtype": "float64",
+  "status": "ok",
+  "max_rel_err": 0.0,
+  "at": -0.001
+ }
+]

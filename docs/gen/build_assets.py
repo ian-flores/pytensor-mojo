@@ -21,6 +21,7 @@ Writes into docs/_generated/:
   speed_table.md        the same as a table
   gallery_speed.md      speed against PyMC and nutpie over the gallery correctness run
   machines_table.md     the five-model benchmark on each machine (bench/gcp/{x86,arm} for Linux)
+  gpu_math_table.md     math functions inside GPU kernels, per GPU and precision (bench/gpu-math)
   fig-kernel.svg        Figure: logp+grad time per evaluation, generated Mojo vs numba graph
   fig-arch.svg          Figure: architecture
 
@@ -560,6 +561,44 @@ def fig_arch():
     return _svg(w, h, "\n".join(b), "Architecture")
 
 
+# ------------------------------------------------------------------ GPU math
+GPU_MATH_RUNS = [("apple_m1pro_float32", "Apple M1 Pro, 32-bit"), ("nvidia_l4_float32", "NVIDIA L4, 32-bit"),
+                 ("nvidia_l4_float64", "NVIDIA L4, 64-bit")]
+
+
+def gpu_math_table():
+    """One row per function: largest relative error against SciPy of std.math and of the device
+    function, on each GPU and precision surveyed by gpu/math_survey.py."""
+    runs, names = [], []
+    for stem, _ in GPU_MATH_RUNS:
+        cells = {}
+        for r in json.loads((BENCH / "gpu-math" / f"{stem}.json").read_text()):
+            if r["source"] in ("std", "device"):
+                cells[(r["function"], r["source"])] = r
+                if r["function"] not in names:
+                    names.append(r["function"])
+        runs.append(cells)
+
+    def cell(r):
+        if r is None:
+            return "none"
+        if r["status"] == "no":
+            return "**does not compile**"
+        e = r["max_rel_err"]
+        txt = "exact" if e == 0 else f"{e:.0e}".replace("e-0", "e-")
+        return txt if r["status"] == "ok" else f"**{txt}**"
+
+    head = "| Function | " + " | ".join(f"{label}: std | device" for _, label in GPU_MATH_RUNS) + " |"
+    rows = [head, "|---|" + "---:|" * (2 * len(GPU_MATH_RUNS))]
+    for n in names:
+        rows.append(f"| `{n}` | " + " | ".join(f"{cell(c.get((n, 'std')))} | {cell(c.get((n, 'device')))}"
+                                               for c in runs) + " |")
+    note = ("\nLargest relative error against SciPy in 64-bit over a grid of arguments (absolute error where "
+            "the true value is near zero). Bold: wrong beyond rounding (above 2e-4 in 32-bit, 1e-9 in 64-bit) "
+            "or does not compile. \"none\": `std.math` has no such function.\n")
+    return "\n".join(rows) + "\n" + note
+
+
 # ------------------------------------------------------------------ main
 def build():
     models = load_runs()
@@ -583,6 +622,7 @@ def build():
         "speed_table.md": speed_table(models),
         "gallery_speed.md": gallery_speed(),
         "machines_table.md": machines_table(),
+        "gpu_math_table.md": gpu_math_table(),
         "fig-kernel.svg": fig_kernel(models),
         "fig-arch.svg": fig_arch(),
     }

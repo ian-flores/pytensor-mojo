@@ -1,0 +1,4 @@
+NVIDIA L4, 580.178.04
+CPU(s):                                  8
+Model name:                              Intel(R) Xeon(R) CPU @ 2.20GHz
+Mojo 1.2.0 (2016d0cd)
