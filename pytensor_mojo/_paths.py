@@ -9,13 +9,17 @@ installed wheel (site-packages, no repository next to it). Environment variables
 """
 from __future__ import annotations
 
+import functools
+import hashlib
 import os
 import pathlib
+import platform
 import shutil
+import subprocess
 import sys
 import sysconfig
 
-__all__ = ["PACKAGE_DIR", "REPO", "LIB_SUFFIX", "lib_name", "in_checkout", "default_cache_dir", "find_mojo", "mojo_env", "build_hint", "atomic_write_text", "find_sampler"]
+__all__ = ["PACKAGE_DIR", "REPO", "LIB_SUFFIX", "lib_name", "host_tag", "source_digest", "in_checkout", "default_cache_dir", "find_mojo", "mojo_env", "build_hint", "atomic_write_text", "find_sampler"]
 
 PACKAGE_DIR = pathlib.Path(__file__).resolve().parent
 REPO = PACKAGE_DIR.parent
@@ -31,6 +35,44 @@ def lib_name(stem: str) -> str:
     """File name of the shared library for ``stem``: ``lib<stem>.dylib`` on macOS,
     ``lib<stem>.so`` on Linux."""
     return f"lib{stem}{LIB_SUFFIX}"
+
+
+@functools.lru_cache(maxsize=1)
+def host_tag() -> str:
+    """A short hash naming the processor this Python runs on.
+
+    ``mojo build`` compiles for the host CPU and its instruction set, so a library built on
+    one machine can die with an illegal instruction on another. Cached libraries are named
+    with this tag (through `source_digest`), which keeps a cache directory shared between
+    machines, such as a home directory on a cluster or a restored CI cache, safe: a library
+    built for another processor is never loaded, and the model is compiled again.
+    """
+    parts = [sys.platform, platform.machine()]
+    try:
+        if sys.platform == "darwin":
+            r = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"],
+                               capture_output=True, text=True, timeout=10)
+            parts.append(r.stdout.strip())
+        else:
+            # first processor only: its model and its instruction-set flags
+            seen = {}
+            with open("/proc/cpuinfo") as f:
+                for line in f:
+                    key, _, val = line.partition(":")
+                    key = key.strip()
+                    if key in ("model name", "flags", "Features", "CPU implementer", "CPU part") \
+                            and key not in seen:
+                        seen[key] = " ".join(sorted(val.split())) if key in ("flags", "Features") \
+                            else val.strip()
+            parts += [f"{k}={v}" for k, v in sorted(seen.items())]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:8]
+
+
+def source_digest(src: str, n: int = 12) -> str:
+    """The cache key of generated source: a hash of the text and of `host_tag`."""
+    return hashlib.sha256(f"{host_tag()}\0{src}".encode()).hexdigest()[:n]
 
 
 def in_checkout() -> bool:
