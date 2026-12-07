@@ -58,3 +58,8 @@ Two kinds of library do this (experimental; see issue #56):
   `compile_model_capi`.
 - `gpu/poisson_glm_gpu.mojo` is a hand-written one, kept as the speed reference for the
   generated kernels.
+
+The many-chain libraries of `pytensor_mojo.gpu_chains` do not follow this ABI: the sampler's
+transitions run inside the library, so `mojo-nuts` has nothing to drive. They export
+`<name>_mc_init`, `_mc_set_state`, `_mc_step`, `_mc_get` and `_mc_free`, which
+`gpu_chains.ChainModel` wraps. See [Sampling on a GPU](../gpu.md).

@@ -13,3 +13,11 @@ The public Python surface. The API is experimental and may change between revisi
 ::: pytensor_mojo.ndcodegen
     options:
       members: [build_library, missing_ops, pack_data]
+
+::: pytensor_mojo.gpucodegen
+    options:
+      members: [compile_model_gpu, GpuModel]
+
+::: pytensor_mojo.gpu_chains
+    options:
+      members: [sample_chains, compile_model_chains, ChainModel]
