@@ -315,14 +315,10 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Fixed
 
-- Compiled model libraries are named `lib<name>.so` on Linux, not `lib<name>.dylib`
-  (#66, #33). One helper, `pytensor_mojo._paths.lib_name`, names them for the CPU and GPU
-  code generators, `build.sh`, the tests, benchmarks and GPU scripts; the Rust test uses
-  `std::env::consts::DLL_SUFFIX`. On Linux, `.dylib` files left in a cache by an older
-  version are no longer looked up: each model is rebuilt once and the old files can be
-  deleted.
-- CI fetches the posteriordb data (37 MB, cached) before the tests, so
-  `tests/test_posteriordb.py` runs on every platform instead of skipping (#66).
+- The flat-tails test runs on every platform again (#64): the seed-dependent, ARM-only
+  check of the unguarded collapse is replaced by Rust tests of the estimator and the guard
+  on a constructed warmup window, with no sampling. The two flat-tail sampling tests take
+  4 x 2000 draws so their mean and sd tolerances hold for any seed.
 
 - The default mass-matrix adaptation no longer freezes on flat exponential tails (#29).
   nuts-rs's gradient-based diagonal estimate `sqrt(var(draws) / var(gradients))` blows up
