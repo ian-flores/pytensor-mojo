@@ -136,7 +136,11 @@ def test_hyp2f1_matches_scipy_wide():
         scale = max(abs(true), 1e-300)
         table.append((abs(gf[i] - true) / scale, abs(rf[i] - true) / scale,
                       (af[i], bf[i], cf[i], zf[i]), gf[i], rf[i], true))
-    bad = sorted((row for row in table if row[0] > max(3 * row[1], 1e-10)), key=lambda row: -row[0])
+    # Errors under 1e-9 are not compared with SciPy's: at a = 5, b = 11.7588..., c = -6.3500...,
+    # z = -41.02 ours is 2.14e-10 on all three platforms, and SciPy's is 2.14e-10 on macOS and
+    # Linux arm64 but 1.8e-11 on Linux x86-64 (#76). Above 1e-9 (the largest seen is 6.8e-8,
+    # where SciPy is at 8.6e-8) ours must be within 3x of SciPy's.
+    bad = sorted((row for row in table if row[0] > max(3 * row[1], 1e-9)), key=lambda row: -row[0])
     report = "\n".join(f"ours {o:.2e} scipy {q:.2e} at a, b, c, z = {tuple(map(float, pt))}: "
                        f"ours {float(g)!r} scipy {float(r)!r} true {t!r}" for o, q, pt, g, r, t in bad)
     assert not bad, f"{len(bad)} of {len(table)} disagreeing points:\n{report}"
