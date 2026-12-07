@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "pytensor-mojo"
-version = "0.2.0.dev0"
+version = "0.2.0"
 description = "Mojo backend for PyTensor and PyMC: compile models to native Mojo code and sample them with a Rust NUTS driver"
 readme = "README.md"
 license = "Apache-2.0"
