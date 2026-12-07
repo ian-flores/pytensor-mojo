@@ -57,8 +57,12 @@ Each cell shows nutpie's time, then pytensor-mojo's, on that machine.
 --8<-- "machines_table.md"
 
 The gain is largest on the x86 server and smallest on the ARM server, where pytensor-mojo's
-own code runs about half as fast as on the other two machines. Eight schools is slower
-than nutpie everywhere, for the reason given above.
+own code runs about half as fast as on the other two machines
+([#65](https://github.com/ian-flores/pytensor-mojo/issues/65)). Eight schools is slower
+than nutpie everywhere, for the reason given above. nutpie itself is slower on the x86
+server than on the laptop (robust StudentT regression: 1.93 s against 0.64 s), which has not
+been explained and makes the x86 gains look larger
+([#67](https://github.com/ian-flores/pytensor-mojo/issues/67)).
 
 ### 196 real models from PyMC's example notebooks
 
@@ -224,7 +228,7 @@ of that machine, for scale; the two are different samplers.
 | Beta-Binomial, 200 groups | 2.7 s | 0.87 s | 190,000 | 0.93 s | 23,000 |
 | Poisson regression, 10,000 rows | 13.8 s | 0.95 s | 908,000 | 2.1 s | 47,000 |
 | Robust Student-t regression, 5,000 rows | 20.2 s | 0.87 s | 519,000 | 1.7 s | 26,000 |
-| Hierarchical logistic regression, 10,000 rows | 45.7 s | 1.8 s | 287,000 | 2.5 s | 72,000 |
+| Hierarchical linear regression, 10,000 rows | 45.7 s | 1.8 s | 287,000 | 2.5 s | 72,000 |
 
 With 65,536 chains, eight schools produces 13.1 million draws in 0.37 s of sampling after
 0.38 s of warmup. In 64-bit the same runs take 2x (eight schools) to 12x (the regressions)
@@ -240,7 +244,8 @@ posterior standard deviations and standard deviations by at most 2%, for all fiv
 both precisions. R-hat across the GPU chains is at most 1.018 (Beta-Binomial) and 1.011 for
 the others.
 
-**Limits.** Measured on one GPU model (L4) and synthetic data. Apple GPUs work in 32-bit only
+**Limits.** Measured on one GPU model (L4) and synthetic data. The CPU columns are
+pytensor-mojo on the GPU machine's own Xeon; nutpie was not run on that machine. Apple GPUs work in 32-bit only
 and are slower per call, so the large-data path pays off later there (from a few hundred
 thousand rows). The many-chain sampler is HMC with a fixed trajectory length, not NUTS. The
 logs are in `bench/gcp/gpu-l4/`, and progress is tracked in

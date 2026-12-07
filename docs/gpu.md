@@ -97,15 +97,45 @@ is its output on the three combinations available to us.
 available on the GPU: inverse error functions, Bessel functions, incomplete gamma and beta,
 Owen's T and the hypergeometric function. A loop or model that needs one stays on the CPU.
 
+## Which GPUs work
+
+Tested on one NVIDIA GPU (L4) and one Apple GPU (M1 Pro). Mojo 1.2 compiles for the NVIDIA
+architectures below; only the L4 was tried.
+
+| NVIDIA architecture | Examples | Status |
+|---|---|---|
+| sm_52 (Maxwell) | | untested |
+| sm_60, sm_61 (Pascal) | P100, P4 | untested; on Google Cloud needs the driver change below |
+| sm_70 (Volta) | V100 | **does not work**: Mojo 1.2 stops with `GPU architecture 'nvidia:sm_70' is not supported` |
+| sm_75 (Turing) | T4 | untested |
+| sm_80, sm_86 (Ampere) | | untested |
+| sm_89 (Ada) | L4 | tested: GPU tests pass in 32-bit and 64-bit |
+| sm_90 (Hopper) and newer | H100 | untested |
+
+On Google Cloud, a `g2-standard-8` machine (one L4) with the deep-learning image family
+`common-cu129-ubuntu-2404-nvidia-580` works as shipped. That image uses NVIDIA's open kernel
+driver, which does not support the V100 or Pascal cards: the driver does not load
+(`probe with driver nvidia failed`, with a GSP firmware message). On a V100, installing
+`linux-modules-nvidia-580-server-gcp` and reloading the `nvidia` module fixed the driver
+(Mojo still rejects the card); a P4 or P100 would need the same change. Steps to run the GPU
+tests on such a machine are in
+[CONTRIBUTING.md](https://github.com/ian-flores/pytensor-mojo/blob/main/CONTRIBUTING.md#running-the-gpu-tests-on-google-cloud).
+
 ## Limits
 
-- Tested on one NVIDIA GPU (L4) and one Apple GPU (M1 Pro). The Tesla V100 is not supported
-  by Mojo 1.2.
+- See [Which GPUs work](#which-gpus-work): one NVIDIA and one Apple GPU tested, no V100.
 - 32-bit runs add rounding error to every evaluation: about 1e-7 relative in the
   log-probability and 1e-6 in the gradient. On the models measured the posterior is the same
   within Monte Carlo error; a model with a very sharp posterior may need 64-bit.
+- 64-bit on the L4 is slow at `exp` and `log`: a logistic regression with a million rows
+  samples no faster than on four CPU threads.
 - With `device="gpu"` each long loop is a separate launch. A model with several long loops
-  pays the fixed cost several times per evaluation.
+  pays the fixed cost several times per evaluation. Where the fixed cost and the copy time go
+  has not been broken down yet
+  ([#63](https://github.com/ian-flores/pytensor-mojo/issues/63)).
+- Many-chain warmup is slow for models with thousands of rows (14 s to 46 s on the L4 for the
+  benchmark models with 5,000 to 10,000 rows); CPU NUTS reaches a usable posterior sooner
+  there.
 - No GPU runs in continuous integration: the GPU tests are skipped where no GPU is present.
 
 Progress and open questions are in

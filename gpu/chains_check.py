@@ -1,7 +1,7 @@
 """Many-chain HMC on the GPU, generated from PyMC models (pytensor_mojo.gpu_chains), against
 NUTS on the CPU for the same model.
 
-Models: the five benchmark models (eight schools, hierarchical logistic regression, robust
+Models: the five benchmark models (eight schools, hierarchical linear regression, robust
 Student-t regression, Poisson regression, hierarchical Beta-Binomial). For each: the largest
 difference between the two posterior means in posterior standard deviations and in Monte Carlo
 standard errors, the largest relative difference of the standard deviations, R-hat across the
