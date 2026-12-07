@@ -38,6 +38,15 @@ REL = {
                "polynomials": 1e-12, "negative non-integer c": 5e-10},
 }
 
+# For z < -1 both routines add two terms that nearly cancel, each scaled by a ratio of gamma
+# functions, so one or two ulp in gamma, pow or a fused multiply-add becomes about 1e-12 in
+# the result. SciPy's own worst error on these 225 points therefore moves from platform to
+# platform, and "3x SciPy" is a lottery. Measured on 6 Dec 2026 (#76), ours / SciPy:
+#   macOS arm64  3.2e-12 / 2.1e-12     Linux arm64  2.0e-12 / 2.2e-12
+#   Linux x86-64 2.0e-12 / 3.4e-13 (GitHub runner; 1.0e-12 / 3.4e-13 emulated on an M1)
+# Below this floor, 20 times tighter than the set's limit in REL, SciPy's error is not compared.
+SCIPY_FLOOR = {"z in (-50, -1)": 1e-11}
+
 
 @pytest.mark.parametrize("name", list(REL))
 def test_accuracy_subset(name):
@@ -45,8 +54,10 @@ def test_accuracy_subset(name):
     for r in rows:
         lim = next(v for k, v in REL[name].items() if r["set"].startswith(k))
         assert r["max_rel"] <= lim, r
-        # same algorithms as SciPy: never much worse than SciPy on the same points (beyond 1e-13)
-        assert r["max_rel"] <= max(3 * r["scipy_max_rel"], 1e-13), r
+        # same algorithms as SciPy: never much worse than SciPy on the same points, beyond a
+        # floor below which the comparison is noise (see SCIPY_FLOOR)
+        floor = next((v for k, v in SCIPY_FLOOR.items() if r["set"].startswith(k)), 1e-13)
+        assert r["max_rel"] <= max(3 * r["scipy_max_rel"], floor), r
 
 
 def _owens():
@@ -110,8 +121,29 @@ def test_hyp2f1_matches_scipy_wide():
     fin = np.isfinite(ref)
     rel = np.abs(got[fin] - ref[fin]) / np.maximum(np.abs(ref[fin]), 1e-300)
     # cancellation in the transformations (15.3.6, 15.3.7, the recurrences) amplifies ulp-level
-    # differences of gamma / psi / pow between the two builds; nearly all points agree closely
-    assert np.median(rel) < 1e-15 and np.mean(rel < 1e-11) > 0.99, np.sort(rel)[-10:]
+    # differences of gamma / psi / pow between the two builds; nearly all points agree closely.
+    # The share within 1e-11 was 1.000 on Linux arm64, 0.9986 on macOS arm64 and 0.9853 on a
+    # Linux x86-64 GitHub runner (6 Dec 2026, #76).
+    assert np.median(rel) < 1e-15, np.median(rel)
+    assert np.mean(rel < 1e-11) > 0.97, np.sort(rel)[-10:]
+    # Where the two disagree, neither is the reference: compare both with the true value
+    # (50-digit series, bench/hiprec_ref.py). We must not be the one that is far off.
+    import hiprec_ref as hp
+    af, bf, cf, zf, gf, rf = (v[fin] for v in (a, b, c, z, got, ref))
+    table = []
+    for i in np.flatnonzero((rel > 1e-11) & (zf < 1)):
+        true = float(hp.hyp2f1_D(af[i], bf[i], cf[i], zf[i]))
+        scale = max(abs(true), 1e-300)
+        table.append((abs(gf[i] - true) / scale, abs(rf[i] - true) / scale,
+                      (af[i], bf[i], cf[i], zf[i]), gf[i], rf[i], true))
+    # Errors under 1e-9 are not compared with SciPy's: at a = 5, b = 11.7588..., c = -6.3500...,
+    # z = -41.02 ours is 2.14e-10 on all three platforms, and SciPy's is 2.14e-10 on macOS and
+    # Linux arm64 but 1.8e-11 on Linux x86-64 (#76). Above 1e-9 (the largest seen is 6.8e-8,
+    # where SciPy is at 8.6e-8) ours must be within 3x of SciPy's.
+    bad = sorted((row for row in table if row[0] > max(3 * row[1], 1e-9)), key=lambda row: -row[0])
+    report = "\n".join(f"ours {o:.2e} scipy {q:.2e} at a, b, c, z = {tuple(map(float, pt))}: "
+                       f"ours {float(g)!r} scipy {float(r)!r} true {t!r}" for o, q, pt, g, r, t in bad)
+    assert not bad, f"{len(bad)} of {len(table)} disagreeing points:\n{report}"
 
 
 @pytest.mark.parametrize("kind", ["moderate", "wide"])

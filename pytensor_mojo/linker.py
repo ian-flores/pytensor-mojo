@@ -13,6 +13,7 @@ each call crosses the Python->Mojo boundary with exactly one argument.
 """
 from __future__ import annotations
 
+import os
 import hashlib
 import importlib.util
 import math
@@ -28,7 +29,7 @@ from pytensor.scalar import basic as ps
 from pytensor.tensor.elemwise import CAReduce, DimShuffle, Elemwise
 from pytensor.tensor.math import Sum
 
-from ._paths import default_cache_dir, find_mojo, mojo_env
+from ._paths import atomic_write_text, build_hint, default_cache_dir, find_mojo, mojo_env
 
 CACHE_DIR = default_cache_dir()
 
@@ -275,12 +276,15 @@ def build_module(src: str, mod: str):
     so = CACHE_DIR / f"{mod}.so"
     if not so.exists():
         srcf = CACHE_DIR / f"{mod}.mojo"
-        srcf.write_text(src)
+        atomic_write_text(srcf, src)
         mojo = find_mojo()
-        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(so)],
+        tmp = so.with_name(f"{so.name}.{os.getpid()}.tmp")
+        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(tmp)],
                            capture_output=True, text=True, env=mojo_env(mojo))
+        if r.returncode == 0 and tmp.exists():
+            os.replace(tmp, so)
         if r.returncode != 0 or not so.exists():
-            raise RuntimeError(f"mojo build failed:\n{r.stdout}\n{r.stderr}")
+            raise RuntimeError(f"mojo build failed:\n{r.stdout}\n{r.stderr}" + build_hint(r.stdout + r.stderr))
     spec = importlib.util.spec_from_file_location(mod, so)
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)

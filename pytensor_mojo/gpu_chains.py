@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import os
 import re
 import subprocess
 import sys
@@ -29,7 +30,7 @@ import numpy as np
 from . import gpu_math
 from . import mojo_math as mm
 from . import ndcodegen as nd
-from ._paths import find_mojo, mojo_env
+from ._paths import atomic_write_text, build_hint, find_mojo, mojo_env
 from .gpucodegen import _rewrite_loads
 
 _TEMPLATE = r'''from max.gpu import thread_idx, block_idx, block_dim
@@ -351,12 +352,16 @@ def build_chain_library(fgraph, name, dim, dtype="float64"):
     so = nd.CACHE / f"lib{name}_mc_{digest}.dylib"
     srcf = nd.CACHE / f"{name}_mc_{digest}.mojo"
     if not so.exists():
-        srcf.write_text(src)
+        atomic_write_text(srcf, src)
         mojo = find_mojo()
-        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(so)],
+        tmp = so.with_name(f"{so.name}.{os.getpid()}.tmp")
+        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(tmp)],
                            capture_output=True, text=True, env=mojo_env(mojo))
+        if r.returncode == 0 and tmp.exists():
+            os.replace(tmp, so)
         if r.returncode != 0 or not so.exists():
-            raise RuntimeError(f"mojo build failed for {srcf}:\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}")
+            raise RuntimeError(f"mojo build failed for {srcf}:\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}"
+                               + build_hint(r.stdout + r.stderr))
     return so, dict(dim=dim, work=ws, fdata=fdata.astype(dtype), idata=idata, dtype=dtype, src_path=srcf)
 
 

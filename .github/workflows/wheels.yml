@@ -1,0 +1,151 @@
+name: wheels
+
+# Build the three release wheels in parallel, then install each one into a clean environment on its own
+# platform, for every supported Python, and sample a model with it (ci/wheel_smoke.py). This
+# is what `pip install pytensor-mojo` gives a user: no pixi, no Rust, Mojo from PyPI.
+#
+# A tag v* also publishes to PyPI, and only the wheels that passed here. Publishing uses
+# PyPI trusted publishing (no token): the PyPI project must list this repository, this
+# workflow file and the environment "pypi" as a trusted publisher.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - "mkdocs.yml"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - "mkdocs.yml"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wheels-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # One wheel per job, each on its own platform, so the three slow release builds of the
+    # sampler (full LTO) run side by side.
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: aarch64-apple-darwin }
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: sampler -> target
+          key: wheel-${{ matrix.target }}
+      - name: Build the wheel
+        run: ./build_wheels.sh ${{ matrix.target }}
+      - name: A tag must match the version in pyproject.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: ls dist/pytensor_mojo-${GITHUB_REF_NAME#v}-*.whl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.target }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  install:
+    name: install (${{ matrix.os }}, Python ${{ matrix.python }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
+        python: ["3.12", "3.13", "3.14"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          merge-multiple: true
+          path: dist
+      - uses: astral-sh/setup-uv@v6
+      - name: Install the wheel into a clean environment
+        # Our own package only from dist/ (never from PyPI, even once it is there), its
+        # dependencies from PyPI.
+        run: |
+          version=$(ls dist | head -1 | cut -d- -f2)
+          uv venv --python ${{ matrix.python }} "$RUNNER_TEMP/venv"
+          export VIRTUAL_ENV="$RUNNER_TEMP/venv"
+          uv pip install --no-index --no-deps --find-links dist "pytensor-mojo==$version"
+          uv pip install "pytensor-mojo==$version"
+      - name: Sample a model
+        # from outside the checkout, so the installed package is the one imported
+        working-directory: ${{ runner.temp }}
+        run: venv/bin/python -P "$GITHUB_WORKSPACE/ci/wheel_smoke.py"
+
+  suite:
+    # The whole test suite on the newer Pythons, in a plain pip environment made from the
+    # wheel (the pixi environment of tests.yml is Python 3.12).
+    name: suite (Python ${{ matrix.python }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13", "3.14"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          merge-multiple: true
+          path: dist
+      - uses: astral-sh/setup-uv@v6
+      - name: Install the wheel with its test dependencies
+        run: |
+          version=$(ls dist | head -1 | cut -d- -f2)
+          uv venv --python ${{ matrix.python }} .venv
+          uv pip install --no-index --no-deps --find-links dist "pytensor-mojo==$version"
+          uv pip install "pytensor-mojo[test]==$version"
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Build the baseline Mojo kernels
+        run: ./build.sh
+      - name: Test suite
+        # tests look for the sampler in sampler/target/release; point them at the wheel's
+        run: |
+          mkdir -p sampler/target/release
+          ln -s "$PWD/.venv/bin/mojo-nuts" sampler/target/release/mojo-nuts
+          pytest -n auto tests -rs --durations=30
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [install, suite]
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          merge-multiple: true
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1

@@ -15,7 +15,7 @@ import shutil
 import sys
 import sysconfig
 
-__all__ = ["PACKAGE_DIR", "REPO", "in_checkout", "default_cache_dir", "find_mojo", "mojo_env", "find_sampler"]
+__all__ = ["PACKAGE_DIR", "REPO", "in_checkout", "default_cache_dir", "find_mojo", "mojo_env", "build_hint", "atomic_write_text", "find_sampler"]
 
 PACKAGE_DIR = pathlib.Path(__file__).resolve().parent
 REPO = PACKAGE_DIR.parent
@@ -64,22 +64,26 @@ def _first_executable(name: str) -> pathlib.Path | None:
 
 
 def find_mojo() -> str:
-    """The ``mojo`` compiler: ``PYTENSOR_MOJO_COMPILER``, ``mojo`` on ``PATH``, then the
-    running Python environment's bin directories. Mojo is not on PyPI; install it from the
-    ``https://conda.modular.com/max`` conda channel (pixi or conda)."""
+    """The ``mojo`` compiler: ``PYTENSOR_MOJO_COMPILER``, then the running Python
+    environment's bin directories, then ``mojo`` on ``PATH``.
+
+    ``pip install pytensor-mojo`` installs the compiler (the ``mojo-compiler`` package on
+    PyPI) next to the running Python, so that one is preferred over another ``mojo`` that
+    happens to come first on ``PATH`` and may be a different version. A conda or pixi
+    environment with ``mojo`` from ``https://conda.modular.com/max`` works the same way."""
     env = os.environ.get("PYTENSOR_MOJO_COMPILER")
     if env:
         return env
-    on_path = shutil.which("mojo")
-    if on_path:
-        return on_path
     found = _first_executable("mojo")
     if found:
         return str(found)
+    on_path = shutil.which("mojo")
+    if on_path:
+        return on_path
     raise FileNotFoundError(
-        "mojo compiler not found: install Mojo from the conda channel "
-        "https://conda.modular.com/max (e.g. `pixi add mojo`), put it on PATH, "
-        "or set PYTENSOR_MOJO_COMPILER")
+        "mojo compiler not found: run `pip install mojo-compiler` in this Python "
+        "environment (or `pixi add mojo` from the conda channel "
+        "https://conda.modular.com/max), or set PYTENSOR_MOJO_COMPILER")
 
 
 def mojo_env(mojo: str) -> dict | None:
@@ -93,6 +97,29 @@ def mojo_env(mojo: str) -> dict | None:
     if not home.is_dir():
         return None
     return {**os.environ, "MODULAR_HOME": str(home)}
+
+
+def atomic_write_text(path: pathlib.Path, text: str) -> None:
+    """Write ``text`` to ``path`` so that another process never sees a partial file: write a
+    private file next to it, then rename. Processes that write the same cache entry at the
+    same time write the same content, so whichever rename lands last changes nothing."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
+def build_hint(output: str) -> str:
+    """A sentence to append to a failed ``mojo build`` error when the cause is the machine and
+    not the model, else ``""``. Mojo links through the system C compiler, which is the one
+    thing ``pip install`` cannot bring."""
+    if "unable to find suitable c compiler" not in output:
+        return ""
+    if sys.platform == "darwin":
+        fix = "install the Xcode command-line tools with `xcode-select --install`"
+    else:
+        fix = ("install one, for example `sudo apt-get install gcc libc6-dev` on Debian or "
+               "Ubuntu, or `sudo dnf install gcc` on Fedora")
+    return f"\nMojo needs a C compiler to link the compiled model: {fix}, then run again."
 
 
 def find_sampler() -> pathlib.Path:
@@ -114,4 +141,7 @@ def find_sampler() -> pathlib.Path:
     local = REPO / "sampler" / "target" / "release" / "mojo-nuts"
     if local.exists():
         return local
-    raise FileNotFoundError("mojo-nuts not found: run `pixi run build-sampler` or set PYTENSOR_MOJO_SAMPLER")
+    raise FileNotFoundError(
+        "mojo-nuts not found: reinstall with `pip install --force-reinstall pytensor-mojo` (the "
+        "wheel carries it), or in a repository checkout run `pixi run build-sampler`, or set "
+        "PYTENSOR_MOJO_SAMPLER")

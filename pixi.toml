@@ -16,10 +16,13 @@ nutpie = ">=0.16.11,<0.17"
 pytest = ">=9.2.0,<10"
 numba = ">=0.67.0,<0.68"
 max = ">=26.7,<26.8"
+pytest-xdist = ">=3.6,<4"
 
 [tasks]
 build = "./build.sh"
 build-sampler = "cargo build --release --manifest-path sampler/Cargo.toml"
+# release wheels for all three platforms, into dist/ (see build_wheels.sh)
+wheels = "./build_wheels.sh"
 test = { cmd = "pytest -v tests", depends-on = ["build", "build-sampler"] }
 test-rust = { cmd = "cargo fmt --check && cargo clippy --release --all-targets -- -D warnings && cargo test --release", cwd = "sampler", depends-on = ["build"] }
 bench-phase2 = { cmd = "python bench/phase2_nuts.py --reps 5", depends-on = ["build", "build-sampler"] }

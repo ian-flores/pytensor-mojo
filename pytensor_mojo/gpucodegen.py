@@ -26,6 +26,7 @@ GPU path: many chains of a small model.
 """
 from __future__ import annotations
 
+import os
 import hashlib
 import re
 import subprocess
@@ -35,7 +36,7 @@ import numpy as np
 from . import gpu_math
 from . import mojo_math as mm
 from . import ndcodegen as nd
-from ._paths import find_mojo, mojo_env
+from ._paths import atomic_write_text, build_hint, find_mojo, mojo_env
 
 CHUNK = 256      # rows per GPU thread: fewer, larger chunks mean less to copy back
 BLOCK = 256
@@ -635,12 +636,16 @@ comptime GNAN = {T}(0.0) / {T}(0.0)
     so = nd.CACHE / f"lib{name}_gpu_{digest}.dylib"
     srcf = nd.CACHE / f"{name}_gpu_{digest}.mojo"
     if not so.exists():
-        srcf.write_text(src)
+        atomic_write_text(srcf, src)
         mojo = find_mojo()
-        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(so)],
+        tmp = so.with_name(f"{so.name}.{os.getpid()}.tmp")
+        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(tmp)],
                            capture_output=True, text=True, env=mojo_env(mojo))
+        if r.returncode == 0 and tmp.exists():
+            os.replace(tmp, so)
         if r.returncode != 0 or not so.exists():
-            raise RuntimeError(f"mojo build failed for {srcf}:\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}")
+            raise RuntimeError(f"mojo build failed for {srcf}:\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}"
+                               + build_hint(r.stdout + r.stderr))
     extra = np.concatenate(cg.extra).view(np.float64) if cg.extra else np.zeros(0)
     info = dict(consts=consts, extra=extra, xbase=xbase, source=src, src_path=srcf, kept_on_cpu=cg.kept_on_cpu,
                 gpu_kernels=[{k: v for k, v in kern.items() if k != "source"} for kern in cg.kernels])

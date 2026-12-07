@@ -10,10 +10,12 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "ian-flores", email = "iflores.siaca@hey.com" }]
-requires-python = ">=3.12,<3.13"
-# Mojo (the compiler, `mojo build`) is not on PyPI: install it from the conda channel
-# https://conda.modular.com/max (pixi or conda). See docs/getting-started.md.
+requires-python = ">=3.12,<3.15"
+# mojo-compiler is the Mojo compiler (`mojo build`) from PyPI, without the debugger and
+# formatter that the full `mojo` package adds. It has wheels for macOS arm64 and for Linux
+# x86-64 and arm64 (glibc 2.34+), the same platforms this package's wheels are built for.
 dependencies = [
+    "mojo-compiler>=1.2,<1.3",
     "numpy>=2.5.5,<3",
     "pytensor>=3.3.8,<4",
     "pymc>=6.4.0,<7",
@@ -21,13 +23,18 @@ dependencies = [
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: Rust",
     "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
     "Topic :: Scientific/Engineering",
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=9.2.0,<10", "nutpie>=0.16.11,<0.17", "numba>=0.67.0,<0.68"]
+# sample(device="gpu") compiles kernels that import max.gpu
+gpu = ["max>=26.7,<26.8"]
+test = ["pytest>=9.2.0,<10", "pytest-xdist>=3.6,<4", "matplotlib>=3.10", "nutpie>=0.16.11,<0.17", "numba>=0.67.0,<0.68"]
 
 [project.urls]
 Homepage = "https://github.com/ian-flores/pytensor-mojo"

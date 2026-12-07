@@ -6,6 +6,22 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Added
 
+- One-command install: `pip install pytensor-mojo`. The package now depends on
+  `mojo-compiler` from PyPI (Mojo 1.2 has wheels there), so pixi, conda and the Modular
+  channel are no longer needed, and `./build_wheels.sh` (`pixi run wheels`) builds wheels
+  with a ready-built `mojo-nuts` for macOS arm64 and Linux x86-64 and arm64, so Rust is not
+  needed either. The compiler installed next to the running Python is now preferred over
+  another `mojo` on `PATH`. A failed build caused by a missing C compiler says how to
+  install one. New `gpu` extra for `sample(device="gpu")`.
+
+- Python 3.13 and 3.14 are supported as well as 3.12 (#73).
+
+- CI: the test suite runs on macOS arm64, Linux x86-64 and Linux arm64 for every pull
+  request (#66), and a `wheels` workflow builds the three wheels, installs each into a clean
+  environment on its own platform for each Python, samples a model with it
+  (`ci/wheel_smoke.py`), runs the whole suite on Python 3.13 and 3.14, and publishes to PyPI
+  from a `v*` tag only if all of that passed (#74).
+
 - GPU sampling, both paths generated from the PyMC model (#56, #61). Experimental.
   `sample(model, device="gpu")` (`pytensor_mojo/gpucodegen.py`) moves a model's long data loops
   to the GPU: sums, group lookups `a[idx]` and `A[i, j]` with their scatter-add gradients,

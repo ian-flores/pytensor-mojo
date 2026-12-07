@@ -53,7 +53,7 @@ def test_installed_layout(installed, monkeypatch):
     assert "site-packages" not in str(cache) and cache.name == "pytensor-mojo"
     with pytest.raises(FileNotFoundError, match="mojo-nuts not found"):
         _paths.find_sampler()
-    with pytest.raises(FileNotFoundError, match="conda.modular.com"):
+    with pytest.raises(FileNotFoundError, match="pip install mojo-compiler"):
         _paths.find_mojo()
     nuts = _exe(installed / "venv" / "bin" / "mojo-nuts")
     mojo = _exe(installed / "venv" / "bin" / "mojo")
@@ -70,3 +70,39 @@ def test_mojo_env_sets_modular_home(installed, monkeypatch):
     assert env["PATH"] == os.environ["PATH"]
     monkeypatch.setenv("MODULAR_HOME", "/already/set")
     assert _paths.mojo_env(str(mojo)) is None
+
+
+def test_environment_mojo_wins_over_path(installed, monkeypatch):
+    """The mojo that pip put next to the running Python (the pinned dependency) is used even
+    when another mojo, possibly another version, comes first on PATH."""
+    other = _exe(installed / "elsewhere" / "bin" / "mojo")
+    monkeypatch.setattr(_paths.shutil, "which", lambda name: str(other))
+    assert _paths.find_mojo() == str(other)             # nothing in the environment: PATH
+    mine = _exe(installed / "venv" / "bin" / "mojo")
+    assert _paths.find_mojo() == str(mine)
+
+
+def test_pyproject_depends_on_the_pypi_compiler():
+    """`pip install pytensor-mojo` must bring the Mojo compiler with it."""
+    import tomllib
+    meta = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    assert any(d.replace(" ", "").startswith("mojo-compiler>=1.2,<1.3") for d in meta["dependencies"])
+
+
+def test_build_hint_names_the_missing_c_compiler(monkeypatch):
+    """Mojo links through the system C compiler; say how to get one instead of only
+    repeating mojo's one-line error."""
+    err = "/usr/local/bin/mojo: error: unable to find suitable c compiler for linking"
+    monkeypatch.setattr(_paths.sys, "platform", "linux")
+    assert "apt-get install gcc" in _paths.build_hint(err)
+    monkeypatch.setattr(_paths.sys, "platform", "darwin")
+    assert "xcode-select --install" in _paths.build_hint(err)
+    assert _paths.build_hint("error: use of unknown declaration 'x'") == ""
+
+
+def test_atomic_write_text_leaves_only_the_target(tmp_path):
+    target = tmp_path / "model.mojo"
+    _paths.atomic_write_text(target, "a")
+    _paths.atomic_write_text(target, "b")
+    assert target.read_text() == "b"
+    assert [p.name for p in tmp_path.iterdir()] == ["model.mojo"]
