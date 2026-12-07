@@ -291,7 +291,7 @@ references in `bench/hiprec_ref.py`, which agree with mpmath to 1e-17 or better 
 | gamma, exp2 (libm) | 4 ulp, 1 ulp | Measured max 3.39 ulp (gamma at negative x) and 0.51 ulp |
 | erfinv, erfcinv (vectorized) | 3 ulp | Measured max 2.45 ulp |
 | P, Q, I_x (incomplete gamma, beta) | 5e-15 to 4e-13 relative, per set | Set limits about 2x the 40k-point maxima; the 3e-13 and 4e-13 limits are for sets reaching results near 1e-250 (error ~ abs(ln result) eps) |
-| Owen's T, 2F1 | 1e-15 to 5e-10 relative, per set, and at most max(3x SciPy's error on the same points, 1e-13) | Same algorithms as SciPy; the loose limits are for sets where SciPy is as far off (cancellation in the transformations, results near zeros) |
+| Owen's T, 2F1 | 1e-15 to 5e-10 relative, per set, and at most max(3x SciPy's error on the same points, 1e-13); for 2F1 with z < -1 the SciPy comparison starts at 1e-11 | Same algorithms as SciPy; the loose limits are for sets where SciPy is as far off (cancellation in the transformations, results near zeros). For z < -1 SciPy's own worst error moves between 3e-13 and 2e-12 from platform to platform, and ours between 1e-12 and 3e-12 (#76) |
 
 ## Notes
 

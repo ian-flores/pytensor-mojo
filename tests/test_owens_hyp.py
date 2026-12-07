@@ -38,6 +38,15 @@ REL = {
                "polynomials": 1e-12, "negative non-integer c": 5e-10},
 }
 
+# For z < -1 both routines add two terms that nearly cancel, each scaled by a ratio of gamma
+# functions, so one or two ulp in gamma, pow or a fused multiply-add becomes about 1e-12 in
+# the result. SciPy's own worst error on these 225 points therefore moves from platform to
+# platform, and "3x SciPy" is a lottery. Measured on 6 Dec 2026 (#76), ours / SciPy:
+#   macOS arm64  3.2e-12 / 2.1e-12     Linux arm64  2.0e-12 / 2.2e-12
+#   Linux x86-64 2.0e-12 / 3.4e-13 (GitHub runner; 1.0e-12 / 3.4e-13 emulated on an M1)
+# Below this floor, 20 times tighter than the set's limit in REL, SciPy's error is not compared.
+SCIPY_FLOOR = {"z in (-50, -1)": 1e-11}
+
 
 @pytest.mark.parametrize("name", list(REL))
 def test_accuracy_subset(name):
@@ -45,8 +54,10 @@ def test_accuracy_subset(name):
     for r in rows:
         lim = next(v for k, v in REL[name].items() if r["set"].startswith(k))
         assert r["max_rel"] <= lim, r
-        # same algorithms as SciPy: never much worse than SciPy on the same points (beyond 1e-13)
-        assert r["max_rel"] <= max(3 * r["scipy_max_rel"], 1e-13), r
+        # same algorithms as SciPy: never much worse than SciPy on the same points, beyond a
+        # floor below which the comparison is noise (see SCIPY_FLOOR)
+        floor = next((v for k, v in SCIPY_FLOOR.items() if r["set"].startswith(k)), 1e-13)
+        assert r["max_rel"] <= max(3 * r["scipy_max_rel"], floor), r
 
 
 def _owens():
@@ -110,8 +121,12 @@ def test_hyp2f1_matches_scipy_wide():
     fin = np.isfinite(ref)
     rel = np.abs(got[fin] - ref[fin]) / np.maximum(np.abs(ref[fin]), 1e-300)
     # cancellation in the transformations (15.3.6, 15.3.7, the recurrences) amplifies ulp-level
-    # differences of gamma / psi / pow between the two builds; nearly all points agree closely
-    assert np.median(rel) < 1e-15 and np.mean(rel < 1e-11) > 0.99, np.sort(rel)[-10:]
+    # differences of gamma / psi / pow between the two builds; nearly all points agree closely,
+    # and none is far off. The share within 1e-11 was 1.000 on Linux arm64, 0.9986 on macOS
+    # arm64 and 0.9853 on a Linux x86-64 GitHub runner (6 Dec 2026, #76); the largest
+    # difference anywhere was 1.2e-9.
+    assert np.median(rel) < 1e-15, np.median(rel)
+    assert np.mean(rel < 1e-11) > 0.97 and rel.max() < 1e-8, np.sort(rel)[-10:]
 
 
 @pytest.mark.parametrize("kind", ["moderate", "wide"])
