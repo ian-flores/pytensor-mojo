@@ -136,10 +136,10 @@ def test_hyp2f1_matches_scipy_wide():
         scale = max(abs(true), 1e-300)
         table.append((abs(gf[i] - true) / scale, abs(rf[i] - true) / scale,
                       (af[i], bf[i], cf[i], zf[i]), gf[i], rf[i], true))
-    table.sort(key=lambda row: -row[0])
-    report = "\n".join(f"ours {o:.2e} scipy {q:.2e} at a, b, c, z = {pt}: ours {g!r} scipy {r!r} true {t!r}"
-                       for o, q, pt, g, r, t in table[:12])
-    assert all(o <= max(3 * q, 1e-10) for o, q, *_ in table), report
+    bad = sorted((row for row in table if row[0] > max(3 * row[1], 1e-10)), key=lambda row: -row[0])
+    report = "\n".join(f"ours {o:.2e} scipy {q:.2e} at a, b, c, z = {tuple(map(float, pt))}: "
+                       f"ours {float(g)!r} scipy {float(r)!r} true {t!r}" for o, q, pt, g, r, t in bad)
+    assert not bad, f"{len(bad)} of {len(table)} disagreeing points:\n{report}"
 
 
 @pytest.mark.parametrize("kind", ["moderate", "wide"])
