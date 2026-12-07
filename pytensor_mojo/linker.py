@@ -14,7 +14,6 @@ each call crosses the Python->Mojo boundary with exactly one argument.
 from __future__ import annotations
 
 import os
-import hashlib
 import importlib.util
 import math
 import subprocess
@@ -29,7 +28,7 @@ from pytensor.scalar import basic as ps
 from pytensor.tensor.elemwise import CAReduce, DimShuffle, Elemwise
 from pytensor.tensor.math import Sum
 
-from ._paths import atomic_write_text, build_hint, default_cache_dir, find_mojo, mojo_env
+from ._paths import atomic_write_text, build_hint, default_cache_dir, find_mojo, mojo_env, source_digest
 
 CACHE_DIR = default_cache_dir()
 
@@ -295,7 +294,7 @@ def build_module(src: str, mod: str):
 def mojo_funcify(fgraph):
     cg = _Codegen(fgraph)
     body = cg.generate()
-    digest = hashlib.sha256(body.encode()).hexdigest()[:16]
+    digest = source_digest(body, 16)
     mod = f"mj_{digest}"
     src = HEADER.replace("{mod}", mod) + body
     m = build_module(src, mod)

@@ -5,8 +5,10 @@ import pathlib
 import numpy as np
 import pymc as pm
 
+from ._paths import lib_name
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-LIB = ROOT / "mojo_capi" / "libhlr.dylib"
+LIB = ROOT / "mojo_capi" / lib_name("hlr")
 f64 = np.float64
 
 

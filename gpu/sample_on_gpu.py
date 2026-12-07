@@ -10,12 +10,13 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "gpu")]
 import data_parallel_check as dp  # noqa: E402
 from nuts_bench.runners import run_mojo  # noqa: E402
+from pytensor_mojo._paths import lib_name  # noqa: E402
 from run_gpu_check import kernel_source  # noqa: E402
 
 
 def gpu_library(dtype):
     src = kernel_source(dtype, dp.SRC)
-    lib = pathlib.Path(tempfile.gettempdir()) / f"libpytensor_mojo_pglm_{dtype}.so"
+    lib = pathlib.Path(tempfile.gettempdir()) / lib_name(f"pytensor_mojo_pglm_{dtype}")
     if not lib.exists() or lib.stat().st_mtime < dp.SRC.stat().st_mtime:
         r = subprocess.run(["mojo", "build", str(src), "--emit", "shared-lib", "-o", str(lib)],
                            capture_output=True, text=True)

@@ -533,7 +533,7 @@ def fig_kernel(models):
 def fig_arch():
     w, h = 720, 250
     boxes = [("PyMC model", "pm.Model"), ("PyTensor graph", "logp + grad,\nflat vector"),
-             ("ndcodegen", "fuse, SIMD,\nC ABI"), ("lib<m>.dylib", "mojo build"), ("mojo-nuts", "nuts-rs NUTS")]
+             ("ndcodegen", "fuse, SIMD,\nC ABI"), ("model library", "mojo build,\n.dylib / .so"), ("mojo-nuts", "nuts-rs NUTS")]
     bw, bh, y = 118, 74, 60
     gapx = (w - 40 - len(boxes) * bw) / (len(boxes) - 1)
     b = []

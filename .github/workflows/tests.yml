@@ -76,6 +76,20 @@ jobs:
           key: compiled-${{ matrix.os }}-${{ hashFiles('pixi.lock') }}-${{ github.sha }}
           restore-keys: compiled-${{ matrix.os }}-${{ hashFiles('pixi.lock') }}-
 
+      # Data for tests/test_posteriordb.py, which skips without it: a shallow, sparse, blob-less
+      # clone of github.com/stan-dev/posteriordb with only the files the ports read (37 MB on
+      # disk, about 10 s to fetch). Keyed on the ports, so a cache entry is fetched again only
+      # when the list of models changes.
+      - uses: actions/cache@v4
+        id: posteriordb
+        with:
+          path: .cache/posteriordb
+          key: posteriordb-${{ hashFiles('bench/posteriordb/models.py', 'bench/posteriordb/sweep.py') }}
+
+      - name: Fetch posteriordb data
+        if: steps.posteriordb.outputs.cache-hit != 'true'
+        run: pixi run python bench/posteriordb/sweep.py --fetch
+
       - name: Rust checks (fmt, clippy -D warnings, cargo test)
         run: pixi run test-rust
 

@@ -11,13 +11,14 @@ import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "gpu")]
 from run_gpu_check import D, kernel_source  # noqa: E402
+from pytensor_mojo._paths import lib_name  # noqa: E402
 
 SRC = ROOT / "gpu" / "es8_hmc_gpu.mojo"
 
 
 def load(dtype):
     src = kernel_source(dtype, SRC)
-    lib = pathlib.Path(tempfile.gettempdir()) / f"libpytensor_mojo_es8hmc_{dtype}.so"
+    lib = pathlib.Path(tempfile.gettempdir()) / lib_name(f"pytensor_mojo_es8hmc_{dtype}")
     if not lib.exists() or lib.stat().st_mtime < SRC.stat().st_mtime:
         r = subprocess.run(["mojo", "build", str(src), "--emit", "shared-lib", "-o", str(lib)],
                            capture_output=True, text=True)
