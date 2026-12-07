@@ -45,6 +45,7 @@ missing operation blocks a model you care about, please open an issue with the m
 | `mojo compiler not found` | the Mojo compiler is not in this Python environment | `pip install mojo-compiler`, or set `PYTENSOR_MOJO_COMPILER` |
 | `unable to find suitable c compiler for linking` | Mojo links each compiled model with the system C compiler and found none | macOS: `xcode-select --install`. Debian or Ubuntu: `sudo apt-get install gcc libc6-dev` |
 | `error: unable to locate module 'std'` in a `mojo build failed` message | `mojo` runs outside its activated conda/pixi env and `MODULAR_HOME` points elsewhere | activate the env, or set `MODULAR_HOME=<env>/share/max` |
+| `x86_64-conda-linux-gnu-ld: ... undefined reference to 'dlopen@GLIBC_2.34'` (or `aarch64-...`, `dladdr`, `log2@GLIBC_2.29`) from `mojo build prog.mojo -o prog` on Linux | Mojo links with the first `gcc` on `PATH`, and in a conda environment that is conda's gcc, whose default sysroot has glibc 2.28, older than Mojo's runtime needs. Shared libraries, which pytensor-mojo builds, are not affected | in a checkout, `pixi install` (the environment pins a glibc 2.34 sysroot since #60). In another conda environment, `conda install "sysroot_linux-64>=2.34"` (`sysroot_linux-aarch64` on ARM64), or put the system compiler first: `PATH=/usr/bin:$PATH mojo build ...`. Setting `CC` has no effect |
 | `ValueError: ... status 1` | a parameter check failed (in the `MOJO_ND` mode only) | an input is outside the distribution's support |
 
 ## The sampler warns about divergences or high R-hat

@@ -315,6 +315,11 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Fixed
 
+- `mojo build` of an executable links on Linux in the pixi environment (#60). pytensor's
+  conda package brings conda's gcc, which Mojo uses, and its glibc 2.28 sysroot lacked
+  symbols Mojo's runtime needs. The Linux platforms now declare glibc 2.34 (Mojo's own
+  minimum) and pin a 2.34 sysroot. Shared libraries, and pip installs, were never affected.
+
 - The default mass-matrix adaptation no longer freezes on flat exponential tails (#29).
   nuts-rs's gradient-based diagonal estimate `sqrt(var(draws) / var(gradients))` blows up
   when a warmup window sees a constant gradient (log-scale rates under `Gamma(0.01, 0.01)`
