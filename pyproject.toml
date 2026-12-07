@@ -34,7 +34,7 @@ classifiers = [
 [project.optional-dependencies]
 # sample(device="gpu") compiles kernels that import max.gpu
 gpu = ["max>=26.7,<26.8"]
-test = ["pytest>=9.2.0,<10", "nutpie>=0.16.11,<0.17", "numba>=0.67.0,<0.68"]
+test = ["pytest>=9.2.0,<10", "pytest-xdist>=3.6,<4", "nutpie>=0.16.11,<0.17", "numba>=0.67.0,<0.68"]
 
 [project.urls]
 Homepage = "https://github.com/ian-flores/pytensor-mojo"

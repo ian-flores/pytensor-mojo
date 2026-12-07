@@ -67,4 +67,4 @@ jobs:
         run: pixi run test-rust
 
       - name: Python test suite
-        run: pixi run test -rs
+        run: pixi run test -n auto -rs

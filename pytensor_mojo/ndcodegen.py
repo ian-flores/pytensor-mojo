@@ -51,7 +51,7 @@ from pytensor.scalar import math as psm
 from pytensor.scalar.loop import ScalarLoop
 
 from . import mojo_math as mm
-from ._paths import build_hint, default_cache_dir, find_mojo, mojo_env
+from ._paths import atomic_write_text, build_hint, default_cache_dir, find_mojo, mojo_env
 from pytensor.tensor.basic import Alloc, Join, MakeVector, ScalarFromTensor, TensorFromScalar
 from pytensor.tensor.elemwise import CAReduce, DimShuffle, Elemwise
 from pytensor.tensor.math import Dot, Sum
@@ -2518,10 +2518,13 @@ def {name}_logp_grad(
     so = CACHE / f"lib{name}_{digest}.dylib"
     srcf = CACHE / f"{name}_{digest}.mojo"
     if not so.exists():
-        srcf.write_text(src)
+        atomic_write_text(srcf, src)
         mojo = find_mojo()
-        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(so)],
+        tmp = so.with_name(f"{so.name}.{os.getpid()}.tmp")
+        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(tmp)],
                            capture_output=True, text=True, env=mojo_env(mojo))
+        if r.returncode == 0 and tmp.exists():
+            os.replace(tmp, so)
         if r.returncode != 0 or not so.exists():
             raise RuntimeError(f"mojo build failed for {srcf}:\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}"
                                + build_hint(r.stdout + r.stderr))

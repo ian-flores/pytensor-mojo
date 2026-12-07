@@ -15,7 +15,7 @@ import shutil
 import sys
 import sysconfig
 
-__all__ = ["PACKAGE_DIR", "REPO", "in_checkout", "default_cache_dir", "find_mojo", "mojo_env", "build_hint", "find_sampler"]
+__all__ = ["PACKAGE_DIR", "REPO", "in_checkout", "default_cache_dir", "find_mojo", "mojo_env", "build_hint", "atomic_write_text", "find_sampler"]
 
 PACKAGE_DIR = pathlib.Path(__file__).resolve().parent
 REPO = PACKAGE_DIR.parent
@@ -97,6 +97,15 @@ def mojo_env(mojo: str) -> dict | None:
     if not home.is_dir():
         return None
     return {**os.environ, "MODULAR_HOME": str(home)}
+
+
+def atomic_write_text(path: pathlib.Path, text: str) -> None:
+    """Write ``text`` to ``path`` so that another process never sees a partial file: write a
+    private file next to it, then rename. Processes that write the same cache entry at the
+    same time write the same content, so whichever rename lands last changes nothing."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
 
 
 def build_hint(output: str) -> str:

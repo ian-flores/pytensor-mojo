@@ -98,3 +98,11 @@ def test_build_hint_names_the_missing_c_compiler(monkeypatch):
     monkeypatch.setattr(_paths.sys, "platform", "darwin")
     assert "xcode-select --install" in _paths.build_hint(err)
     assert _paths.build_hint("error: use of unknown declaration 'x'") == ""
+
+
+def test_atomic_write_text_leaves_only_the_target(tmp_path):
+    target = tmp_path / "model.mojo"
+    _paths.atomic_write_text(target, "a")
+    _paths.atomic_write_text(target, "b")
+    assert target.read_text() == "b"
+    assert [p.name for p in tmp_path.iterdir()] == ["model.mojo"]

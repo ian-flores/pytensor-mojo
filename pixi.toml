@@ -16,6 +16,7 @@ nutpie = ">=0.16.11,<0.17"
 pytest = ">=9.2.0,<10"
 numba = ">=0.67.0,<0.68"
 max = ">=26.7,<26.8"
+pytest-xdist = ">=3.6,<4"
 
 [tasks]
 build = "./build.sh"

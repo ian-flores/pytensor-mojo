@@ -1,6 +1,6 @@
 name: wheels
 
-# Build the three release wheels, then install each one into a clean environment on its own
+# Build the three release wheels in parallel, then install each one into a clean environment on its own
 # platform, for every supported Python, and sample a model with it (ci/wheel_smoke.py). This
 # is what `pip install pytensor-mojo` gives a user: no pixi, no Rust, Mojo from PyPI.
 #
@@ -33,8 +33,17 @@ concurrency:
 
 jobs:
   build:
-    # One machine builds all three: the Linux wheels are cross-compiled (see build_wheels.sh).
-    runs-on: macos-15
+    # One wheel per job, each on its own platform, so the three slow release builds of the
+    # sampler (full LTO) run side by side.
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: aarch64-apple-darwin }
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -45,14 +54,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: sampler -> target
-      - name: Build wheels
-        run: ./build_wheels.sh
+          key: wheel-${{ matrix.target }}
+      - name: Build the wheel
+        run: ./build_wheels.sh ${{ matrix.target }}
       - name: A tag must match the version in pyproject.toml
         if: startsWith(github.ref, 'refs/tags/v')
         run: ls dist/pytensor_mojo-${GITHUB_REF_NAME#v}-*.whl
       - uses: actions/upload-artifact@v4
         with:
-          name: wheels
+          name: wheel-${{ matrix.target }}
           path: dist/*.whl
           if-no-files-found: error
 
@@ -72,7 +82,8 @@ jobs:
           sparse-checkout: ci
       - uses: actions/download-artifact@v4
         with:
-          name: wheels
+          pattern: wheel-*
+          merge-multiple: true
           path: dist
       - uses: astral-sh/setup-uv@v6
       - name: Install the wheel into a clean environment
@@ -104,7 +115,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: wheels
+          pattern: wheel-*
+          merge-multiple: true
           path: dist
       - uses: astral-sh/setup-uv@v6
       - name: Install the wheel with its test dependencies
@@ -121,7 +133,7 @@ jobs:
         run: |
           mkdir -p sampler/target/release
           ln -s "$PWD/.venv/bin/mojo-nuts" sampler/target/release/mojo-nuts
-          pytest -v tests -rs
+          pytest -n auto tests -rs
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -133,6 +145,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: wheels
+          pattern: wheel-*
+          merge-multiple: true
           path: dist
       - uses: pypa/gh-action-pypi-publish@release/v1
