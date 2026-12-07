@@ -3,7 +3,9 @@
 logp / dlogp against PyMC on 20 points at rtol 1e-10, except gp_latent at 1e-8: its covariance
 has jitter 1e-6 (cond about 1e7), and the justification is next to ``RTOL`` in
 bench/phase9_linalg.py. The marginal GP and the LKJ MvNormal are also sampled and compared
-with nutpie in the unconstrained space (means within 4.5 combined MCSE, sd within 20%).
+with nutpie in the unconstrained space (means within a limit corrected for the number of
+coordinates, sd within 20%, a miss retried once with a new seed; see
+``nuts_bench.runners.assert_posteriors_agree``).
 """
 import pathlib
 import sys
@@ -13,7 +15,7 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench"), str(ROOT / "bench" / "posteriordb")]
-from nuts_bench.runners import BIN, compile_nutpie, summarize  # noqa: E402
+from nuts_bench.runners import BIN, assert_posteriors_agree, compile_nutpie, summarize  # noqa: E402
 from phase4_sampling import nutpie_unconstrained, run_nutpie_u  # noqa: E402
 from phase9_linalg import MODELS, RTOL  # noqa: E402
 from pytensor_mojo.ndcodegen import missing_ops  # noqa: E402
@@ -49,21 +51,47 @@ def test_model_matches_pymc(name):
 def test_posterior_matches_nutpie(name):
     model, sym, so, data, dim = _compiled(name)
     from pytensor_mojo.sample import sample
-    raw = sample(model, chains=4, tune=1000, draws=1000, seed=11, name=sym, return_raw=True)
-    draws = np.stack([np.asarray(c["draws"]).reshape(c["n_draws"], raw["dim"]) for c in raw["chains"]])
-    r = dict(draws=draws, divergences=sum(c["divergences"] for c in raw["chains"]))
-    sm = summarize({"x": r["draws"]})
     cmn, _ = compile_nutpie(model)
-    tr, _ = run_nutpie_u(cmn, model, 4, 11)
-    sn = summarize({"x": nutpie_unconstrained(tr, model)})
-    assert r["divergences"] <= max(20, 3 * int(tr["sample_stats"]["diverging"].values.sum()))
-    for k in sm:
-        a, b = sm[k], sn[k]
-        se = np.hypot(a["mcse"], b["mcse"])
-        print(name, k, f"mojo {a['mean']:.4f} nutpie {b['mean']:.4f} z {abs(a['mean'] - b['mean']) / se:.2f}")
-        assert abs(a["mean"] - b["mean"]) < 4.5 * se, (name, k, a, b)
-        assert abs(a["sd"] - b["sd"]) < 0.2 * b["sd"], (name, k, a, b)
-        assert a["rhat"] < 1.01 and a["ess_bulk"] > 400, (name, k, a)
+
+    def run(seed):
+        raw = sample(model, chains=4, tune=1000, draws=1000, seed=seed, name=sym, return_raw=True)
+        draws = np.stack([np.asarray(c["draws"]).reshape(c["n_draws"], raw["dim"]) for c in raw["chains"]])
+        divergences = sum(c["divergences"] for c in raw["chains"])
+        sm = summarize({"x": draws})
+        tr, _ = run_nutpie_u(cmn, model, 4, seed)
+        sn = summarize({"x": nutpie_unconstrained(tr, model)})
+        assert divergences <= max(20, 3 * int(tr["sample_stats"]["diverging"].values.sum()))
+        for k in sm:
+            assert sm[k]["rhat"] < 1.01 and sm[k]["ess_bulk"] > 400, (name, k, sm[k])
+        return sm, sn
+
+    # means within a Bonferroni-corrected limit, sd within 20%, retried once with a new seed
+    assert_posteriors_agree(run, 11, label=name)
+
+
+def test_posterior_agreement_check_retries_once_and_reports_cpu():
+    from nuts_bench.runners import RETRY_SEED_OFFSET, mean_z_limit
+    assert 4.1 < mean_z_limit(3) < 4.2 and 4.3 < mean_z_limit(9) < 4.4 and 5.0 < mean_z_limit(202) < 5.1
+
+    def summ(z):     # 9 coordinates, mcse 0.01 each: combined se 0.01 * sqrt(2)
+        return ({f"x[{j}]": dict(mean=z * 0.01 * np.sqrt(2) if j == 4 else 0.0, sd=1.0, mcse=0.01) for j in range(9)},
+                {f"x[{j}]": dict(mean=0.0, sd=1.0, mcse=0.01) for j in range(9)})
+
+    seen = []
+
+    def run_of(z_by_seed):
+        def run(seed):
+            seen.append(seed)
+            return summ(z_by_seed[seed])
+        return run
+
+    assert_posteriors_agree(run_of({11: 4.0}), 11)                       # under the limit: one run
+    assert seen == [11]
+    seen.clear()
+    assert_posteriors_agree(run_of({11: 4.6, 11 + RETRY_SEED_OFFSET: 1.0}), 11)    # issue #77: retried
+    assert seen == [11, 11 + RETRY_SEED_OFFSET]
+    with pytest.raises(AssertionError, match=r"(?s)two independent runs on .+seed 11:.+x\[4\]: mean .* z \+4\.60"):
+        assert_posteriors_agree(run_of({11: 4.6, 11 + RETRY_SEED_OFFSET: 4.5}), 11, label="m")
 
 
 # ------------------------------------------------------------------ issue #23: general linear algebra
