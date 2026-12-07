@@ -2,7 +2,7 @@
 
 All notable changes. Revisions follow the datasheet numbering used in the documentation.
 
-## 0.2.0 (2026-12-07)
+## 0.2.0 (unreleased)
 
 ### Added
 
@@ -35,7 +35,7 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   NVIDIA L4 with a million rows and 10,000 draws per chain, float32 is 6x to 20x faster than
   four CPU threads on eight regression and group-effect models; 4,096 chains of eight schools
   give 819,200 draws in 0.03 s after 0.04 s of warmup. Results and limits:
-  `docs/benchmarks.md`, `docs/gpu.md`, `bench/gcp/gpu-l4/`.
+  `docs/benchmarks-full.md`, `docs/gpu.md`, `bench/gcp/gpu-l4/`.
 - Launch benchmarks (`bench/launch_bench.py`, models in `bench/launch_models.py`): whole fits
   with compile time included, first run and later runs, against nutpie and PyMC; and three
   large models (Poisson and varying-intercept regressions with a million rows, a 50-region
@@ -314,6 +314,12 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Fixed
 
+- `sample()` raises `NotImplementedError` naming the discrete parameters of a model. Before,
+  such a model failed with a type error from inside the compile.
+- The mass-matrix guard's `updates` count (in `return_raw=True` output and the sampler's
+  summary line) no longer counts one extra update for each chain that fell back to the
+  draw-based estimate.
+
 - The compiled-model cache is keyed by the host CPU as well as the source. `mojo build`
   compiles for the processor it runs on, so a library built on one machine and loaded on
   another (a cache directory shared across a cluster, or a restored CI cache) could die with
@@ -395,6 +401,13 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   False for NaN. NaN tests now use the bit pattern.
 
 ### Changed
+
+- Documentation site reorganized around using the package: a new guide to `sample()`
+  (`docs/guide/sampling.md`: options, results, predictions, model comparison, saving, the
+  compile cache), the troubleshooting page published, and a short benchmarks page with the
+  full results in `docs/benchmarks-full.md`.
+- The posteriordb data used by the tests and `bench/posteriordb/sweep.py --fetch` is pinned
+  to stan-dev/posteriordb commit 91027f9 (`PINNED_SHA`) instead of the head of `master`.
 
 - N-d Elemwise loops (media mix models): an axis shorter than the SIMD width is processed 4
   and 2 lanes at a time, not one element at a time; an Elemwise whose only use is a Sum
