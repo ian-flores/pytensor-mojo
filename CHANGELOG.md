@@ -315,6 +315,11 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Fixed
 
+- The flat-tails test runs on every platform again (#64): the seed-dependent, ARM-only
+  check of the unguarded collapse is replaced by Rust tests of the estimator and the guard
+  on a constructed warmup window, with no sampling. The two flat-tail sampling tests take
+  4 x 2000 draws so their mean and sd tolerances hold for any seed.
+
 - The default mass-matrix adaptation no longer freezes on flat exponential tails (#29).
   nuts-rs's gradient-based diagonal estimate `sqrt(var(draws) / var(gradients))` blows up
   when a warmup window sees a constant gradient (log-scale rates under `Gamma(0.01, 0.01)`
