@@ -37,13 +37,20 @@ gallery notebook or test model):
 
 ## Other limits
 
-- **Platform:** Apple Silicon Macs, and Linux on x86-64 or ARM64.
+- **Platform:** Apple Silicon Macs, and Linux on x86-64 or ARM64. On Linux ARM64 servers
+  (Arm Neoverse-V2) the compiled model runs at about half the speed it reaches on an M1 or an
+  x86-64 server; the cause is not known yet
+  ([#65](https://github.com/ian-flores/pytensor-mojo/issues/65)).
 - **GPUs:** experimental, in two forms. `sample(model, device="gpu")` moves a model's long
   loops over the data to the GPU, for models with 100,000 rows or more.
   `gpu_chains.sample_chains(model)` runs thousands of HMC chains of a small model on the GPU.
   Models that need Bessel, inverse error, incomplete gamma or beta functions, or large matrix
-  routines, raise `NotImplementedError` with the reason. [Guide](../gpu.md),
-  [measurements](../benchmarks.md#gpus).
+  routines, raise `NotImplementedError` with the reason. Tested on one NVIDIA L4 and one
+  Apple M1 Pro; the V100 does not work ([which GPUs work](../gpu.md#which-gpus-work)).
+  [Guide](../gpu.md), [measurements](../benchmarks.md#gpus).
+- **Shapes:** every free variable needs a static shape. `sample()` freezes `pm.Data` and
+  mutable dims at each call, so data of a new size means a new compile
+  ([#28](https://github.com/ian-flores/pytensor-mojo/issues/28)).
 - **Sampler:** NUTS with a diagonal or low-rank mass matrix; no dense mass matrix.
 - **Linear algebra:** plain loops without BLAS, meant for matrices up to about 100 x 100.
   Larger Gaussian processes run, but slower than nutpie.
@@ -51,6 +58,8 @@ gallery notebook or test model):
   choice on Apple GPUs.
 - **Compatibility:** `sample()` takes `pm.sample`'s arguments, with the differences listed in
   [Get started](../getting-started.md#switch-an-existing-pmsample-call).
+- **Everything not done yet** is listed, with one issue per item, in
+  [issue #36](https://github.com/ian-flores/pytensor-mojo/issues/36).
 
 The rest of this page lists exactly which distributions and operations are covered. It is
 generated from the code (`docs/gen/build_assets.py`), and `tests/test_docs_generated.py` fails

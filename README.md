@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/ian-flores/pytensor-mojo/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/ian-flores/pytensor-mojo/actions/workflows/tests.yml)
 [![docs](https://img.shields.io/badge/docs-ian--flores.github.io%2Fpytensor--mojo-3f5d72)](https://ian-flores.github.io/pytensor-mojo/)
-[![license](https://img.shields.io/badge/license-Apache--2.0-7c8a4e)](LICENSE)
+[![license](https://img.shields.io/badge/license-Apache--2.0-7c8a4e)](https://github.com/ian-flores/pytensor-mojo/blob/main/LICENSE)
 
 **Sample unmodified PyMC models with NUTS, using logp and gradient code compiled to Mojo.**
 On data-heavy models it is 2.1x to 5.5x faster than nutpie, with the same sampler and the
@@ -44,16 +44,17 @@ same factor. Full methodology and Min / Typ / Max tables are on the
   GLM over thousands of rows. The whole pass over the data becomes one fused SIMD loop.
 - **It helps less when each row's work is dominated by a transcendental** (`exp`, `log1p`,
   `lgamma`). Those are vectorized and accurate to under 1 ulp (`lgamma`: under 4 ulp), but they
-  still cost several times more than the arithmetic around them. Some special functions
-  (`digamma`, `erf`, `pow`) still run as one libm call per SIMD lane.
+  still cost several times more than the arithmetic around them. `digamma`, `erf` and `erfc`
+  are vectorized too; others, such as `pow`, `sin`, `cos` and the incomplete gamma and beta
+  functions, still run as one call per SIMD lane.
 - **It doesn't help small models** like eight schools, and at 4 chains it is slightly slower
   (0.86x). Their logp + gradient takes about 50 ns, while the sampler spends about 700 ns per
   leapfrog step on its own work, and that part is identical on both sides.
-- **It doesn't run models it can't compile yet**, such as those that use Scan (time-series
-  loops and ODEs) or general solves and determinants. MvNormal, LKJ and exact GPs
-  compile, with unblocked Cholesky and triangular solves meant for small-to-moderate N.
-  `missing_ops()`
-  lists what a given model is missing. See
+- **It doesn't run models it can't compile yet**, such as those that need eigen, SVD or QR
+  decompositions, or indexing with a boolean mask computed from model variables
+  (`x[x > 0]`). Scan (time series and ODEs), general solves, inverses and determinants do
+  compile, as do MvNormal, LKJ and exact GPs, with unblocked linear algebra meant for
+  matrices up to about 100 x 100. `missing_ops()` lists what a given model is missing. See
   [Supported distributions and ops](https://ian-flores.github.io/pytensor-mojo/reference/supported/).
 
 ## How it works
@@ -98,7 +99,7 @@ git clone https://github.com/ian-flores/pytensor-mojo.git
 cd pytensor-mojo
 pixi install                # Mojo 1.2, PyMC, PyTensor, nutpie, ...
 pixi run build-sampler      # builds the Rust mojo-nuts driver
-pixi run test               # optional: full test suite
+pixi run test -n auto       # optional: full test suite, in parallel
 ```
 
 Save this as `example.py`.
@@ -126,16 +127,17 @@ PYTHONPATH=. pixi run python example.py  # repository checkout, not installed
 
 The first call compiles the model in about a second, and later calls are served from a
 cache. Pass parameters as `np.float64(...)` rather than Python floats, because PyTensor
-otherwise stores them as float32 constants (see [Upstream issues](docs/upstream-issues.md)).
+otherwise stores them as float32 constants (see [Upstream issues](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/upstream-issues.md)).
 
 ## Correctness
 
-- **Models nobody wrote for this backend:** of 28
-  [posteriordb](https://github.com/stan-dev/posteriordb) reference posteriors ported to PyMC,
-  23 compile, all 23 match PyMC's logp and gradient (22 at rtol 1e-10, one ill-conditioned GP at
-  a documented 1e-6), and 21 match the published reference draws (the other 2 are sampler
-  mixing issues). The remaining 5 need Scan. See the [posteriordb coverage](https://ian-flores.github.io/pytensor-mojo/benchmarks/posteriordb/)
-  page; speed on those mostly small models is roughly at parity with nutpie.
+- **Models nobody wrote for this backend:** all 28
+  [posteriordb](https://github.com/stan-dev/posteriordb) reference posteriors ported to PyMC
+  compile and match PyMC's logp and gradient (27 at rtol 1e-10, one ill-conditioned GP at a
+  documented 1e-6), and 25 match the published reference draws. Of the other 3, two are hard
+  to sample and fail the convergence check, and one ODE model uses a simpler integrator than
+  Stan's. See the [posteriordb sweep](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/benchmarks/posteriordb.md); speed on those
+  mostly small models is roughly at parity with nutpie.
 - **Generated logp and gradient** match PyMC's `compile_logp` / `compile_dlogp` at rtol 1e-10
   for every supported model in the test suite, except two GPs whose jittered covariances are
   ill-conditioned (1e-8 and 1e-6, justified per model).
@@ -143,8 +145,10 @@ otherwise stores them as float32 constants (see [Upstream issues](docs/upstream-
   combined MCSE, standard deviations, R-hat and ESS.
 - **Special functions** (`gammaln`, `digamma`, `erf`, `erfc`, ...) are accuracy-tested against
   high-precision references, with per-function ulp bounds. See
-  [Special-function accuracy](https://ian-flores.github.io/pytensor-mojo/accuracy/).
-- **CI** runs the full suite on a macOS arm64 runner for every pull request.
+  [Special-function accuracy](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/accuracy.md).
+- **CI** runs the full suite on macOS arm64, Linux x86-64 and Linux arm64 for every pull
+  request, and a wheels workflow installs each platform's wheel into a clean environment on
+  Python 3.12, 3.13 and 3.14 and samples a model with it.
 
 ## Other tasks
 
@@ -159,14 +163,18 @@ otherwise stores them as float32 constants (see [Upstream issues](docs/upstream-
 
 - [Getting started](https://ian-flores.github.io/pytensor-mojo/getting-started/): one model
   end to end
-- [User guide](https://ian-flores.github.io/pytensor-mojo/guide/compiling/): compiling models,
-  the C ABI, the `mojo-nuts` CLI, environment flags, troubleshooting
-- [Limitations and roadmap](https://ian-flores.github.io/pytensor-mojo/limitations/)
-- [Upstream issues found](docs/upstream-issues.md): Mojo
-  `exp` accuracy, a nuts-rs storage panic, PyMC float32 literals, SciPy `gammaln` near its
-  zeros
-- [Research log](docs/FINDINGS.md): every measurement, phase by phase
-- [Contributing](CONTRIBUTING.md) and [Changelog](CHANGELOG.md)
+- [GPUs](https://ian-flores.github.io/pytensor-mojo/gpu/): experimental GPU sampling and which
+  GPUs work
+- User guide: [compiling models](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/guide/compiling.md),
+  [the C ABI](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/guide/c-abi.md), [the `mojo-nuts` CLI](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/guide/sampler-cli.md),
+  [environment flags](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/guide/flags.md),
+  [troubleshooting](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/guide/troubleshooting.md)
+- [Limitations and roadmap](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/limitations.md)
+- [Upstream issues found](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/upstream-issues.md): Mojo
+  `exp` accuracy and float64 math on NVIDIA GPUs, a nuts-rs storage panic, PyMC float32
+  literals, SciPy `gammaln` near its zeros
+- [Research log](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/FINDINGS.md): every measurement, phase by phase
+- [Contributing](https://github.com/ian-flores/pytensor-mojo/blob/main/CONTRIBUTING.md) and [Changelog](https://github.com/ian-flores/pytensor-mojo/blob/main/CHANGELOG.md)
 
 ## Acknowledgements
 
@@ -178,4 +186,4 @@ otherwise stores them as float32 constants (see [Upstream issues](docs/upstream-
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](https://github.com/ian-flores/pytensor-mojo/blob/main/LICENSE).

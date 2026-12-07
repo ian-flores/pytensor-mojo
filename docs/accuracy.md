@@ -253,6 +253,11 @@ references in `bench/hiprec_ref.py`, which agree with mpmath to 1e-17 or better 
   sets; Cephes documents a peak of 1.2e-11). The median error is 2e-16 to 1e-15 throughout.
   Owen's T is 2.5e-13 at worst (where T is small next to its terms: |h| above 5, or a near
   0.8 for h near 3.4).
+- **Wide parameters.** The 2F1 table covers the ranges listed in it. With a, b and c drawn
+  from (-12, 12) and z from the whole real line (4,001 points in
+  `tests/test_owens_hyp.py`), both this kernel and SciPy are off from the true value by up to
+  about 7e-8 at a small fraction of points, on every platform: at the worst point, 6.8e-8
+  here and 8.6e-8 for SciPy (#76).
 - **Domain**: real z <= 1 (and any z for polynomials). Like SciPy, 2F1 is inf for z > 1 (the
   real-valued function is not defined there), at the poles c = 0, -1, -2, ... unless the
   series ends first, and at z = 1 when c - a - b <= 0; z = -inf is NaN.
@@ -291,7 +296,7 @@ references in `bench/hiprec_ref.py`, which agree with mpmath to 1e-17 or better 
 | gamma, exp2 (libm) | 4 ulp, 1 ulp | Measured max 3.39 ulp (gamma at negative x) and 0.51 ulp |
 | erfinv, erfcinv (vectorized) | 3 ulp | Measured max 2.45 ulp |
 | P, Q, I_x (incomplete gamma, beta) | 5e-15 to 4e-13 relative, per set | Set limits about 2x the 40k-point maxima; the 3e-13 and 4e-13 limits are for sets reaching results near 1e-250 (error ~ abs(ln result) eps) |
-| Owen's T, 2F1 | 1e-15 to 5e-10 relative, per set, and at most max(3x SciPy's error on the same points, 1e-13); for 2F1 with z < -1 the SciPy comparison starts at 1e-11 | Same algorithms as SciPy; the loose limits are for sets where SciPy is as far off (cancellation in the transformations, results near zeros). For z < -1 SciPy's own worst error moves between 3e-13 and 2e-12 from platform to platform, and ours between 1e-12 and 3e-12 (#76) |
+| Owen's T, 2F1 | 1e-15 to 5e-10 relative, per set, and at most max(3x SciPy's error on the same points, 1e-13); for 2F1 with z < -1 the SciPy comparison starts at 1e-11. 2F1 on wide random parameters: 97% of points within 1e-11 of SciPy; where the two differ by more, error against the true value at most max(3x SciPy's, 1e-9) | Same algorithms as SciPy; the loose limits are for sets where SciPy is as far off (cancellation in the transformations, results near zeros). For z < -1 SciPy's own worst error moves between 3e-13 and 2e-12 from platform to platform, and ours between 1e-12 and 3e-12 (#76) |
 
 ## Notes
 
