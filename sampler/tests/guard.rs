@@ -1,8 +1,12 @@
 //! The mass-matrix guard (issue #29) on plain Rust densities, no Mojo library needed.
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use mojo_nuts::{DEFAULT_GUARD_RATIO, Init, MassMatrix, NutsOptions, RunOut, run_logp_options};
-use nuts_rs::{CpuLogpFunc, CpuMathError, HasDims, LogpError};
+use mojo_nuts::{
+    DEFAULT_GUARD_RATIO, GuardedMath, Init, MassMatrix, NutsOptions, RunOut, SharedGuardStats,
+    run_logp_options,
+};
+use nuts_rs::{CpuLogpFunc, CpuMath, CpuMathError, HasDims, LogpError};
 use rand::Rng;
 
 #[derive(Debug, thiserror::Error)]
@@ -237,6 +241,187 @@ fn guard_ignores_draw_and_low_rank() {
         assert_eq!(out.mass_matrix_guard.updates, 0, "{mm:?}");
         assert_eq!(out.mass_matrix_guard.threshold, None, "{mm:?}");
     }
+}
+
+// The estimator on a constructed warmup window (issue #64). No sampling, no random numbers
+// and no libm: the window's values are exact binary fractions and the estimators only add,
+// subtract, multiply, divide and take square roots, which IEEE 754 rounds the same way on
+// every CPU. The results are therefore identical on x86-64 and arm64, and the assertions
+// leave margins of many orders of magnitude on top of that.
+
+/// Draws in the window, as in nuts-rs's second mass-matrix window.
+const WINDOW: usize = 20;
+/// nuts-rs's clamp on the diagonal mass-matrix variance.
+const CLAMP: (f64, f64) = (1e-20, 1e20);
+
+/// A coordinate of a constructed window: draw and gradient at draw `k`.
+type Coord = fn(usize) -> (f64, f64);
+
+/// Flat exponential tail (`logp ~ 0.01 u`, issue #29): draws spread over 190 units, the
+/// gradient exactly 0.01 at every draw.
+fn flat_constant(k: usize) -> (f64, f64) {
+    (-50.0 - 10.0 * k as f64, 0.01)
+}
+
+/// The same tail where the gradient moves by two units in the last place on every other draw
+/// (`0.01 - 0.01 exp(u)` just short of underflowing to 0.01).
+fn flat_rounding(k: usize) -> (f64, f64) {
+    let ulp2 = 2f64.powi(-58);
+    (-50.0 - 10.0 * k as f64, 0.01 + (k % 2) as f64 * ulp2)
+}
+
+/// N(1, 2^2): the gradient is -(x - 1) / 4 and the gradient-based estimate is sound.
+fn healthy(k: usize) -> (f64, f64) {
+    let x = 1.0 + 0.375 * (k as f64 - 9.5);
+    (x, -(x - 1.0) / 4.0)
+}
+
+/// Population variance of a coordinate's draws over the window, computed directly.
+fn draw_variance(c: Coord) -> f64 {
+    let xs: Vec<f64> = (0..WINDOW).map(|k| c(k).0).collect();
+    let m = xs.iter().sum::<f64>() / WINDOW as f64;
+    xs.iter().map(|x| (x - m).powi(2)).sum::<f64>() / WINDOW as f64
+}
+
+/// The draw variance nuts-rs's draw-based update uses for a coordinate: its running sum
+/// `var += (x - mean_before) ^ 2` (with the mean before the update, so somewhat above the
+/// sample sum of squares) over the window size.
+fn nuts_draw_variance(c: Coord) -> f64 {
+    let mut mean = c(0).0;
+    let mut sum = 0.0;
+    for k in 1..WINDOW {
+        let d = c(k).0 - mean;
+        mean += d * ((k + 1) as f64).recip();
+        sum += d * d;
+    }
+    sum / WINDOW as f64
+}
+
+/// Runs one window through `math` the way nuts-rs's diagonal adaptation does (its
+/// `RunningVariance` for draws and for gradients, then the gradient-based update of a unit
+/// mass matrix) and returns the resulting mass-matrix variances, one per coordinate. Windows
+/// have three coordinates, the dimension of the (never evaluated) model behind `math`.
+fn adapt_once<M: nuts_rs::Math>(math: &mut M, coords: &[Coord], n: usize) -> Vec<f64> {
+    let column = |math: &mut M, k: usize, grad: bool| {
+        let vals: Vec<f64> = coords
+            .iter()
+            .map(|c| if grad { c(k).1 } else { c(k).0 })
+            .collect();
+        let mut v = math.new_array();
+        math.read_from_slice(&mut v, &vals);
+        v
+    };
+    let (mut draw_mean, mut draw_var) = (math.new_array(), math.new_array());
+    let (mut grad_mean, mut grad_var) = (math.new_array(), math.new_array());
+    for k in 0..n {
+        let (x, g) = (column(math, k, false), column(math, k, true));
+        if k == 0 {
+            math.copy_into(&x, &mut draw_mean);
+            math.copy_into(&g, &mut grad_mean);
+        } else {
+            let s = ((k + 1) as f64).recip();
+            math.array_update_variance(&mut draw_mean, &mut draw_var, &x, s);
+            math.array_update_variance(&mut grad_mean, &mut grad_var, &g, s);
+        }
+    }
+    let (mut inv_std, mut std) = (math.new_array(), math.new_array());
+    math.fill_array(&mut inv_std, 1.0);
+    math.fill_array(&mut std, 1.0);
+    math.array_update_var_inv_std_draw_grad(
+        &mut inv_std,
+        &mut std,
+        &draw_var,
+        &grad_var,
+        None,
+        CLAMP,
+    );
+    let mut out = vec![0.0; coords.len()];
+    math.write_to_slice(&std, &mut out);
+    out.iter().map(|s| s * s).collect()
+}
+
+fn guarded(threshold: Option<f64>) -> (GuardedMath<Gaussian>, SharedGuardStats) {
+    let stats = SharedGuardStats::default();
+    let math = GuardedMath::new(
+        CpuMath::new(Gaussian::new(3)),
+        threshold,
+        Arc::clone(&stats),
+    );
+    (math, stats)
+}
+
+const FLAT_WINDOW: [Coord; 3] = [flat_constant, flat_rounding, healthy];
+
+#[test]
+fn unguarded_estimate_ignores_or_explodes_on_a_flat_tail_window() {
+    // nuts-rs's own estimator (#29). If this fails, nuts-rs has changed its diagonal
+    // estimate: recheck #29, the guard and the `mass_matrix` docs.
+    let var = adapt_once(&mut CpuMath::new(Gaussian::new(3)), &FLAT_WINDOW, WINDOW);
+    let draw_var = draw_variance(flat_constant);
+    assert!((draw_var - 3325.0).abs() < 1e-9, "{draw_var}");
+    // Exactly constant gradient: var(grad) = 0, the estimate is infinite and the update
+    // keeps the old unit variance although the draws have variance 3325.
+    assert_eq!(var[0], 1.0, "{var:?}");
+    // Constant up to rounding: sqrt(var(x) / var(g)) ~ 3.6e19, ~1e16 times the draw
+    // variance (the population bound is 1 times).
+    assert!(var[1] > 1e12 * draw_var && var[1] <= CLAMP.1, "{var:?}");
+    // The healthy coordinate's estimate is its true variance 4, up to rounding.
+    assert!((var[2] - 4.0).abs() < 1e-12, "{var:?}");
+}
+
+#[test]
+fn guard_falls_back_to_draw_variance_on_a_flat_tail_window() {
+    let (mut math, stats) = guarded(Some(DEFAULT_GUARD_RATIO));
+    let var = adapt_once(&mut math, &FLAT_WINDOW, WINDOW);
+    {
+        let g = stats.lock().unwrap();
+        assert_eq!((g.fallback_chains, g.fallback_updates), (1, 1), "{g:?}");
+        // Infinite from the exactly constant gradient; the guard ratio is 1e6.
+        assert_eq!(g.max_ratio, f64::INFINITY, "{g:?}");
+    }
+    for (i, c) in FLAT_WINDOW.iter().enumerate() {
+        let want = nuts_draw_variance(*c);
+        assert!(
+            (var[i] / want - 1.0).abs() < 1e-12,
+            "coord {i}: {} vs draw variance {want}",
+            var[i]
+        );
+    }
+    // Latched: the next update of this chain is draw-based too, even from a healthy window.
+    let var = adapt_once(&mut math, &[healthy, healthy, healthy], WINDOW);
+    let g = stats.lock().unwrap();
+    assert_eq!((g.fallback_chains, g.fallback_updates), (1, 2), "{g:?}");
+    assert!(
+        (var[0] / nuts_draw_variance(healthy) - 1.0).abs() < 1e-12,
+        "{var:?}"
+    );
+
+    // Only the rounding-level window: finite ratio, still about 1e16 above the bound of 1.
+    let (mut math, stats) = guarded(Some(DEFAULT_GUARD_RATIO));
+    adapt_once(&mut math, &[flat_rounding, healthy, healthy], WINDOW);
+    let g = stats.lock().unwrap();
+    assert_eq!(g.fallback_chains, 1, "{g:?}");
+    assert!(g.max_ratio.is_finite() && g.max_ratio > 1e12, "{g:?}");
+}
+
+#[test]
+fn guard_is_silent_on_healthy_and_short_windows() {
+    // Healthy window: the guard reads, does not fire, and leaves nuts-rs's result untouched.
+    let window: [Coord; 3] = [healthy, healthy, healthy];
+    let plain = adapt_once(&mut CpuMath::new(Gaussian::new(3)), &window, WINDOW);
+    let (mut math, stats) = guarded(Some(DEFAULT_GUARD_RATIO));
+    assert_eq!(adapt_once(&mut math, &window, WINDOW), plain);
+    {
+        let g = stats.lock().unwrap();
+        assert_eq!((g.fallback_chains, g.updates), (0, 1), "{g:?}");
+        assert!(g.max_ratio > 0.5 && g.max_ratio < 2.0, "{g:?}");
+    }
+    // A flat tail in a window of fewer than 10 draws is not judged.
+    let plain = adapt_once(&mut CpuMath::new(Gaussian::new(3)), &FLAT_WINDOW, 9);
+    let (mut math, stats) = guarded(Some(DEFAULT_GUARD_RATIO));
+    assert_eq!(adapt_once(&mut math, &FLAT_WINDOW, 9), plain);
+    let g = stats.lock().unwrap();
+    assert_eq!((g.fallback_chains, g.max_ratio), (0, 0.0), "{g:?}");
 }
 
 #[test]
