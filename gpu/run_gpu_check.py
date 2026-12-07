@@ -76,8 +76,8 @@ def cpu_ref(Q64):
 
 
 def run(n, scale=1.0, seed=0, dtype="float32"):
-    # `mojo run`, not a built executable: `mojo build` cannot link an executable in the Linux
-    # conda environment (its linker predates the glibc the Mojo runtime needs).
+    # `mojo run`, not a built executable: older Linux conda environments could not link one
+    # (a glibc 2.28 sysroot; fixed in pixi.toml for #60), and `mojo run` works everywhere.
     src = kernel_source(dtype)
     Q32 = (np.random.default_rng(seed).normal(size=(n, D)) * scale).astype(dtype)
     with tempfile.TemporaryDirectory() as d:

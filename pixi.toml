@@ -2,7 +2,13 @@
 authors = ["ian-flores <iflores.siaca@hey.com>"]
 channels = ['https://conda.modular.com/max', 'conda-forge']
 name = "pytensor-mojo"
-platforms = ['osx-arm64', 'linux-64', 'linux-aarch64']
+# Linux: glibc 2.34 is Mojo's own minimum. Declaring it lets the solver pick the 2.34 sysroot
+# below, which `mojo build` of an executable links against (issue #60).
+platforms = [
+  'osx-arm64',
+  { name = "linux-64-glibc-2-34", subdir = "linux-64", glibc = "2.34" },
+  { name = "linux-aarch64-glibc-2-34", subdir = "linux-aarch64", glibc = "2.34" },
+]
 version = "0.1.0"
 
 
@@ -17,6 +23,14 @@ pytest = ">=9.2.0,<10"
 numba = ">=0.67.0,<0.68"
 max = ">=26.7,<26.8"
 pytest-xdist = ">=3.6,<4"
+
+# pytensor pulls in conda's gcc, which Mojo finds first on PATH. With the default 2.28 sysroot
+# it cannot link Mojo's runtime libraries, which need glibc 2.34 symbols (dlopen@GLIBC_2.34).
+[target.linux-64.dependencies]
+sysroot_linux-64 = ">=2.34"
+
+[target.linux-aarch64.dependencies]
+sysroot_linux-aarch64 = ">=2.34"
 
 [tasks]
 build = "./build.sh"
