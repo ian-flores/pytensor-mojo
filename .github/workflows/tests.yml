@@ -66,11 +66,15 @@ jobs:
       # Most of the suite's time is `mojo build` of generated models. A cache entry is named
       # by a hash of its generated source, so a restored one is used only when the code
       # generator still produces exactly that source; the lock file pins the compiler.
+      # ~/.pytensor is PyTensor's own cache of the C code it compiles for the reference
+      # values the tests compare with; it is keyed by PyTensor on the generated C source.
       - uses: actions/cache@v4
         with:
-          path: pytensor_mojo/__mojocache__
-          key: mojocache-${{ matrix.os }}-${{ hashFiles('pixi.lock') }}-${{ github.sha }}
-          restore-keys: mojocache-${{ matrix.os }}-${{ hashFiles('pixi.lock') }}-
+          path: |
+            pytensor_mojo/__mojocache__
+            ~/.pytensor
+          key: compiled-${{ matrix.os }}-${{ hashFiles('pixi.lock') }}-${{ github.sha }}
+          restore-keys: compiled-${{ matrix.os }}-${{ hashFiles('pixi.lock') }}-
 
       - name: Rust checks (fmt, clippy -D warnings, cargo test)
         run: pixi run test-rust
