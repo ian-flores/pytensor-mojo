@@ -9,7 +9,7 @@ directly, or to look at the generated Mojo code.
 ```python
 from pytensor_mojo.ndlinker import compile_model_capi
 
-so_path, data, dim, info = compile_model_capi(model, "poisson")   # build lib<name>_<hash>.dylib
+so_path, data, dim, info = compile_model_capi(model, "poisson")   # build lib<name>_<hash>.dylib (.so on Linux)
 data.astype("<f8").tofile("poisson.f64")                           # the model's data, for the sampler
 ```
 
@@ -39,7 +39,7 @@ so_path, data, dim, info = compile_model_capi(model, "mymodel")
 
 | Return value | Meaning |
 |---|---|
-| `so_path` | Path of `libmymodel_<hash>.dylib` in the cache directory |
+| `so_path` | Path of `libmymodel_<hash>.dylib` (macOS) or `libmymodel_<hash>.so` (Linux) in the cache directory |
 | `data` | float64 array to pass as the `data` argument of the C ABI (constants, see below) |
 | `dim` | Length of the flat unconstrained parameter vector |
 | `info` | Dict with the generated Mojo `source`, its path, the constant list and output shape expressions |

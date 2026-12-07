@@ -30,7 +30,7 @@ import numpy as np
 from . import gpu_math
 from . import mojo_math as mm
 from . import ndcodegen as nd
-from ._paths import atomic_write_text, build_hint, find_mojo, mojo_env
+from ._paths import atomic_write_text, build_hint, find_mojo, lib_name, mojo_env
 from .gpucodegen import _rewrite_loads
 
 _TEMPLATE = r'''from max.gpu import thread_idx, block_idx, block_dim
@@ -349,7 +349,7 @@ def build_chain_library(fgraph, name, dim, dtype="float64"):
            .replace("__BLOCK__", "64").replace("GDT", f"DType.{dtype}"))
     digest = hashlib.sha256(src.encode()).hexdigest()[:12]
     nd.CACHE.mkdir(parents=True, exist_ok=True)
-    so = nd.CACHE / f"lib{name}_mc_{digest}.dylib"
+    so = nd.CACHE / lib_name(f"{name}_mc_{digest}")
     srcf = nd.CACHE / f"{name}_mc_{digest}.mojo"
     if not so.exists():
         atomic_write_text(srcf, src)

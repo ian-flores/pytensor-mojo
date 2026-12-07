@@ -36,7 +36,7 @@ import numpy as np
 from . import gpu_math
 from . import mojo_math as mm
 from . import ndcodegen as nd
-from ._paths import atomic_write_text, build_hint, find_mojo, mojo_env
+from ._paths import atomic_write_text, build_hint, find_mojo, lib_name, mojo_env
 
 CHUNK = 256      # rows per GPU thread: fewer, larger chunks mean less to copy back
 BLOCK = 256
@@ -633,7 +633,7 @@ comptime GNAN = {T}(0.0) / {T}(0.0)
     src = src.replace("__XBASE__", str(xbase))
     digest = hashlib.sha256(src.encode()).hexdigest()[:12]
     nd.CACHE.mkdir(parents=True, exist_ok=True)
-    so = nd.CACHE / f"lib{name}_gpu_{digest}.dylib"
+    so = nd.CACHE / lib_name(f"{name}_gpu_{digest}")
     srcf = nd.CACHE / f"{name}_gpu_{digest}.mojo"
     if not so.exists():
         atomic_write_text(srcf, src)

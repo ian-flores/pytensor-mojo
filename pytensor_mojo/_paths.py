@@ -15,10 +15,22 @@ import shutil
 import sys
 import sysconfig
 
-__all__ = ["PACKAGE_DIR", "REPO", "in_checkout", "default_cache_dir", "find_mojo", "mojo_env", "build_hint", "atomic_write_text", "find_sampler"]
+__all__ = ["PACKAGE_DIR", "REPO", "LIB_SUFFIX", "lib_name", "in_checkout", "default_cache_dir", "find_mojo", "mojo_env", "build_hint", "atomic_write_text", "find_sampler"]
 
 PACKAGE_DIR = pathlib.Path(__file__).resolve().parent
 REPO = PACKAGE_DIR.parent
+
+# File suffix of the shared libraries that ``mojo build --emit shared-lib`` writes for the
+# sampler ABI: ``.dylib`` on macOS, ``.so`` on Linux. The loaders (ctypes, mojo-nuts) do not
+# look at it; it only keeps the names conventional. A cache from an older version may hold
+# ``.dylib`` files on Linux: they are never looked up again, and each model is rebuilt once.
+LIB_SUFFIX = ".dylib" if sys.platform == "darwin" else ".so"
+
+
+def lib_name(stem: str) -> str:
+    """File name of the shared library for ``stem``: ``lib<stem>.dylib`` on macOS,
+    ``lib<stem>.so`` on Linux."""
+    return f"lib{stem}{LIB_SUFFIX}"
 
 
 def in_checkout() -> bool:

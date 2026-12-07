@@ -12,6 +12,7 @@ import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "gpu")]
+from pytensor_mojo._paths import lib_name  # noqa: E402
 from run_gpu_check import kernel_source  # noqa: E402
 
 SRC = ROOT / "gpu" / "poisson_glm_gpu.mojo"
@@ -42,7 +43,7 @@ def cpu_model(X, y):
 class GpuPoisson:
     def __init__(self, X, y, dtype="float32"):
         src = kernel_source(dtype, SRC)
-        lib = pathlib.Path(tempfile.gettempdir()) / f"libpytensor_mojo_pglm_{dtype}.so"
+        lib = pathlib.Path(tempfile.gettempdir()) / lib_name(f"pytensor_mojo_pglm_{dtype}")
         if not lib.exists() or lib.stat().st_mtime < SRC.stat().st_mtime:
             r = subprocess.run(["mojo", "build", str(src), "--emit", "shared-lib", "-o", str(lib)],
                                capture_output=True, text=True)

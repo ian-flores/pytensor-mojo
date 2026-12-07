@@ -51,7 +51,7 @@ from pytensor.scalar import math as psm
 from pytensor.scalar.loop import ScalarLoop
 
 from . import mojo_math as mm
-from ._paths import atomic_write_text, build_hint, default_cache_dir, find_mojo, mojo_env
+from ._paths import atomic_write_text, build_hint, default_cache_dir, find_mojo, lib_name, mojo_env
 from pytensor.tensor.basic import Alloc, Join, MakeVector, ScalarFromTensor, TensorFromScalar
 from pytensor.tensor.elemwise import CAReduce, DimShuffle, Elemwise
 from pytensor.tensor.math import Dot, Sum
@@ -2519,7 +2519,7 @@ def {name}_logp_grad(
 """
     digest = hashlib.sha256(src.encode()).hexdigest()[:12]
     CACHE.mkdir(parents=True, exist_ok=True)
-    so = CACHE / f"lib{name}_{digest}.dylib"
+    so = CACHE / lib_name(f"{name}_{digest}")
     srcf = CACHE / f"{name}_{digest}.mojo"
     if not so.exists():
         atomic_write_text(srcf, src)

@@ -1,4 +1,4 @@
-"""C-ABI Mojo models (mojo_capi/*.dylib) vs PyMC logp/dlogp at rtol 1e-10."""
+"""C-ABI Mojo models (mojo_capi/lib*.dylib or .so) vs PyMC logp/dlogp at rtol 1e-10."""
 import ctypes, pathlib, sys
 import numpy as np
 import pytest
@@ -6,12 +6,13 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from pytensor_mojo import eight_schools_ref as es8, hlr_ref  # noqa: E402
+from pytensor_mojo._paths import lib_name  # noqa: E402
 
 P = ctypes.c_void_p
 
 
 def test_es8_capi_matches_pymc():
-    lib = ctypes.CDLL(str(ROOT / "mojo_capi" / "libes8.dylib"))
+    lib = ctypes.CDLL(str(ROOT / "mojo_capi" / lib_name("es8")))
     lib.es8_logp_grad.restype = ctypes.c_int32
     assert lib.es8_dim(None) == 10
     m = es8.build_model(); lpf, dlf = m.compile_logp(), m.compile_dlogp()

@@ -9,6 +9,7 @@ sys.path.insert(0, str(ROOT / "bench"))
 from nuts_bench.runners import (BIN, CAPI, compile_nutpie, es8_constrained, es8_from_nutpie,  # noqa: E402
                                 nutpie_posterior, run_mojo, run_nutpie, summarize)
 from pytensor_mojo import eight_schools_ref as es8, hlr_ref  # noqa: E402
+from pytensor_mojo._paths import lib_name  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not BIN.exists(), reason="build sampler: cargo build --release")
 
@@ -28,7 +29,7 @@ def test_settings_match_nutpie_defaults():
     import json
     from nutpie import _lib
     nut = _lib.PyNutsSettings.Diag(1).as_dict()["settings"]
-    r = run_mojo(CAPI / "libes8.dylib", "es8", chains=1, tune=10, draws=10)
+    r = run_mojo(CAPI / lib_name("es8"), "es8", chains=1, tune=10, draws=10)
     ours = r["settings"]
     for k in ("num_chains", "num_tune", "num_draws", "seed"):
         nut.pop(k); ours.pop(k)
@@ -40,7 +41,7 @@ def test_low_rank_settings_match_nutpie_defaults():
     import json
     from nutpie import _lib
     nut = _lib.PyNutsSettings.LowRank(1).as_dict()["settings"]
-    r = run_mojo(CAPI / "libes8.dylib", "es8", chains=1, tune=10, draws=10,
+    r = run_mojo(CAPI / lib_name("es8"), "es8", chains=1, tune=10, draws=10,
                  extra=("--mass-matrix", "low-rank"))
     ours = r["settings"]
     for k in ("num_chains", "num_tune", "num_draws", "seed"):
@@ -55,7 +56,7 @@ def test_rust_driver_draw_mass_matrix_is_nutpie_draw_diag():
     from nutpie import _lib
     nut = _lib.PyNutsSettings.Diag(1).as_dict()["settings"]
     nut["adapt_options"]["mass_matrix_options"]["use_grad_based_estimate"] = False
-    r = run_mojo(CAPI / "libes8.dylib", "es8", chains=1, tune=10, draws=10,
+    r = run_mojo(CAPI / lib_name("es8"), "es8", chains=1, tune=10, draws=10,
                  extra=("--mass-matrix", "draw"))
     ours = r["settings"]
     for k in ("num_chains", "num_tune", "num_draws", "seed"):
@@ -65,14 +66,14 @@ def test_rust_driver_draw_mass_matrix_is_nutpie_draw_diag():
 
 def test_rust_driver_rejects_bad_mass_matrix_and_maxdepth():
     for args, msg in ((("--mass-matrix", "dense"), "diag, draw or low-rank"), (("--maxdepth", "0"), "maxdepth")):
-        p = subprocess.run([str(BIN), "--lib", str(CAPI / "libes8.dylib"), "--model", "es8", *args],
+        p = subprocess.run([str(BIN), "--lib", str(CAPI / lib_name("es8")), "--model", "es8", *args],
                            capture_output=True, text=True)
         assert p.returncode != 0 and msg in p.stderr, p.stderr
 
 
 @pytest.fixture(scope="module")
 def es8_runs():
-    r = run_mojo(CAPI / "libes8.dylib", "es8", chains=4, tune=1000, draws=1000, seed=7)
+    r = run_mojo(CAPI / lib_name("es8"), "es8", chains=4, tune=1000, draws=1000, seed=7)
     cm, _ = compile_nutpie(es8.build_model())
     tr, _ = run_nutpie(cm, chains=4, tune=1000, draws=1000, seed=7)
     post, div, ns = nutpie_posterior(tr)
@@ -99,7 +100,7 @@ def test_es8_known_posterior_ballpark(es8_runs):
 def test_hlr_posterior_matches_nutpie_and_truth():
     d = hlr_ref.make_data()
     from phase2_nuts import hlr_constrained, hlr_from_nutpie
-    r = run_mojo(CAPI / "libhlr.dylib", "hlr", chains=4, tune=1000, draws=1000, seed=7, data=hlr_ref.pack(d))
+    r = run_mojo(CAPI / lib_name("hlr"), "hlr", chains=4, tune=1000, draws=1000, seed=7, data=hlr_ref.pack(d))
     sm = summarize(hlr_constrained(r["draws"], d["G"], d["K"]))
     cm, _ = compile_nutpie(hlr_ref.build_model(d))
     tr, _ = run_nutpie(cm, chains=4, tune=1000, draws=1000, seed=7)
@@ -111,7 +112,7 @@ def test_hlr_posterior_matches_nutpie_and_truth():
 
 
 def test_rust_driver_rejects_bad_symbol():
-    p = subprocess.run([str(BIN), "--lib", str(CAPI / "libes8.dylib"), "--model", "nope"],
+    p = subprocess.run([str(BIN), "--lib", str(CAPI / lib_name("es8")), "--model", "nope"],
                        capture_output=True, text=True)
     assert p.returncode != 0 and "nope_dim" in p.stderr
 

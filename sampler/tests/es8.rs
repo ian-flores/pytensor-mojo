@@ -7,7 +7,11 @@ use mojo_nuts::{
 };
 
 fn lib_path() -> Option<String> {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../mojo_capi/libes8.dylib");
+    // libes8.dylib on macOS, libes8.so on Linux (as build.sh names it).
+    let name = format!("libes8{}", std::env::consts::DLL_SUFFIX);
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../mojo_capi")
+        .join(name);
     p.exists().then(|| p.to_string_lossy().into_owned())
 }
 

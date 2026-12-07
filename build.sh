@@ -8,11 +8,13 @@ for f in *.mojo; do
   test -f "$m.so"
 done
 echo "built: $(ls *.so | tr '\n' ' ')"
-# C-ABI model libraries for the Rust sampler: mojo_capi/<name>_capi.mojo -> lib<name>.dylib
+# C-ABI model libraries for the Rust sampler: mojo_capi/<name>_capi.mojo -> lib<name>.dylib on
+# macOS, lib<name>.so on Linux (the suffix of pytensor_mojo._paths.LIB_SUFFIX).
+if [ "$(uname -s)" = Darwin ]; then ext=dylib; else ext=so; fi
 cd ../mojo_capi
 for f in *_capi.mojo; do
   m="${f%_capi.mojo}"
-  mojo build "$f" --emit shared-lib -o "lib$m.dylib" 2>&1 | grep -v "built for newer macOS" || true
-  test -f "lib$m.dylib"
+  mojo build "$f" --emit shared-lib -o "lib$m.$ext" 2>&1 | grep -v "built for newer macOS" || true
+  test -f "lib$m.$ext"
 done
-echo "built: $(ls *.dylib | tr '\n' ' ')"
+echo "built: $(ls lib*."$ext" | tr '\n' ' ')"
