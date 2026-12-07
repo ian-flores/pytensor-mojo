@@ -315,7 +315,10 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Fixed
 
-- Tests: the posterior comparisons with nutpie (`test_linalg_models`, `test_phase4_sampling`, `test_nuts`) no longer fail by chance (#77). Means are held to a limit corrected for the number of values compared, and a miss is retried once with a new seed for both samplers; the failure message names the processor.
+- The flat-tails test runs on every platform again (#64): the seed-dependent, ARM-only
+  check of the unguarded collapse is replaced by Rust tests of the estimator and the guard
+  on a constructed warmup window, with no sampling. The two flat-tail sampling tests take
+  4 x 2000 draws so their mean and sd tolerances hold for any seed.
 
 - The default mass-matrix adaptation no longer freezes on flat exponential tails (#29).
   nuts-rs's gradient-based diagonal estimate `sqrt(var(draws) / var(gradients))` blows up

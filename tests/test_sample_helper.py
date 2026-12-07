@@ -1,5 +1,4 @@
 """pytensor_mojo.sample: PyMC model -> generated Mojo -> mojo-nuts -> ArviZ DataTree."""
-import platform
 import pathlib, sys
 import numpy as np
 import pymc as pm
@@ -188,7 +187,10 @@ def test_draw_mass_matrix_samples_flat_exponential_tails():
     import arviz_stats as azs
     from scipy.special import digamma, polygamma
     m = _flat_tail_model()
-    raw = sample(m, chains=2, tune=1000, draws=1000, seed=3, mass_matrix="draw", return_raw=True)
+    # 4 x 2000 draws so the tolerances below hold for any seed, not just this one: over seeds
+    # 1-20 (arm64) the pooled sd's error had sd 1.3 here and 1.8 with the default guard (largest
+    # +4.4), the mean's 0.9; with 2 x 1000 draws the sd's error had sd 3.1-3.2 (largest +8.6).
+    raw = sample(m, chains=4, tune=1000, draws=2000, seed=3, mass_matrix="draw", return_raw=True)
     assert raw["settings"]["adapt_options"]["mass_matrix_options"]["use_grad_based_estimate"] is False
     U = _unconstrained(raw)
     assert min(c["step_size"] for c in raw["chains"]) > 1e-3
@@ -197,31 +199,30 @@ def test_draw_mass_matrix_samples_flat_exponential_tails():
     assert abs(U.std() - np.sqrt(polygamma(1, 0.01))) < 15             # exact 100.0
 
 
-@pytest.mark.skipif(platform.machine() not in ("arm64", "aarch64"),
-                    reason="the collapse depends on the seed and on rounding; it does not occur on x86-64 with this seed")
 @pytest.mark.skipif(not HAVE, reason="build sampler: pixi run build-sampler")
-def test_unguarded_diag_mass_matrix_collapses_on_flat_tails():
-    # Documents the nuts-rs behaviour behind issue #29 (same seed as the test above): the
-    # gradient-based estimate sqrt(var(draws) / var(grads)) blows up when a warmup window sees
-    # only the constant tail gradient, and the step size collapses. If this starts failing,
-    # nuts-rs has changed: recheck #29, the guard and the `mass_matrix` docs.
-    m = _flat_tail_model()
-    raw = sample(m, chains=2, tune=1000, draws=1000, seed=3, mass_matrix_guard=False, return_raw=True)
+def test_guard_off_reaches_the_sampler():
+    # The nuts-rs weakness behind #29 (the gradient-based estimate ignores or blows up on a
+    # warmup window with a constant tail gradient) is pinned without sampling, on a constructed
+    # window, in sampler/tests/guard.rs. Whether a whole run then collapses depends on the seed
+    # and on rounding (#64: 3 of seeds 1-10 on arm64; not seed 3 on x86-64), so it is not
+    # asserted here; this only checks that turning the guard off reaches the sampler.
+    m = _flat_tail_model(k=3)
+    raw = sample(m, chains=1, tune=50, draws=10, seed=3, mass_matrix_guard=False, return_raw=True)
     assert raw["settings"]["adapt_options"]["mass_matrix_options"]["use_grad_based_estimate"] is True
     assert raw["mass_matrix_guard"]["threshold"] is None
-    assert min(c["step_size"] for c in raw["chains"]) < 1e-4
+    assert raw["mass_matrix_guard"]["updates"] == 0
 
 
 @pytest.mark.skipif(not HAVE, reason="build sampler: pixi run build-sampler")
 def test_default_guarded_diag_samples_flat_exponential_tails():
     # The default guard (#29) notices the blow-up and the chains fall back to the draw-based
-    # estimate: same checks as for mass_matrix="draw" above.
+    # estimate: same checks and draw counts as for mass_matrix="draw" above.
     import arviz_stats as azs
     from scipy.special import digamma, polygamma
     m = _flat_tail_model()
-    raw = sample(m, chains=2, tune=1000, draws=1000, seed=3, return_raw=True)
+    raw = sample(m, chains=4, tune=1000, draws=2000, seed=3, return_raw=True)
     g = raw["mass_matrix_guard"]
-    assert g["threshold"] == 1e6 and g["fallback_chains"] == 2, g
+    assert g["threshold"] == 1e6 and g["fallback_chains"] == 4, g
     U = _unconstrained(raw)
     assert min(c["step_size"] for c in raw["chains"]) > 1e-3
     assert max(float(azs.rhat(U[..., j])) for j in range(U.shape[-1])) < 1.1
