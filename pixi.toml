@@ -104,6 +104,31 @@ gallery-fetch = "python bench/gallery/harness.py --fetch"
 gallery-pilot = { cmd = "python bench/gallery/harness.py --pilot", depends-on = ["build", "build-sampler"] }
 gallery-table = "python bench/gallery/harness.py --table-only"
 
+# Stan / NumPyro / JAX baselines for the speed comparison (issue #89, bench/baselines). Kept out
+# of the default env so the backend's own environment does not grow.
+[feature.baselines.dependencies]
+cmdstanpy = ">=1.3.2,<2"
+numpyro = ">=0.22.0,<0.23"
+jax = ">=0.12.1,<0.13"
+jaxlib = ">=0.12.1,<0.13"
+
+# CmdStan 2.35 and later on conda-forge require the glibc 2.17 sysroot, which conflicts with
+# the 2.34 sysroot Mojo needs (see [target.linux-64.dependencies] above), so Linux gets 2.34.1,
+# the newest build that solves; macOS gets 2.40. bench/baselines/run.py records the version.
+[feature.baselines.target.osx-arm64.dependencies]
+cmdstan = "==2.40.0"
+
+[feature.baselines.target.linux-64.dependencies]
+cmdstan = "==2.34.1"
+
+[feature.baselines.target.linux-aarch64.dependencies]
+cmdstan = "==2.34.1"
+
+[feature.baselines.tasks]
+baselines-check = "python bench/baselines/check_stan.py"
+baselines-table = "python bench/baselines/run.py tables"
+
 [environments]
 docs = { features = ["docs"], no-default-feature = true }
 gallery = { features = ["gallery"] }
+baselines = { features = ["baselines"] }
