@@ -375,7 +375,12 @@ fn guard_falls_back_to_draw_variance_on_a_flat_tail_window() {
     let var = adapt_once(&mut math, &FLAT_WINDOW, WINDOW);
     {
         let g = stats.lock().unwrap();
-        assert_eq!((g.fallback_chains, g.fallback_updates), (1, 1), "{g:?}");
+        // One update, done with the draw-based estimate: counted once in `updates`.
+        assert_eq!(
+            (g.fallback_chains, g.fallback_updates, g.updates),
+            (1, 1, 1),
+            "{g:?}"
+        );
         // Infinite from the exactly constant gradient; the guard ratio is 1e6.
         assert_eq!(g.max_ratio, f64::INFINITY, "{g:?}");
     }
@@ -390,7 +395,11 @@ fn guard_falls_back_to_draw_variance_on_a_flat_tail_window() {
     // Latched: the next update of this chain is draw-based too, even from a healthy window.
     let var = adapt_once(&mut math, &[healthy, healthy, healthy], WINDOW);
     let g = stats.lock().unwrap();
-    assert_eq!((g.fallback_chains, g.fallback_updates), (1, 2), "{g:?}");
+    assert_eq!(
+        (g.fallback_chains, g.fallback_updates, g.updates),
+        (1, 2, 2),
+        "{g:?}"
+    );
     assert!(
         (var[0] / nuts_draw_variance(healthy) - 1.0).abs() < 1e-12,
         "{var:?}"
@@ -400,7 +409,11 @@ fn guard_falls_back_to_draw_variance_on_a_flat_tail_window() {
     let (mut math, stats) = guarded(Some(DEFAULT_GUARD_RATIO));
     adapt_once(&mut math, &[flat_rounding, healthy, healthy], WINDOW);
     let g = stats.lock().unwrap();
-    assert_eq!(g.fallback_chains, 1, "{g:?}");
+    assert_eq!(
+        (g.fallback_chains, g.fallback_updates, g.updates),
+        (1, 1, 1),
+        "{g:?}"
+    );
     assert!(g.max_ratio.is_finite() && g.max_ratio > 1e12, "{g:?}");
 }
 
@@ -424,35 +437,48 @@ fn guard_is_silent_on_healthy_and_short_windows() {
     assert_eq!((g.fallback_chains, g.max_ratio), (0, 0.0), "{g:?}");
 }
 
+/// End to end on a real nuts-rs run, which the constructed windows above do not cover: nuts-rs's
+/// own adaptation reaches the guard with the window counts it needs (looked up by buffer
+/// address), the guard fires on every chain, and the guarded chains then agree with the
+/// draw-based reference. That the unguarded sampler collapses is not asserted: it depends on
+/// the seed and on libm rounding (2 of seeds 1-100 converged on arm64, #64), and the
+/// estimator's weakness is pinned without sampling by
+/// `unguarded_estimate_ignores_or_explodes_on_a_flat_tail_window`.
+///
+/// The bounds are statistical. Over seeds 1-100 on arm64 (a different CPU's rounding acts like
+/// a different seed) the guard fired on all 4 chains every time, and the largest values seen
+/// were: guarded max R-hat 1.035 and reference max R-hat 1.032 (bound 1.1), |mean difference|
+/// 0.12 sd and |sd ratio - 1| 0.17 (bound 0.35). No seed came within half of any bound, so the
+/// chance that a seed gets even halfway is below 3% (95% upper bound, rule of three); the
+/// false-failure probability at the bounds themselves is smaller still (a normal fit to the
+/// 100 values puts every bound 12 or more sd out), but that far tail is not measured.
 #[test]
 fn guard_fixes_flat_exponential_tails() {
     let model = Piecewise::new(40);
     let beta = 40;
     let reference = run(&model, &opts(MassMatrix::Draw, None, 11));
-    assert!(max_rhat(&reference) < 1.05);
+    assert!(max_rhat(&reference) < 1.1);
     for seed in [1, 2] {
-        let plain = run(&model, &opts(MassMatrix::Diag, None, seed));
         let guarded = run(
             &model,
             &opts(MassMatrix::Diag, Some(DEFAULT_GUARD_RATIO), seed),
         );
         let g = &guarded.mass_matrix_guard;
-        let (rp, rg) = (max_rhat(&plain), max_rhat(&guarded));
-        eprintln!("seed {seed}: max R-hat unguarded {rp:.3e}, guarded {rg:.4}; {g:?}");
-        assert!(rp > 1.5, "the unguarded estimate converged (R-hat {rp})");
+        let rg = max_rhat(&guarded);
+        eprintln!("seed {seed}: guarded max R-hat {rg:.4}; {g:?}");
         assert_eq!(g.fallback_chains, 4, "{g:?}");
         assert!(g.max_ratio > 1e6, "{g:?}");
-        assert!(rg < 1.05, "guarded max R-hat {rg}");
+        assert!(rg < 1.1, "guarded max R-hat {rg}");
         // The treatment effect and the data-informed early log-hazards agree with the
         // draw-based reference.
         for i in [0, 1, 2, beta] {
             let (_, m, s) = rhat_mean_sd(&guarded, i);
             let (_, mr, sr) = rhat_mean_sd(&reference, i);
             assert!(
-                (m - mr).abs() < 0.2 * sr,
+                (m - mr).abs() < 0.35 * sr,
                 "coord {i}: mean {m} vs {mr} (sd {sr})"
             );
-            assert!((s / sr - 1.0).abs() < 0.2, "coord {i}: sd {s} vs {sr}");
+            assert!((s / sr - 1.0).abs() < 0.35, "coord {i}: sd {s} vs {sr}");
         }
     }
 }
