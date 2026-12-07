@@ -1,8 +1,8 @@
 # Limitations and roadmap
 
 !!! summary "In short"
-    pytensor-mojo is an experimental, single-maintainer project. It runs only on Apple Silicon
-    Macs so far. It compiles most continuous PyMC models (see
+    pytensor-mojo is an experimental, single-maintainer project. It runs on Apple Silicon
+    Macs and on Linux (x86-64 and ARM64). It compiles most continuous PyMC models (see
     [Will my model run?](reference/supported.md#will-my-model-run)), but not models that need
     boolean-mask indexing with a mask computed from model variables, eigen, SVD or QR
     decompositions, or discrete
@@ -16,7 +16,7 @@
 | Area | Limitation |
 |---|---|
 | Sampler | nuts-rs with nutpie's settings, diagonal or low-rank mass matrix; no dense mass matrix or normalizing-flow adaptation (not in nuts-rs 0.18.3 here), and the adaptation windows are fixed. The default (gradient-based) diagonal estimate fails on posteriors with flat exponential tails, such as the gallery's `survival_analysis` (R-hat 5.5; nutpie fails the same way). A guard on by default detects the blow-up and switches the affected chains to the draw-variance estimate (R-hat 1.007); it is a heuristic outside nuts-rs (a threshold of 1e6 on an impossible variance ratio), fires on 2 of the gallery's 203 sampled calls, and other degenerate adaptations may still exist. See [#29](https://github.com/ian-flores/pytensor-mojo/issues/29). |
-| Platform | Built and tested only on macOS / Apple Silicon. Linux should be possible, but the build assumes `.dylib`. |
+| Platform | macOS on Apple Silicon, and Linux on x86-64 or ARM64 with glibc 2.34 or later. No Windows and no Intel Macs: Mojo has no compiler for them. |
 | Shapes | Fused loops specialize on static dims, which PyMC models with constant data have. Runtime-shaped graphs use a generic path that does not fuse dots or scatters. |
 | Linear algebra | No BLAS. Mat-vecs are fused into data loops where possible. Unfused `Dot` uses SIMD dot or axpy loops (scalar only for strided layouts); axis reductions are scalar loops. Float64 only, unblocked O(N^3) loops meant for small-to-moderate N (tested to N = 100): `Cholesky`, `SolveTriangular`, general `Solve` (`assume_a` gen / sym / pos; LU with partial pivoting, or Cholesky for pos), `CholeskySolve`, `MatrixInverse`, `Det`, `SLogDet` and `LUFactor`, with the gradients PyTensor builds for them, and `Blockwise` batch dims of all of these (plus `BatchedDot`). Singular input follows PyTensor where it returns a value (solve: NaN, det: 0, slogdet: (0, -inf)); `inv` of an exactly singular matrix is NaN where NumPy raises. `assume_a="sym"` uses pivoted LU of the mirrored triangle where scipy uses Bunch-Kaufman (same answer to rounding). No eigen, SVD, QR or tridiagonal / banded solves. With badly conditioned covariances (GP jitter 1e-6 to 1e-10) logp agrees with PyMC only to about cond(K) * eps, as two LAPACKs would. |
 | Indexing | Fused gather and scatter are 1-D (`a[idx]`). N-d advanced indexing takes integer index arrays of any rank, 0-d included, broadcast together with full slices elsewhere (`W[i[:, None], i[None, :]]`, `x[idx, k]`, `X[i, :, j]`). Constant index arrays on every dim are flattened to a fused 1-D gather. Row gathers `x[idx]` are read in place, and row scatter-adds are fused with their Elemwise producer. Other patterns are unfused loops, and index arrays of rank > 1 need static shapes. A constant boolean mask (built from data, as in `x[~np.isnan(data)]`) becomes the integer indices of `np.nonzero(mask)` at compile time and then takes these paths, for get, set and inc. A mask computed from model variables (`x[x > 0]`) selects a data-dependent number of elements and is not supported. `set_subtensor` / `inc_subtensor` with basic indices need constant indices; slice bounds may also be integer expressions of shapes and int64 inputs. |

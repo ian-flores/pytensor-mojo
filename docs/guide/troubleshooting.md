@@ -41,8 +41,9 @@ missing operation blocks a model you care about, please open an issue with the m
 | `NotImplementedError: value vars need static shapes` | a free variable whose shape is not known until run time | give the variable an explicit `shape=` |
 | `NotImplementedError: runtime K in fused rowdot` | a matrix product whose inner dimension is not fixed | pass the data as a constant array, not a shared variable that may change size |
 | `RuntimeError: mojo build failed for ...` | the generated Mojo code did not compile: a bug in pytensor-mojo | please report it, with the `.mojo` file path from the message |
-| `mojo-nuts not found` | the sampler is not built (source checkout) or the environment's `bin/` is not where the wheel installed it | `pixi run build-sampler`, or point `PYTENSOR_MOJO_SAMPLER` at the binary |
-| `mojo compiler not found` | Mojo is not installed: it is not on PyPI | install it from the `https://conda.modular.com/max` conda channel (`pixi add mojo`), or set `PYTENSOR_MOJO_COMPILER` |
+| `mojo-nuts not found` | the wheel's sampler is missing from the environment's `bin/`, or (source checkout) the sampler is not built | `pip install --force-reinstall pytensor-mojo`; in a checkout `pixi run build-sampler`; or point `PYTENSOR_MOJO_SAMPLER` at the binary |
+| `mojo compiler not found` | the Mojo compiler is not in this Python environment | `pip install mojo-compiler`, or set `PYTENSOR_MOJO_COMPILER` |
+| `unable to find suitable c compiler for linking` | Mojo links each compiled model with the system C compiler and found none | macOS: `xcode-select --install`. Debian or Ubuntu: `sudo apt-get install gcc libc6-dev` |
 | `error: unable to locate module 'std'` in a `mojo build failed` message | `mojo` runs outside its activated conda/pixi env and `MODULAR_HOME` points elsewhere | activate the env, or set `MODULAR_HOME=<env>/share/max` |
 | `ValueError: ... status 1` | a parameter check failed (in the `MOJO_ND` mode only) | an input is outside the distribution's support |
 

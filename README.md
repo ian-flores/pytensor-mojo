@@ -14,7 +14,7 @@ from pytensor_mojo.sample import sample
 idata = sample(model)   # any supported PyMC model -> ArviZ DataTree
 ```
 
-> **Status: experimental research prototype.** Not on PyPI, and the API may change. Tested on
+> **Status: experimental research prototype.** The API may change. Tested on
 > macOS with Apple Silicon and on Linux (x86-64 and ARM64). Read
 > [What's supported](https://ian-flores.github.io/pytensor-mojo/reference/supported/) before
 > relying on it.
@@ -82,21 +82,16 @@ Details are on the [Concepts](https://ian-flores.github.io/pytensor-mojo/concept
 
 ## Quickstart
 
-Requires macOS on Apple Silicon (macOS 15+, Xcode Command Line Tools 16+). Mojo is not on
-PyPI: it comes from the `https://conda.modular.com/max` conda channel, so use
-[pixi](https://pixi.sh) (or conda). Building from source also needs a Rust toolchain.
-
-Install into your own pixi project (not on PyPI yet, so from a clone or a built wheel):
-
 ```bash
-pixi init my-project && cd my-project
-pixi workspace channel add https://conda.modular.com/max
-pixi add "mojo>=1.2,<1.3" "python=3.12.*" "pymc>=6.4,<7" pip
-git clone https://github.com/ian-flores/pytensor-mojo.git ../pytensor-mojo
-pixi run python -m pip install ../pytensor-mojo   # Python package + mojo-nuts sampler
+pip install pytensor-mojo
 ```
 
-Or work in the repository itself:
+That installs the package, the ready-built `mojo-nuts` sampler, the Mojo compiler and PyMC.
+It needs Python 3.12 to 3.14 on macOS with Apple Silicon or on Linux (x86-64 or ARM64, glibc 2.34+),
+and a C compiler for Mojo to link with (`xcode-select --install` on macOS, `gcc` on Linux).
+No pixi, conda or Rust.
+
+To work on pytensor-mojo itself, use a checkout with [pixi](https://pixi.sh) and Rust:
 
 ```bash
 git clone https://github.com/ian-flores/pytensor-mojo.git
@@ -125,7 +120,7 @@ print(idata["posterior"]["mu"].mean().item())
 ```
 
 ```bash
-pixi run python example.py               # installed with pip
+python example.py                        # installed with pip
 PYTHONPATH=. pixi run python example.py  # repository checkout, not installed
 ```
 

@@ -1,47 +1,59 @@
 # Getting started
 
-This page takes you from a fresh install to a sampled PyMC model, checked against PyMC, in
-about ten minutes.
-
-## Check that your machine can run it
-
-pytensor-mojo has only been built and tested on **macOS with Apple Silicon** (M1 or later).
-You need:
-
-| What | Why | Version tested |
-|---|---|---|
-| [pixi](https://pixi.sh) | installs Mojo, Python, PyMC and everything else into a project-local environment | 0.85 |
-| Rust (`cargo`) | builds the sampler (only when installing from source) | 1.92 |
-| Xcode command-line tools (`xcode-select --install`) | provide the linker Mojo uses | 16 or later |
-
-You do not need to install Mojo or PyMC yourself: pixi does it (Mojo 1.2, Python 3.12,
-PyMC 6.4, PyTensor 3.3, nutpie).
+This page takes you from nothing installed to a sampled PyMC model, checked against PyMC,
+in about five minutes.
 
 ## Install
 
-Mojo is not on PyPI, so it always comes from conda (the `https://conda.modular.com/max`
-channel), through pixi or conda. pytensor-mojo itself is a normal Python package: `pip
-install` puts the Python code and a ready-built `mojo-nuts` sampler (macOS arm64) into the
-environment. It is not on PyPI yet, so install it from a clone (this builds the sampler,
-which needs Rust once) or from a wheel built with `maturin build --release`.
-
-### Into your own project
-
 ```bash
-pixi init my-project && cd my-project
-pixi workspace channel add https://conda.modular.com/max
-pixi add "mojo>=1.2,<1.3" "python=3.12.*" "pymc>=6.4,<7" pip
-git clone https://github.com/ian-flores/pytensor-mojo.git ../pytensor-mojo
-pixi run python -m pip install ../pytensor-mojo     # or: pip install pytensor_mojo-*.whl
-pixi run python my_script.py                        # from any directory
+pip install pytensor-mojo
 ```
 
-`pip` installs `mojo-nuts` into the environment's `bin/`, where `pytensor_mojo.sample` finds
-it; compiled models are cached in `~/Library/Caches/pytensor-mojo`. A plain venv made from the
-pixi or conda Python (`python -m venv --system-site-packages`) also works: `mojo` is found in
-the base environment even when it is not on `PATH`.
+That one command installs everything: the Python package, the `mojo-nuts` sampler (already
+built), the Mojo compiler, PyMC and PyTensor. It takes under a minute on a fresh machine.
+You do not need pixi, conda, Rust or a clone of the repository.
+
+With [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv venv
+uv pip install pytensor-mojo
+```
+
+or, to run one script without setting anything up:
+
+```bash
+uv run --with pytensor-mojo my_script.py
+```
+
+### What your machine needs
+
+| What | Detail |
+|---|---|
+| Operating system | macOS on Apple Silicon (M1 or later), or Linux on x86-64 or ARM64 with glibc 2.34 or later (Ubuntu 22.04, Debian 12, Fedora 35 and newer) |
+| Python | 3.12, 3.13 or 3.14 |
+| A C compiler | Mojo uses it to link each compiled model. macOS: `xcode-select --install` (Xcode command-line tools 16 or later). Debian or Ubuntu: `sudo apt-get install gcc libc6-dev`. Many machines already have one. |
+
+The C compiler is the only thing `pip` cannot install for you. If it is missing, the first
+call to `sample` stops with a message that names the command above.
+
+Compiled models are cached in `~/Library/Caches/pytensor-mojo` on macOS and
+`~/.cache/pytensor-mojo` on Linux. To sample on an NVIDIA GPU, install the extra:
+`pip install "pytensor-mojo[gpu]"`.
+
+### In a pixi or conda environment
+
+If your project already uses pixi or conda, add the package from PyPI. `pip` brings its own
+copy of the Mojo compiler, so you do not need the Modular conda channel:
+
+```bash
+pixi add python
+pixi add --pypi pytensor-mojo
+```
 
 ### From a source checkout (for development)
+
+This is the only route that needs [pixi](https://pixi.sh) and Rust (`cargo`):
 
 ```bash
 git clone https://github.com/ian-flores/pytensor-mojo.git
@@ -50,7 +62,7 @@ pixi install            # create the environment
 pixi run build-sampler  # build the sampler
 ```
 
-Without `pip install`, run your scripts from the repository root with `PYTHONPATH=.`:
+Run your scripts from the repository root with `PYTHONPATH=.`:
 
 ```bash
 PYTHONPATH=. pixi run python my_script.py
@@ -153,10 +165,15 @@ steps, or `mass_matrix="low_rank"` for strongly correlated posteriors. The defau
 estimate falls back to the draw-based one by itself when it breaks down (flat exponential
 tails, #29); `mass_matrix="draw"` uses the draw-based estimate from the start.
 
-**`mojo-nuts not found`.** The sampler is not built: run `pixi run build-sampler`.
+**`mojo-nuts not found`.** The sampler comes inside the wheel: reinstall with
+`pip install --force-reinstall pytensor-mojo`. In a source checkout, run
+`pixi run build-sampler`.
 
-**`mojo compiler not found`.** Mojo is not on PyPI: install it from the
-`https://conda.modular.com/max` conda channel (`pixi add mojo`).
+**`mojo compiler not found`.** Run `pip install mojo-compiler` in the same Python
+environment.
+
+**`unable to find suitable c compiler`.** Install a C compiler: `xcode-select --install` on
+macOS, `sudo apt-get install gcc libc6-dev` on Debian or Ubuntu.
 
 **Results differ from SciPy by about 1e-9, but not from PyMC.** PyTensor stores Python
 floats such as the `5.0` in `pm.Normal("mu", 0, 5.0)` as float32. Write `np.float64(5.0)`

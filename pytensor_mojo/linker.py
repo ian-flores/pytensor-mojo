@@ -28,7 +28,7 @@ from pytensor.scalar import basic as ps
 from pytensor.tensor.elemwise import CAReduce, DimShuffle, Elemwise
 from pytensor.tensor.math import Sum
 
-from ._paths import default_cache_dir, find_mojo, mojo_env
+from ._paths import build_hint, default_cache_dir, find_mojo, mojo_env
 
 CACHE_DIR = default_cache_dir()
 
@@ -280,7 +280,7 @@ def build_module(src: str, mod: str):
         r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(so)],
                            capture_output=True, text=True, env=mojo_env(mojo))
         if r.returncode != 0 or not so.exists():
-            raise RuntimeError(f"mojo build failed:\n{r.stdout}\n{r.stderr}")
+            raise RuntimeError(f"mojo build failed:\n{r.stdout}\n{r.stderr}" + build_hint(r.stdout + r.stderr))
     spec = importlib.util.spec_from_file_location(mod, so)
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)

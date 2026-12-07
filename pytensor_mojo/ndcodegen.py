@@ -51,7 +51,7 @@ from pytensor.scalar import math as psm
 from pytensor.scalar.loop import ScalarLoop
 
 from . import mojo_math as mm
-from ._paths import default_cache_dir, find_mojo, mojo_env
+from ._paths import build_hint, default_cache_dir, find_mojo, mojo_env
 from pytensor.tensor.basic import Alloc, Join, MakeVector, ScalarFromTensor, TensorFromScalar
 from pytensor.tensor.elemwise import CAReduce, DimShuffle, Elemwise
 from pytensor.tensor.math import Dot, Sum
@@ -2523,7 +2523,8 @@ def {name}_logp_grad(
         r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(so)],
                            capture_output=True, text=True, env=mojo_env(mojo))
         if r.returncode != 0 or not so.exists():
-            raise RuntimeError(f"mojo build failed for {srcf}:\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}")
+            raise RuntimeError(f"mojo build failed for {srcf}:\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}"
+                               + build_hint(r.stdout + r.stderr))
     consts = [(c, cg.const_order.get(c, "C"), cg.const_dtype[c]) for c in cg.consts]
     info = dict(consts=consts, out_shapes=cg.output_shape_exprs, in_shape_names=cg.input_shape_names,
                 in_int_names=cg.input_int_names, dyn_out=cg.dyn_out,

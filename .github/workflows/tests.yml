@@ -1,13 +1,17 @@
 name: tests
 
-# macOS minutes are billed at 10x on a private repository and this job takes 20-45
-# minutes, so it does not run on pull requests. Run `pixi run test-rust && pixi run test`
-# locally before merging. It runs once per push to main (rapid merges collapse into one
-# run through the concurrency group), skips docs-only changes, and can be started by hand
-# on any branch: gh workflow run tests --ref <branch>
+# The repository is public, so runner minutes are free. The suite runs on every pull request
+# and every push to main, on the three platforms the wheels are built for. Docs-only changes
+# are skipped.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - "mkdocs.yml"
+      - ".github/workflows/docs.yml"
+  pull_request:
     paths-ignore:
       - "docs/**"
       - "**.md"
@@ -24,19 +28,23 @@ concurrency:
 
 jobs:
   test:
-    # Mojo 1.2 targets macOS on Apple Silicon only and needs Xcode / CLT 16+,
-    # which is the default toolchain on the macos-15 arm64 image.
-    runs-on: macos-15
-    timeout-minutes: 50
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS on Apple Silicon (Xcode / CLT 16+ is the default toolchain on macos-15),
+        # Linux x86-64 and Linux arm64.
+        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
       - name: Show toolchain
         run: |
-          sw_vers
-          uname -m
-          xcode-select -p
-          clang --version
+          uname -a
+          cc --version
+          if [ "$RUNNER_OS" = macOS ]; then sw_vers; xcode-select -p; else ldd --version | head -1; fi
 
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
