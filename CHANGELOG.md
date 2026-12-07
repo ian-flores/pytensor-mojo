@@ -315,6 +315,8 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Fixed
 
+- Tests: the posterior comparisons with nutpie (`test_linalg_models`, `test_phase4_sampling`, `test_nuts`) no longer fail by chance (#77). Means are held to a limit corrected for the number of values compared, and a miss is retried once with a new seed for both samplers; the failure message names the processor.
+
 - The default mass-matrix adaptation no longer freezes on flat exponential tails (#29).
   nuts-rs's gradient-based diagonal estimate `sqrt(var(draws) / var(gradients))` blows up
   when a warmup window sees a constant gradient (log-scale rates under `Gamma(0.01, 0.01)`
