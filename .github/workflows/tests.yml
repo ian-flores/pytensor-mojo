@@ -63,8 +63,17 @@ jobs:
         with:
           workspaces: sampler -> target
 
+      # Most of the suite's time is `mojo build` of generated models. A cache entry is named
+      # by a hash of its generated source, so a restored one is used only when the code
+      # generator still produces exactly that source; the lock file pins the compiler.
+      - uses: actions/cache@v4
+        with:
+          path: pytensor_mojo/__mojocache__
+          key: mojocache-${{ matrix.os }}-${{ hashFiles('pixi.lock') }}-${{ github.sha }}
+          restore-keys: mojocache-${{ matrix.os }}-${{ hashFiles('pixi.lock') }}-
+
       - name: Rust checks (fmt, clippy -D warnings, cargo test)
         run: pixi run test-rust
 
       - name: Python test suite
-        run: pixi run test -n auto -rs
+        run: pixi run test -n auto -rs --durations=30

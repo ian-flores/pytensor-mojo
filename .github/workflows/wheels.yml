@@ -133,7 +133,7 @@ jobs:
         run: |
           mkdir -p sampler/target/release
           ln -s "$PWD/.venv/bin/mojo-nuts" sampler/target/release/mojo-nuts
-          pytest -n auto tests -rs
+          pytest -n auto tests -rs --durations=30
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
