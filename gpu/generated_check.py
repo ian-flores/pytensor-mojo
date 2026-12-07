@@ -68,7 +68,194 @@ def groups(n, seed=0, K=3, G=50, likelihood="normal", crossed=0, centered=True):
     return m
 
 
+def logistic(n, seed=0, K=4):
+    import pymc as pm
+    r = np.random.default_rng(seed)
+    X = r.normal(scale=0.5, size=(n, K))
+    y = r.random(n) < 1 / (1 + np.exp(-(0.3 + X @ r.normal(scale=0.7, size=K))))
+    with pm.Model() as m:
+        a = pm.Normal("a", f64(0), f64(2))
+        b = pm.Normal("b", f64(0), f64(1), shape=K)
+        pm.Bernoulli("y", logit_p=a + X @ b, observed=y.astype(np.int64))
+    return m
+
+
+def gamma_glm(n, seed=0, K=3, G=0):
+    """Gamma regression with a log link; ``G`` adds a varying intercept with that many groups."""
+    import pymc as pm
+    r = np.random.default_rng(seed)
+    X = r.normal(scale=0.3, size=(n, K))
+    idx = r.integers(0, max(G, 1), size=n)
+    mu = np.exp(0.5 + X @ r.normal(scale=0.4, size=K) + (r.normal(scale=0.3, size=max(G, 1))[idx] if G else 0.0))
+    with pm.Model() as m:
+        a = pm.Normal("a", f64(0), f64(2), shape=G)[idx] if G else pm.Normal("a", f64(0), f64(2))
+        b = pm.Normal("b", f64(0), f64(1), shape=K)
+        shape = pm.Exponential("shape", f64(1))
+        pm.Gamma("y", alpha=shape, beta=shape / pm.math.exp(a + X @ b), observed=r.gamma(3.0, mu / 3.0))
+    return m
+
+
+def beta_binomial(n, seed=0):
+    """One Beta-distributed probability per row: the parameter vector is as long as the data."""
+    import pymc as pm
+    r = np.random.default_rng(seed)
+    trials = r.integers(5, 60, size=n)
+    y = r.binomial(trials, r.beta(2.0, 5.0, size=n))
+    with pm.Model() as m:
+        mu = pm.Beta("mu", f64(2), f64(2))
+        kappa = pm.Gamma("kappa", f64(2), f64(0.05))
+        theta = pm.Beta("theta", alpha=mu * kappa, beta=(1 - mu) * kappa, shape=n)
+        pm.Binomial("y", n=trials, p=theta, observed=y)
+    return m
+
+
+def row_effects(n, seed=0):
+    """Poisson counts with one random effect per row."""
+    import pymc as pm
+    r = np.random.default_rng(seed)
+    with pm.Model() as m:
+        a = pm.Normal("a", f64(0), f64(2))
+        s = pm.HalfNormal("s", f64(1))
+        z = pm.Normal("z", f64(0), f64(1), shape=n)
+        pm.Poisson("y", pm.math.exp(a + s * z), observed=r.poisson(np.exp(0.5 + 0.4 * r.normal(size=n))))
+    return m
+
+
+def lookup_2d(n, seed=0, G=30, H=8):
+    """A cell mean looked up with two indices, ``A[i, j]``."""
+    import pymc as pm
+    r = np.random.default_rng(seed)
+    i, j = r.integers(0, G, size=n), r.integers(0, H, size=n)
+    truth = r.normal(size=(G, H))
+    with pm.Model() as m:
+        A = pm.Normal("A", f64(0), f64(1), shape=(G, H))
+        s = pm.HalfNormal("s", f64(1))
+        pm.Normal("y", A[i, j], s, observed=truth[i, j] + r.normal(scale=0.5, size=n))
+    return m
+
+
+def slopes(n, seed=0, G=30):
+    """Varying intercept and varying slope per group."""
+    import pymc as pm
+    r = np.random.default_rng(seed)
+    x = r.normal(size=n)
+    idx = r.integers(0, G, size=n)
+    y = r.normal(size=G)[idx] + r.normal(scale=0.5, size=G)[idx] * x + r.normal(scale=0.6, size=n)
+    with pm.Model() as m:
+        a = pm.Normal("a", f64(0), f64(1), shape=G)
+        b = pm.Normal("b", f64(0), f64(1), shape=G)
+        s = pm.HalfNormal("s", f64(1))
+        pm.Normal("y", a[idx] + b[idx] * x, s, observed=y)
+    return m
+
+
+def logistic_groups(n, seed=0, K=3, G=40):
+    """Logistic regression with a varying intercept: a group lookup next to stored arrays."""
+    import pymc as pm
+    r = np.random.default_rng(seed)
+    X = r.normal(scale=0.5, size=(n, K))
+    idx = r.integers(0, G, size=n)
+    eta = r.normal(scale=0.8, size=G)[idx] + X @ r.normal(scale=0.7, size=K)
+    with pm.Model() as m:
+        sd = pm.HalfNormal("sd", f64(1))
+        a = pm.Normal("a", f64(0), sd, shape=G)
+        b = pm.Normal("b", f64(0), f64(1), shape=K)
+        pm.Bernoulli("y", logit_p=a[idx] + X @ b, observed=(r.random(n) < 1 / (1 + np.exp(-eta))).astype(np.int64))
+    return m
+
+
+def row_effects_groups(n, seed=0, G=40):
+    """One random effect per row on top of a group intercept: per-row parameters in sorted rows."""
+    import pymc as pm
+    r = np.random.default_rng(seed)
+    idx = r.integers(0, G, size=n)
+    with pm.Model() as m:
+        a = pm.Normal("a", f64(0), f64(1), shape=G)
+        s = pm.HalfNormal("s", f64(1))
+        z = pm.Normal("z", f64(0), f64(1), shape=n)
+        pm.Poisson("y", pm.math.exp(a[idx] + s * z), observed=r.poisson(np.exp(0.5 + 0.4 * r.normal(size=n))))
+    return m
+
+
+def negative_binomial(n, seed=0, K=3):
+    """Overdispersed counts: lgamma and digamma of a free parameter in every row."""
+    import pymc as pm
+    r = np.random.default_rng(seed)
+    X = r.normal(scale=0.3, size=(n, K))
+    mu = np.exp(1.0 + X @ r.normal(scale=0.4, size=K))
+    with pm.Model() as m:
+        a = pm.Normal("a", f64(0), f64(2))
+        b = pm.Normal("b", f64(0), f64(1), shape=K)
+        alpha = pm.Exponential("alpha", f64(0.5))
+        pm.NegativeBinomial("y", mu=pm.math.exp(a + X @ b), alpha=alpha, observed=r.negative_binomial(3.0, 3.0 / (3.0 + mu)))
+    return m
+
+
+def probit(n, seed=0, K=3):
+    import pymc as pm
+    from scipy.stats import norm
+    r = np.random.default_rng(seed)
+    X = r.normal(scale=0.5, size=(n, K))
+    y = r.random(n) < norm.cdf(0.2 + X @ r.normal(scale=0.7, size=K))
+    with pm.Model() as m:
+        a = pm.Normal("a", f64(0), f64(2))
+        b = pm.Normal("b", f64(0), f64(1), shape=K)
+        pm.Bernoulli("y", p=pm.math.invprobit(a + X @ b), observed=y.astype(np.int64))
+    return m
+
+
+def weibull(n, seed=0, K=3):
+    """Survival times: a power with a free exponent in every row."""
+    import pymc as pm
+    r = np.random.default_rng(seed)
+    X = r.normal(scale=0.3, size=(n, K))
+    scale = np.exp(0.5 + X @ r.normal(scale=0.3, size=K))
+    with pm.Model() as m:
+        b = pm.Normal("b", f64(0), f64(1), shape=K)
+        k = pm.Gamma("k", f64(2), f64(1))
+        pm.Weibull("y", alpha=k, beta=pm.math.exp(X @ b), observed=scale * r.weibull(1.5, size=n) + 1e-3)
+    return m
+
+
+def ordered_logistic(n, seed=0, K=3):
+    import pymc as pm
+    r = np.random.default_rng(seed)
+    X = r.normal(scale=0.5, size=(n, K))
+    eta = X @ r.normal(scale=0.8, size=K) + r.logistic(size=n)
+    with pm.Model() as m:
+        b = pm.Normal("b", f64(0), f64(1), shape=K)
+        c = pm.Normal("c", f64(0), f64(2), shape=3, transform=pm.distributions.transforms.ordered,
+                      initval=np.array([-1.0, 0.0, 1.0]))
+        pm.OrderedLogistic("y", eta=X @ b, cutpoints=c, observed=np.digitize(eta, [-1.0, 0.0, 1.0]))
+    return m
+
+
+def mixture(n, seed=0):
+    import pymc as pm
+    r = np.random.default_rng(seed)
+    y = np.where(r.random(n) < 0.3, r.normal(-2.0, 1.0, n), r.normal(1.5, 1.0, n))
+    with pm.Model() as m:
+        w = pm.Dirichlet("w", np.ones(2))
+        mu = pm.Normal("mu", f64(0), f64(3), shape=2, initval=np.array([-1.0, 1.0]))
+        pm.NormalMixture("y", w=w, mu=mu, sigma=f64(1), observed=y)
+    return m
+
+
 MODELS = {
+    "logistic": logistic,
+    "gamma_glm": gamma_glm,
+    "gamma_glm_groups": lambda n, seed=0: gamma_glm(n, seed, G=40),
+    "beta_binomial": beta_binomial,
+    "row_effects": row_effects,
+    "lookup_2d": lookup_2d,
+    "slopes": slopes,
+    "mixture": mixture,
+    "negative_binomial": negative_binomial,
+    "probit": probit,
+    "weibull": weibull,
+    "ordered_logistic": ordered_logistic,
+    "logistic_groups": logistic_groups,
+    "row_effects_groups": row_effects_groups,
     "poisson": poisson,
     "groups": groups,
     "groups_poisson": lambda n, seed=0: groups(n, seed, likelihood="poisson"),

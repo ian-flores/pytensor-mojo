@@ -1,0 +1,530 @@
+"""Many chains on the GPU, generated from a PyMC model: one GPU thread per chain.
+
+The other GPU path (``gpucodegen``) spreads one evaluation of a large-data model over the GPU.
+This one is for small models and many chains: the whole logp-and-gradient function the CPU
+generator emits is turned into a device function, and a kernel runs one HMC transition per chain
+per launch (momentum draw, leapfrog steps, accept or reject). Chain states stay on the device;
+the host launches, adapts the step size and a diagonal mass matrix from statistics across the
+chains during warmup, and copies positions back when it wants draws.
+
+The device function is the scalar form of the CPU code with its storage replaced: the parameter
+vector, gradient and work arrays are slices of one per-chain block of a device buffer, and the
+model's constants are in device buffers shared by all chains. Models whose code needs something
+with no device form (linear algebra helpers, special functions outside ``gpu_math``, dynamic
+shapes) are refused with ``NotImplementedError``.
+
+Experimental; see issue #56. HMC with a fixed number of leapfrog steps, not NUTS.
+"""
+from __future__ import annotations
+
+import ctypes
+import hashlib
+import re
+import subprocess
+import sys
+import time
+
+import numpy as np
+
+from . import gpu_math
+from . import mojo_math as mm
+from . import ndcodegen as nd
+from ._paths import find_mojo, mojo_env
+from .gpucodegen import _rewrite_loads
+
+_TEMPLATE = r'''from max.gpu import thread_idx, block_idx, block_dim
+from max.gpu.host import DeviceContext, DeviceBuffer
+from std.math import exp, log, log1p, sqrt
+from std.memory.alloc import unsafe_alloc
+__MATH__
+comptime W = 1
+comptime D = __D__
+comptime WS = __WS__
+comptime BLOCK = __BLOCK__
+comptime GPOS_INF = T(1.0) / T(0.0)
+comptime GNEG_INF = T(-1.0) / T(0.0)
+comptime GNAN = T(0.0) / T(0.0)
+
+
+def _lg(
+    gx: Pointer[T, MutAnyOrigin],
+    ggrad: Pointer[T, MutAnyOrigin],
+    glp: Pointer[T, MutAnyOrigin],
+    gdata: Pointer[T, MutAnyOrigin],
+    gidata: Pointer[Int32, MutAnyOrigin],
+    gscr: Pointer[T, MutAnyOrigin],
+) -> Int32:
+__BODY__
+
+
+@always_inline
+def _uniform(a: UInt32, b: UInt32, c: UInt32, d: UInt32) -> T:
+    # counter-based: hash (seed, iteration, chain, stream) to a float in (0, 1)
+    var x = a * 0x9E3779B1 + b
+    x = (x ^ (x >> 16)) * 0x85EBCA6B
+    x = (x + c) * 0xC2B2AE35
+    x = (x ^ (x >> 13)) * 0x27D4EB2F
+    x = (x + d) * 0x165667B1
+    x = x ^ (x >> 16)
+    x = x * 0x9E3779B1
+    x = x ^ (x >> 15)
+    return (T(x >> 8) + T(0.5)) * T(5.9604644775390625e-08)
+
+
+@always_inline
+def _std_normal(u: T) -> T:
+    # Inverse normal CDF (Acklam's rational approximation, relative error about 1e-9): needs
+    # only log and sqrt.
+    var q = u - T(0.5)
+    if q > T(-0.47575) and q < T(0.47575):
+        var r = q * q
+        return (((((T(-39.69683028665376) * r + T(220.9460984245205)) * r + T(-275.9285104469687)) * r
+                  + T(138.3577518672690)) * r + T(-30.66479806614716)) * r + T(2.506628277459239)) * q / (
+            ((((T(-54.47609879822406) * r + T(161.5858368580409)) * r + T(-155.6989798598866)) * r
+              + T(66.80131188771972)) * r + T(-13.28068155288572)) * r + T(1))
+    var t = u if q < T(0) else T(1) - u
+    var r = sqrt(T(-2) * log(t))
+    var x = (((((T(-0.007784894002430293) * r + T(-0.3223964580411365)) * r + T(-2.400758277161838)) * r
+               + T(-2.549732539343734)) * r + T(4.374664141464968)) * r + T(2.938163982698783)) / (
+        (((T(0.007784695709041462) * r + T(0.3224671290700398)) * r + T(2.445134137142996)) * r
+          + T(3.754408661907416)) * r + T(1))
+    return x if q < T(0) else -x
+
+
+def _mc_eval(
+    qb: Pointer[T, MutAnyOrigin],
+    lpb: Pointer[T, MutAnyOrigin],
+    wb: Pointer[T, MutAnyOrigin],
+    gdata: Pointer[T, MutAnyOrigin],
+    gidata: Pointer[Int32, MutAnyOrigin],
+    n: Int32,
+):
+    # logp and gradient at every chain's position; the gradient is left in the work block
+    var c = Int(block_idx.x * block_dim.x + thread_idx.x)
+    if c >= Int(n):
+        return
+    var q = wb.unsafe_offset(c * WS)
+    for k in range(D):
+        q[unsafe_offset=k] = qb[unsafe_offset=c * D + k]
+    var rc = _lg(q, q.unsafe_offset(2 * D), q.unsafe_offset(3 * D), gdata, gidata, q.unsafe_offset(3 * D + 1))
+    lpb[unsafe_offset=c] = q[unsafe_offset=3 * D] if rc == 0 else GNAN
+
+
+def _mc_step(
+    qb: Pointer[T, MutAnyOrigin],
+    lpb: Pointer[T, MutAnyOrigin],
+    accb: Pointer[T, MutAnyOrigin],
+    minv: Pointer[T, MutAnyOrigin],
+    wb: Pointer[T, MutAnyOrigin],
+    gdata: Pointer[T, MutAnyOrigin],
+    gidata: Pointer[Int32, MutAnyOrigin],
+    eps0: T,
+    n_leap: Int32,
+    iteration: UInt32,
+    seed: UInt32,
+    n: Int32,
+):
+    var c = Int(block_idx.x * block_dim.x + thread_idx.x)
+    if c >= Int(n):
+        return
+    var cu = UInt32(c)
+    var q = wb.unsafe_offset(c * WS)
+    var p = q.unsafe_offset(D)
+    var g = q.unsafe_offset(2 * D)
+    var lpv = q.unsafe_offset(3 * D)
+    var scr = q.unsafe_offset(3 * D + 1)
+    for k in range(D):
+        q[unsafe_offset=k] = qb[unsafe_offset=c * D + k]
+    var bad = _lg(q, g, lpv, gdata, gidata, scr) != 0
+    var lp0 = lpv[unsafe_offset=0]
+    # step size jittered per chain and iteration, so no chain sits on a resonant trajectory
+    var eps = eps0 * (T(0.8) + T(0.4) * _uniform(seed, iteration, cu, UInt32(D)))
+    # momentum p ~ N(0, 1 / minv), then the first half step
+    var kin = T(0)
+    for k in range(D):
+        var m = minv[unsafe_offset=k]
+        var pk = _std_normal(_uniform(seed, iteration, cu, UInt32(k))) / sqrt(m)
+        kin += pk * pk * m
+        p[unsafe_offset=k] = pk + g[unsafe_offset=k] * (T(0.5) * eps)
+    var h0 = -lp0 + T(0.5) * kin
+    var lp = lp0
+    for i in range(Int(n_leap)):
+        for k in range(D):
+            q[unsafe_offset=k] = q[unsafe_offset=k] + p[unsafe_offset=k] * minv[unsafe_offset=k] * eps
+        if _lg(q, g, lpv, gdata, gidata, scr) != 0:
+            bad = True
+        lp = lpv[unsafe_offset=0]
+        var step = eps if i + 1 < Int(n_leap) else T(0.5) * eps
+        for k in range(D):
+            p[unsafe_offset=k] = p[unsafe_offset=k] + g[unsafe_offset=k] * step
+    kin = T(0)
+    for k in range(D):
+        kin += p[unsafe_offset=k] * p[unsafe_offset=k] * minv[unsafe_offset=k]
+    var dh = h0 - (-lp + T(0.5) * kin)
+    var a = T(0)
+    if not bad and dh == dh:  # an invalid point or NaN (a divergent trajectory) is rejected
+        a = T(1) if dh >= T(0) else exp(dh)
+    accb[unsafe_offset=c] = a
+    if _uniform(seed, iteration, cu, UInt32(D + 1)) < a:
+        lpb[unsafe_offset=c] = lp
+        for k in range(D):
+            qb[unsafe_offset=c * D + k] = q[unsafe_offset=k]
+
+
+struct _State(Movable):
+    var ctx: DeviceContext
+    var qb: DeviceBuffer[GDT]
+    var lb: DeviceBuffer[GDT]
+    var ab: DeviceBuffer[GDT]
+    var mb: DeviceBuffer[GDT]
+    var wb: DeviceBuffer[GDT]
+    var fd: DeviceBuffer[GDT]
+    var id: DeviceBuffer[DType.int32]
+    var n: Int
+
+    def __init__(out self, n: Int, fdata: Pointer[T, MutAnyOrigin], idata: Pointer[Int32, MutAnyOrigin]) raises:
+        self.ctx = DeviceContext()
+        self.qb = self.ctx.enqueue_create_buffer[GDT](n * D)
+        self.lb = self.ctx.enqueue_create_buffer[GDT](n)
+        self.ab = self.ctx.enqueue_create_buffer[GDT](n)
+        self.mb = self.ctx.enqueue_create_buffer[GDT](D)
+        self.wb = self.ctx.enqueue_create_buffer[GDT](n * WS)
+        self.fd = self.ctx.enqueue_create_buffer[GDT](__NF__)
+        self.id = self.ctx.enqueue_create_buffer[DType.int32](__NI__)
+        self.fd.enqueue_copy_from(fdata)
+        self.id.enqueue_copy_from(idata)
+        self.ctx.synchronize()
+        self.n = n
+
+
+@export
+def __NAME___mc_init(n: Int32, fdata: Pointer[T, MutAnyOrigin], idata: Pointer[Int32, MutAnyOrigin]) abi("C") -> Int:
+    try:
+        var p = unsafe_alloc[_State](1)
+        p.unsafe_write(_State(Int(n), fdata, idata))
+        return Int(p)
+    except:
+        return 0
+
+
+@export
+def __NAME___mc_set_state(handle: Int, q: Pointer[T, MutAnyOrigin]) abi("C") -> Int32:
+    var st = Pointer[_State, MutAnyOrigin](unsafe_from_address=handle)
+    var n = st[].n
+    try:
+        st[].qb.enqueue_copy_from(q)
+        st[].ctx.enqueue_function[_mc_eval](
+            st[].qb.unsafe_ptr(), st[].lb.unsafe_ptr(), st[].wb.unsafe_ptr(), st[].fd.unsafe_ptr(),
+            st[].id.unsafe_ptr(), Int32(n), grid_dim=(n + BLOCK - 1) // BLOCK, block_dim=BLOCK)
+        st[].ctx.synchronize()
+        return 0
+    except:
+        return 1
+
+
+@export
+def __NAME___mc_step(handle: Int, eps: T, n_leap: Int32, iteration: UInt32, seed: UInt32,
+                     inv_mass: Pointer[T, MutAnyOrigin]) abi("C") -> Int32:
+    var st = Pointer[_State, MutAnyOrigin](unsafe_from_address=handle)
+    var n = st[].n
+    try:
+        st[].mb.enqueue_copy_from(inv_mass)
+        st[].ctx.enqueue_function[_mc_step](
+            st[].qb.unsafe_ptr(), st[].lb.unsafe_ptr(), st[].ab.unsafe_ptr(), st[].mb.unsafe_ptr(),
+            st[].wb.unsafe_ptr(), st[].fd.unsafe_ptr(), st[].id.unsafe_ptr(),
+            eps, n_leap, iteration, seed, Int32(n), grid_dim=(n + BLOCK - 1) // BLOCK, block_dim=BLOCK)
+        return 0
+    except:
+        return 1
+
+
+@export
+def __NAME___mc_get(handle: Int, which: Int32, dst: Pointer[T, MutAnyOrigin]) abi("C") -> Int32:
+    # which: 0 positions (n x D), 1 accept probabilities (n), 2 logp (n), 3 work blocks (n x WS)
+    var st = Pointer[_State, MutAnyOrigin](unsafe_from_address=handle)
+    try:
+        if which == 0:
+            st[].qb.enqueue_copy_to(dst)
+        elif which == 1:
+            st[].ab.enqueue_copy_to(dst)
+        elif which == 2:
+            st[].lb.enqueue_copy_to(dst)
+        else:
+            st[].wb.enqueue_copy_to(dst)
+        st[].ctx.synchronize()
+        return 0
+    except:
+        return 1
+
+
+@export
+def __NAME___mc_free(handle: Int) abi("C"):
+    var st = Pointer[_State, MutAnyOrigin](unsafe_from_address=handle)
+    st.unsafe_deinit_pointee()
+    st.unsafe_free()
+'''
+
+
+def _device_body(cg, body, dim, T, gdt):
+    """The CPU function body as a device function body. Returns (lines, work size, float consts,
+    int consts): the constants concatenated in the order the body addresses them."""
+    nin, nconst = len(cg.fg.inputs), len(cg.consts)
+    if nin != 1 or len(cg.fg.outputs) != 2 or cg.dyn_out:
+        raise NotImplementedError("many-chain GPU: needs one flat input and (logp, grad) outputs")
+    prelude = set(re.findall(r"^def (\w+)", nd.HEADER + mm.prelude(), flags=re.M)) - {"_p64", "_pi64"}
+    fparts, iparts, foff, ioff = [], [], {}, {}
+    for j, c in enumerate(cg.consts):
+        a = nd.const_array(c, cg.const_order.get(c, "C"), cg.const_dtype[c]).ravel(order="K")
+        if a.dtype == np.int64:
+            if a.size and (a.min() < -2**31 or a.max() >= 2**31):
+                raise NotImplementedError("many-chain GPU: integer constant outside the int32 range")
+            ioff[1 + j] = sum(x.size for x in iparts)
+            iparts.append(a.astype(np.int32))
+        else:
+            foff[1 + j] = sum(x.size for x in fparts)
+            fparts.append(a)
+    out, skip, arena = [], None, 0
+    for ln in body.split("\n"):
+        if skip:                                   # inside a vector loop: the scalar tail does all rows
+            if ln == skip:
+                skip = None
+            continue
+        m = re.match(r"(\s*)while (i\d+) \+ W <= .+:$", ln)
+        if m:
+            skip = f"{m.group(1)}    {m.group(2)} += W"
+            continue
+        m = re.match(r"\s*var arena(_s)? = (?:Array\[Float64, (\d+)\]\(uninitialized=True\)|unsafe_alloc\[Float64\]\((\d+)\))$", ln)
+        if m:
+            arena = int(m.group(2) or m.group(3))
+            if not m.group(1):
+                out.append("    var arena = gscr")
+            continue
+        if ln.strip() == "var arena = arena_s.unsafe_ptr()":
+            out.append("    var arena = gscr")
+            continue
+        if ln.strip() == "arena.unsafe_free()":
+            continue
+        ln = ln.replace("shp[unsafe_offset=0]", str(dim))
+
+        def tab(m):
+            k = int(m.group(2))
+            if m.group(1) == "_pi64":
+                return f"gidata.unsafe_offset({ioff[k]})"
+            if k == 0:
+                return "gx"
+            if k in foff:
+                return f"gdata.unsafe_offset({foff[k]})"
+            return {nconst + 1: "glp", nconst + 2: "ggrad"}[k]
+        ln = re.sub(r"\b(_p64|_pi64)\(tab, (\d+)\)", tab, _rewrite_loads(ln))
+        try:
+            ln = gpu_math.rewrite_calls(ln, prelude)
+        except gpu_math.NoDeviceFunction as e:
+            raise NotImplementedError(f"many-chain GPU: no device implementation of {e}")
+        if re.search(r"\b(tab|shp|unsafe_alloc|unsafe_free|external_call)\b", ln):
+            raise NotImplementedError(f"many-chain GPU: cannot run on the device: {ln.strip()[:80]}")
+        ln = ln.replace("DType.float64", gdt).replace("Float64", T)
+        out.append(re.sub(r"\b(NEG_INF|POS_INF|NAN)\b", r"G\1", ln))
+    fdata = np.concatenate(fparts) if fparts else np.zeros(0)
+    idata = np.concatenate(iparts) if iparts else np.zeros(0, np.int32)
+    return out, arena, fdata, idata
+
+
+def build_chain_library(fgraph, name, dim, dtype="float64"):
+    """Compile the many-chain HMC library for a flat logp-and-gradient graph.
+
+    Returns ``(so_path, info)`` with the constants (``fdata`` in the device precision, ``idata``
+    int32) that ``<name>_mc_init`` takes.
+    """
+    from . import fusion_rewrites
+    fgraph = fusion_rewrites.prepare(fgraph)
+    cg = nd.Codegen(fgraph, name, nd.W)
+    cg.narrow_steps = False              # _device_body drops W-wide loops and keeps the scalar tails
+    T = {"float32": "Float32", "float64": "Float64"}[dtype]
+    lines, arena, fdata, idata = _device_body(cg, cg.generate(), dim, T, f"DType.{dtype}")
+    ws = 3 * dim + 1 + arena
+    src = (_TEMPLATE.replace("__MATH__", gpu_math.source(dtype)).replace("__BODY__", "\n".join(lines))
+           .replace("__NAME__", name).replace("__D__", str(dim)).replace("__WS__", str(ws))
+           .replace("__NF__", str(max(fdata.size, 1))).replace("__NI__", str(max(idata.size, 1)))
+           .replace("__BLOCK__", "64").replace("GDT", f"DType.{dtype}"))
+    digest = hashlib.sha256(src.encode()).hexdigest()[:12]
+    nd.CACHE.mkdir(parents=True, exist_ok=True)
+    so = nd.CACHE / f"lib{name}_mc_{digest}.dylib"
+    srcf = nd.CACHE / f"{name}_mc_{digest}.mojo"
+    if not so.exists():
+        srcf.write_text(src)
+        mojo = find_mojo()
+        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(so)],
+                           capture_output=True, text=True, env=mojo_env(mojo))
+        if r.returncode != 0 or not so.exists():
+            raise RuntimeError(f"mojo build failed for {srcf}:\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}")
+    return so, dict(dim=dim, work=ws, fdata=fdata.astype(dtype), idata=idata, dtype=dtype, src_path=srcf)
+
+
+def compile_model_chains(model, name, dtype=None):
+    """Compile a PyMC model for many-chain HMC on the GPU; returns a ``ChainModel``.
+
+    ``dtype`` is the device precision (default: float32 on macOS, where the GPU has no float64,
+    float64 elsewhere).
+    """
+    import pytensor
+    from pytensor.compile.mode import Mode
+
+    from .ndlinker import QUERY, _Capture, flat_logp_grad
+    dtype = dtype or ("float32" if sys.platform == "darwin" else "float64")
+    q, lp, g, dim = flat_logp_grad(model)
+    _Capture.sink.clear()
+    pytensor.function([q], [lp, g], mode=Mode(_Capture(), QUERY))
+    so, info = build_chain_library(_Capture.sink[-1], name, dim, dtype)
+    return ChainModel(so, name, info)
+
+
+class ChainModel:
+    """A many-chain library loaded for use: ``start(q)``, ``step(...)``, ``positions()``."""
+
+    def __init__(self, so, name, info):
+        self.dim, self.work, self.dtype = info["dim"], info["work"], np.dtype(info["dtype"])
+        self._fdata = np.ascontiguousarray(info["fdata"] if info["fdata"].size else np.zeros(1, self.dtype))
+        self._idata = np.ascontiguousarray(info["idata"] if info["idata"].size else np.zeros(1, np.int32))
+        L = self._lib = ctypes.CDLL(str(so))
+        real = ctypes.c_float if self.dtype == np.float32 else ctypes.c_double
+        f = lambda s: getattr(L, f"{name}_mc_{s}")  # noqa: E731
+        self._init, self._set, self._step, self._get, self._free = (f(s) for s in ("init", "set_state", "step", "get", "free"))
+        self._init.restype = ctypes.c_void_p
+        self._init.argtypes = [ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p]
+        self._set.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        self._step.argtypes = [ctypes.c_void_p, real, ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+        self._get.argtypes = [ctypes.c_void_p, ctypes.c_int32, ctypes.c_void_p]
+        self._free.argtypes = [ctypes.c_void_p]
+        self._h, self.chains = None, 0
+
+    def start(self, q):
+        """Put one chain at each row of ``q`` (chains x dim)."""
+        q = np.ascontiguousarray(q, self.dtype)
+        if q.ndim != 2 or q.shape[1] != self.dim:
+            raise ValueError(f"expected (chains, {self.dim}) positions, got {q.shape}")
+        if self._h is None or q.shape[0] != self.chains:
+            self.close()
+            self.chains = q.shape[0]
+            self._h = self._init(self.chains, self._fdata.ctypes.data, self._idata.ctypes.data)
+            if not self._h:
+                raise RuntimeError("no GPU context")
+        if self._set(self._h, q.ctypes.data):
+            raise RuntimeError("GPU launch failed")
+
+    def step(self, eps, n_leapfrog, iteration, seed, inv_mass):
+        m = np.ascontiguousarray(inv_mass, self.dtype)
+        if self._step(self._h, float(eps), int(n_leapfrog), int(iteration), int(seed) & 0xFFFFFFFF, m.ctypes.data):
+            raise RuntimeError("GPU launch failed")
+
+    def _read(self, which, shape, out=None):
+        out = np.empty(shape, self.dtype) if out is None else out
+        if self._get(self._h, which, out.ctypes.data):
+            raise RuntimeError("GPU copy failed")
+        return out
+
+    def positions(self, out=None):
+        return self._read(0, (self.chains, self.dim), out)
+
+    def accept(self):
+        return self._read(1, (self.chains,))
+
+    def logp(self):
+        """logp at each chain's position (not finite where the model rejects the point)."""
+        return self._read(2, (self.chains,))
+
+    def logp_grad(self, q):
+        """logp and gradient at every row of ``q``, evaluated on the device."""
+        self.start(q)
+        w = self._read(3, (self.chains, self.work))
+        return self.logp(), w[:, 2 * self.dim:3 * self.dim].copy()
+
+    def close(self):
+        if self._h:
+            self._free(self._h)
+            self._h = None
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+def sample_chains(model, chains=1024, tune=300, draws=200, *, seed=1, dtype=None, target_accept=0.8,
+                  path_length=1.5, max_leapfrog=64, name=None, start=None, return_inferencedata=False):
+    """Sample a PyMC model with many HMC chains on the GPU.
+
+    Returns ``(draws, info)``: ``draws`` is a (chains, draws, dim) float64 array in the
+    unconstrained space, in the order of ``model.value_vars``; ``info`` has the adapted step size,
+    the inverse mass matrix, timings and the mean acceptance. ``path_length`` is the trajectory
+    length in units of the adapted scale of each parameter.
+
+    With ``return_inferencedata=True`` the first element is an ArviZ DataTree laid out like
+    ``sample``'s instead (constrained values, deterministics). That conversion evaluates the
+    model once per draw on the CPU, which for a million draws takes longer than the sampling.
+    """
+    from .sample import _needs_freeze, _symbol, initial_point, raw_to_datatree
+    source = model
+    if _needs_freeze(model):
+        from pymc.model.transform.optimization import freeze_dims_and_data
+        model = freeze_dims_and_data(model)
+    cm = compile_model_chains(model, name or f"{_symbol(model)}_mc", dtype)
+    dt, D = cm.dtype, cm.dim
+    rng = np.random.default_rng(seed)
+    x0 = initial_point(model) if start is None else np.asarray(start, np.float64)
+    q = (x0 + rng.uniform(-1, 1, size=(chains, D))).astype(dt)
+    try:
+        cm.start(q)
+        lp = cm.logp()
+        bad = ~np.isfinite(lp)
+        for _ in range(20):                       # redraw starting points the model rejects
+            if not bad.any():
+                break
+            q[bad] = (x0 + rng.uniform(-1, 1, size=(int(bad.sum()), D))).astype(dt)
+            cm.start(q)
+            bad = ~np.isfinite(cm.logp())
+        if bad.any():
+            raise RuntimeError(f"{int(bad.sum())} of {chains} chains have no valid starting point")
+        inv_mass = np.ones(D, dt)
+        log_eps, it = np.log(0.05), 0
+        n_leap = lambda: int(np.clip(round(path_length / np.exp(log_eps)), 1, max_leapfrog))  # noqa: E731
+        mass_updates = {int(tune * f) for f in (0.3, 0.5, 0.7)}
+        t0 = time.perf_counter()
+        since = 0
+        for w in range(tune):
+            cm.step(np.exp(log_eps), n_leap(), it, seed, inv_mass)
+            it += 1
+            # step size: stochastic approximation toward the target mean acceptance, restarted
+            # whenever the mass matrix changes (the right step size changes with it)
+            log_eps += (float(cm.accept().mean()) - target_accept) * 2.0 / (since + 10) ** 0.6
+            since += 1
+            if w in mass_updates:
+                # diagonal mass matrix from the spread of the chains themselves
+                inv_mass = np.maximum(cm.positions().astype(np.float64).var(axis=0), 1e-10).astype(dt)
+                since = 0
+        warm_s = time.perf_counter() - t0
+        eps, L = float(np.exp(log_eps)), n_leap()
+        out = np.empty((draws, chains, D), dt)
+        acc = 0.0
+        t0 = time.perf_counter()
+        for d in range(draws):
+            cm.step(eps, L, it, seed, inv_mass)
+            it += 1
+            cm.positions(out[d])
+            acc += float(cm.accept().mean()) if d % 10 == 0 else 0.0
+        draw_s = time.perf_counter() - t0
+        U = np.ascontiguousarray(out.transpose(1, 0, 2), np.float64)
+        info = dict(chains=chains, tune=tune, draws=draws, dim=D, dtype=str(dt), step_size=eps, n_leapfrog=L,
+                    mean_accept=acc / max(len(range(0, draws, 10)), 1), warmup_seconds=warm_s,
+                    sampling_seconds=draw_s, inv_mass=inv_mass.astype(np.float64).tolist())
+        if not return_inferencedata:
+            return U, info
+        raw = dict(dim=D, sample_seconds=draw_s,
+                   chains=[dict(draws=U[c], n_draws=draws, diverging=[False] * draws, n_steps=[L] * draws)
+                           for c in range(chains)])
+        tree = raw_to_datatree(model, raw, source_model=source, tuning_steps=tune)
+        tree.attrs["sampler"] = "many-chain HMC on the GPU (pytensor_mojo.gpu_chains)"
+        tree.attrs["device"] = f"gpu ({dt})"
+        return tree, info
+    finally:
+        cm.close()

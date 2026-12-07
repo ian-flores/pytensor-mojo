@@ -6,13 +6,26 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Added
 
+- GPU sampling, both paths generated from the PyMC model (#56, #61). Experimental.
+  `sample(model, device="gpu")` (`pytensor_mojo/gpucodegen.py`) moves a model's long data loops
+  to the GPU: sums, group lookups `a[idx]` and `A[i, j]` with their scatter-add gradients,
+  arrays stored per row (kept on the device between loops, copied back only when host code
+  reads them) and parameters read per row. `gpu_chains.sample_chains(model)`
+  (`pytensor_mojo/gpu_chains.py`) turns the whole logp-and-gradient function into a device
+  function and runs HMC with one GPU thread per chain. `pytensor_mojo/gpu_math.py` holds the
+  34 scalar functions kernels may call, in float32 and float64; `gpu/math_survey.py` checks
+  each on the GPU against SciPy (NVIDIA float64 lacks `sin`, `cos`, `asin`, `acos` in
+  `std.math` and has an inaccurate `tanh` and `log2`; the device versions do not). On an
+  NVIDIA L4 with a million rows and 10,000 draws per chain, float32 is 6x to 20x faster than
+  four CPU threads on eight regression and group-effect models; 4,096 chains of eight schools
+  give 819,200 draws in 0.03 s after 0.04 s of warmup. Results and limits:
+  `docs/benchmarks.md`, `docs/gpu.md`, `bench/gcp/gpu-l4/`.
 - Launch benchmarks (`bench/launch_bench.py`, models in `bench/launch_models.py`): whole fits
   with compile time included, first run and later runs, against nutpie and PyMC; and three
   large models (Poisson and varying-intercept regressions with a million rows, a 50-region
   media mix model) with 10,000 draws, effective sample size, R-hat, Monte Carlo error and a
   check that the samplers agree. Results for an Apple M1 Pro and a Linux x86-64 server in
   `docs/benchmarks.md`.
-
 - Owen's T and the Gauss hypergeometric function (#21): `Owens_t` and `Hyp2F1`
   (`pytensor_mojo/mojo_owens_hyp.py`, per-lane kernels), ports of SciPy's real-argument
   routines (Patefield-Tandy's T1-T6 as in Boost; Cephes `hyp2f1` with its transformations
@@ -347,7 +360,8 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   of stored arrays read SIMD chunks. `tanh` is vectorized (`stanh`, fdlibm's algorithm on
   the existing `expm1`; within 1e-15 relative of libm on the test points). One evaluation of
   the 50-region media mix model: 1.9 ms to 0.7 ms on an M1 Pro. The two million-row
-  regression kernels are unchanged, byte for byte.
+  regression kernels are unchanged, byte for byte. The GPU generators, which rewrite these
+  loops by pattern, keep the previous loop shape (`Codegen.narrow_steps = False`).
 
 - Faster compiles for large Scan bodies (#26). PyTensor rewrites every Scan inner graph with
   the compiling mode's rewrites; for `MOJO_ND` (and `compile_model_capi`) that pass now skips

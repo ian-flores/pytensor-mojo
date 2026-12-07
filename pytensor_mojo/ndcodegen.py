@@ -809,6 +809,7 @@ class Codegen:
         self.fg = fgraph
         self.name = name
         self.W = simd
+        self.narrow_steps = True     # False: every SIMD loop is a W-wide loop plus a scalar tail
         self.lines = []
         self.vals = {}
         self.nbuf = 0
@@ -1936,10 +1937,13 @@ class Codegen:
         """(width, step) of the loops over an axis of length ``n``: full SIMD width, then 4 and
         2 lanes, then single elements. For a static length only the loops that can run are
         emitted, so an axis shorter than the SIMD width (6 channels, say) is still vectorized."""
+        classic = [("W", "W"), ("1", "1")]
+        if not self.narrow_steps:        # the GPU generators rewrite loops of this shape by pattern
+            return classic
         try:
             m = int(n)
         except (TypeError, ValueError):
-            return [("W", "W"), ("1", "1")]
+            return classic
         steps = []
         if m >= self.W:
             steps.append(("W", "W"))
