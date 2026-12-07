@@ -29,7 +29,7 @@ them. Common ones and where they come from:
 | `OpFromGraph` | some PyMC helpers wrap a subgraph in one op | supported when everything inside it is |
 | `MinibatchIndexRV` | `pm.Minibatch` | out of scope |
 
-See [Supported distributions and ops](../reference/supported.md) for the full list. If a
+See [Will my model run?](../reference/supported.md) for the full list. If a
 missing operation blocks a model you care about, please open an issue with the model.
 
 ## Error messages
@@ -45,9 +45,9 @@ missing operation blocks a model you care about, please open an issue with the m
 | `mojo compiler not found` | the Mojo compiler is not in this Python environment | `pip install mojo-compiler`, or set `PYTENSOR_MOJO_COMPILER` |
 | `unable to find suitable c compiler for linking` | Mojo links each compiled model with the system C compiler and found none | macOS: `xcode-select --install`. Debian or Ubuntu: `sudo apt-get install gcc libc6-dev` |
 | `error: unable to locate module 'std'` in a `mojo build failed` message | the compiler is looking for its standard library in the wrong place, usually because of environment variables left over from another Mojo install | pip install (`mojo-compiler`): unset `MODULAR_MOJO_MAX_IMPORT_PATH` and the other `MODULAR_MOJO_MAX_*` variables, which override the paths the pip package sets. Conda or pixi install: activate the env, or unset `MODULAR_HOME` (pytensor-mojo then sets it), or set `MODULAR_HOME=<env>/share/max` |
-| `GPU architecture 'nvidia:sm_70' is not supported` | a Tesla V100: Mojo 1.2 cannot compile for it | use another NVIDIA GPU; see [which GPUs work](https://ian-flores.github.io/pytensor-mojo/gpu/#which-gpus-work) |
-| `NotImplementedError: MojoND GPU: no loop can run on the GPU: ...` from `sample(model, device="gpu")` | no loop in the model qualifies for the GPU; the message gives the reason for each loop (too short, needs a function with no device version, ...) | sample on the CPU (`device` left out), or see what a loop must do to move to the GPU on the [GPU page](https://ian-flores.github.io/pytensor-mojo/gpu/#large-data) |
-| `NotImplementedError: many-chain GPU: ...` from `gpu_chains.sample_chains` | the model needs a function with no device version, or code the many-chain generator cannot move | use `sample()` on the CPU; the functions available on the GPU are listed on the [GPU page](https://ian-flores.github.io/pytensor-mojo/gpu/#math-functions-on-the-gpu) |
+| `GPU architecture 'nvidia:sm_70' is not supported` | a Tesla V100: Mojo 1.2 cannot compile for it | use another NVIDIA GPU; see [which GPUs work](../gpu.md#which-gpus-work) |
+| `NotImplementedError: MojoND GPU: no loop can run on the GPU: ...` from `sample(model, device="gpu")` | no loop in the model qualifies for the GPU; the message gives the reason for each loop (too short, needs a function with no device version, ...) | sample on the CPU (`device` left out), or see what a loop must do to move to the GPU on the [GPU page](../gpu.md#large-data) |
+| `NotImplementedError: many-chain GPU: ...` from `gpu_chains.sample_chains` | the model needs a function with no device version, or code the many-chain generator cannot move | use `sample()` on the CPU; the functions available on the GPU are listed on the [GPU page](../gpu.md#math-functions-on-the-gpu) |
 | `x86_64-conda-linux-gnu-ld: ... undefined reference to 'dlopen@GLIBC_2.34'` (or `aarch64-...`, `dladdr`, `log2@GLIBC_2.29`) from `mojo build prog.mojo -o prog` on Linux | Mojo links with the first `gcc` on `PATH`, and in a conda environment that is conda's gcc, whose default sysroot has glibc 2.28, older than Mojo's runtime needs. Shared libraries, which pytensor-mojo builds, are not affected | in a checkout, `pixi install` (the environment pins a glibc 2.34 sysroot since #60). In another conda environment, `conda install "sysroot_linux-64>=2.34"` (`sysroot_linux-aarch64` on ARM64), or put the system compiler first: `PATH=/usr/bin:$PATH mojo build ...`. Setting `CC` has no effect |
 | `ValueError: ... status 1` | a parameter check failed (in the `MOJO_ND` mode only) | an input is outside the distribution's support |
 

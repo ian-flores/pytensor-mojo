@@ -3,55 +3,65 @@ template: home.html
 title: Home
 ---
 
-## What it is
+pytensor-mojo is a drop-in replacement for `pm.sample`. It compiles your
+[PyMC](https://www.pymc.io) model to native code with
+[Mojo](https://www.modular.com/mojo) and samples it with NUTS. Your model code does not
+change, and you get back the same kind of result.
 
-[PyMC](https://www.pymc.io) models are sampled with an algorithm called NUTS, which
-evaluates the model's log-probability and gradient tens of thousands of times per run.
-pytensor-mojo compiles that function to native code with [Mojo](https://www.modular.com/mojo)
-and samples it with the same NUTS implementation [nutpie](https://github.com/pymc-devs/nutpie)
-uses. You keep your PyMC model and change one function call:
+## Install
 
-```python
-from pytensor_mojo.sample import sample
-
-idata = sample(model, chains=4, tune=1000, draws=1000)   # instead of pm.sample(...)
+```bash
+pip install pytensor-mojo
 ```
 
-## How fast is it?
+This installs everything, PyMC and the Mojo compiler included. You need Python 3.12 or later
+on an Apple Silicon Mac or on Linux (x86-64 or ARM64), and a C compiler.
+[Full requirements](getting-started.md#what-your-machine-needs).
 
-<figure class="ds-figure" markdown>
---8<-- "fig-seconds.svg"
-<figcaption>Time to sample 4 chains of 1000 warmup + 1000 draws, compile time excluded. Median of 5 runs on an Apple M1 Pro. Lower is better.</figcaption>
-</figure>
+## Use
 
-- **Models with thousands of observations: 2x to 5.5x faster than nutpie** on this laptop,
-  1.6x to 7.9x on Linux servers.
-- **Small models: about the same as nutpie**, because the sampler's own work dominates.
-- Across 196 sampler calls from PyMC's example notebooks, the median is 2.1x faster than
-  nutpie and 23x faster than PyMC's own sampler.
+Call `sample` where you would call `pm.sample`:
 
-Details, and the cases where it is slower: [Benchmarks](benchmarks.md).
+```python
+import numpy as np
+import pymc as pm
+from pytensor_mojo.sample import sample
 
-## Does it give the same answers?
+y = np.random.default_rng(0).normal(3.0, 2.0, size=200)
 
-Yes, where it runs. The compiled function matches PyMC's to 10 significant digits on every
-model tested, and 184 of 199 sampler calls from PyMC's example notebooks reproduce PyMC's
-posterior. The other 15 are almost all models that no sampler converges on.
-[The evidence](benchmarks.md#does-it-give-the-same-answers-as-pymc).
+with pm.Model() as model:
+    mu = pm.Normal("mu", 0, 10)
+    sigma = pm.HalfNormal("sigma", 5)
+    pm.Normal("y", mu, sigma, observed=y)
+
+    idata = sample(draws=1000, tune=1000, chains=4, random_seed=1)   # was: pm.sample(...)
+```
+
+`idata` works with ArviZ and with `pm.sample_posterior_predictive`, as the result of
+`pm.sample` does. [Get started](getting-started.md) walks through a first model, and
+[Sampling a model](guide/sampling.md) covers the options and what to do with the result.
 
 ## Is it for you?
 
 | | |
 |---|---|
-| **Good fit** | Continuous PyMC models sampled with NUTS: GLMs, hierarchical models, mixtures, Gaussian processes, time series and simple ODEs, especially with a lot of data |
-| **Not supported** | Discrete parameters, samplers other than NUTS, variational inference, minibatching. [What's supported](reference/supported.md) |
-| **Where it runs** | Apple Silicon Macs, and Linux on x86-64 or ARM64. Experimental: an NVIDIA or Apple GPU, for models with 100,000 or more rows or for thousands of chains ([guide](gpu.md)) |
+| **Good fit** | Continuous PyMC models sampled with NUTS: GLMs, hierarchical models, mixtures, Gaussian processes, time series and simple ODEs. The more data the model has, the more you gain. |
+| **Little to gain** | Models with a handful of observations. They already sample in a fraction of a second. |
+| **Not supported** | Discrete parameters, samplers other than NUTS, variational inference, minibatching, Windows and Intel Macs. [Will my model run?](reference/supported.md) |
+
+If a model uses something pytensor-mojo cannot compile, `sample` says what it is and you can
+keep using `pm.sample` for that model.
+
+## How much faster?
+
+On models with thousands of observations, sampling takes 2 to 5 times less time than with
+[nutpie](https://github.com/pymc-devs/nutpie), the fastest sampler PyMC ships with. Small
+models take about the same time. The posteriors agree with PyMC's.
+[Benchmarks](benchmarks.md) has the numbers.
 
 ## Status
 
-An experimental research prototype by a single maintainer, not part of PyMC, with no stable
-API. It is tested on an Apple M1 Pro laptop and on Linux x86-64 and ARM64 servers; most
-numbers on this site come from the laptop. Sampling on a GPU is new
-and experimental ([what works](gpu.md)).
-
-Next: [get started](getting-started.md), or read the [benchmarks](benchmarks.md).
+An experimental project by a single maintainer. It is not part of PyMC, and its API may
+change between releases. Check a new model against `pm.sample` once
+([how](getting-started.md#check-it-against-pymc)) before you rely on it. Please report
+problems on [GitHub](https://github.com/ian-flores/pytensor-mojo/issues).

@@ -56,7 +56,7 @@ speed was 0.91x nutpie's (range 0.21x to 2.51x). That run predates two code-gene
 speedups that were measured on individual models since, so it understates the current speed.
 A full re-timing on an otherwise idle machine is planned.
 
-Details: [Sampling performance](benchmarks.md), [posteriordb](benchmarks/posteriordb.md#speed).
+Details: [Sampling performance](benchmarks-full.md), [posteriordb](benchmarks/posteriordb.md#speed).
 
 ## How much of real-world PyMC does it cover?
 

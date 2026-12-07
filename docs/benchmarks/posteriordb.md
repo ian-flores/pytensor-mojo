@@ -36,7 +36,7 @@ For each posterior, `bench/posteriordb/sweep.py`:
 Timing is sampling only, the median of 3 runs per sampler. For Mojo it is the `mojo-nuts`
 sampling time; for nutpie it is `nutpie.sample(..., return_raw_trace=True)`. The kernel column
 is the logp + gradient time per evaluation: the Mojo library is timed from Rust, and the
-PyTensor numba function from Python, as in [Sampling performance](../benchmarks.md).
+PyTensor numba function from Python, as in [Sampling performance](../benchmarks-full.md).
 Hardware and software are the same as on that page.
 </div>
 
@@ -98,8 +98,15 @@ codegen still failed or gave wrong answers:
 
 ## Result
 
-**28 posteriors: 23 compile, 23 match PyMC (22 at rtol 1e-10, `gp_pois_regr` at its
-documented 1e-6), and 21 match the reference posterior.** The two that do not match are sampling problems, not codegen problems:
+**Now: all 28 posteriors compile and match PyMC, and 25 match the reference posterior** (the
+table above). The three that do not are `eight_schools_centered` and `low_dim_gauss_mix`,
+described below, and `one_comp_mm_elim_abs`, an ODE model integrated with a simpler scheme
+than Stan's, which nutpie misses by as much.
+
+The rest of this section and the speed section describe the first sweep (26 Nov 2026), when
+`Scan` was not yet supported: 23 of the 28 compiled, 23 matched PyMC (22 at rtol 1e-10,
+`gp_pois_regr` at its documented 1e-6), and 21 matched the reference posterior. The two that
+did not match are sampling problems, not codegen problems:
 
 - `eight_schools_centered` is the funnel. Mojo had R-hat 1.06 and 26 divergences; nutpie
   had R-hat 1.03 and 36 divergences with the same seed (1.13 in an earlier run of the sweep).
@@ -133,5 +140,5 @@ The exact GPs (N = 11) have kernels of 6.9 us (`gp_regr`, numba 8.9 us) and 1.9 
 takes 0.065 s against 0.047 s (0.73x). Both are single timing runs, so read them as a
 survey.
 
-The data-bound regressions in [Sampling performance](../benchmarks.md) are fused and gain
+The data-bound regressions in [Sampling performance](../benchmarks-full.md) are fused and gain
 2-5x. Extending the fusion planner to these graph shapes is the next speed item.

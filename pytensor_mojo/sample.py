@@ -384,6 +384,13 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
     del progressbar                               # accepted; mojo-nuts has no progress bar
     base_seed = _resolve_seed(random_seed, seed)
 
+    discrete = [v.name for v in model.free_RVs if v.dtype.startswith(("int", "uint", "bool"))]
+    if discrete:
+        raise NotImplementedError(
+            f"discrete parameters are not supported: {', '.join(discrete)}. NUTS needs "
+            "continuous parameters; marginalize them out of the model, or use pm.sample, "
+            "which assigns them another step method")
+
     # pm.Data and mutable dims are shared variables, which the generated kernel cannot take
     # as inputs: sample a frozen copy (same names), and read data/coords from the original.
     cmodel = model
