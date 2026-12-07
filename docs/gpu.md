@@ -13,7 +13,7 @@ the GPU code from the PyMC model; neither needs hand-written kernels.
 
 NVIDIA GPUs run both in 64-bit or 32-bit floating point. Apple GPUs have no 64-bit floating
 point, so on a Mac both run in 32-bit. Measurements are on the
-[Benchmarks page](benchmarks.md#gpus).
+[full benchmark results](benchmarks-full.md#gpus).
 
 ## Large data
 

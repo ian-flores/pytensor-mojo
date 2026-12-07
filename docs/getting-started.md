@@ -1,7 +1,7 @@
-# Getting started
+# Get started
 
-This page takes you from nothing installed to a sampled PyMC model, checked against PyMC,
-in about five minutes.
+This page takes you from nothing installed to a sampled PyMC model, checked against PyMC.
+It takes about five minutes.
 
 ## Install
 
@@ -37,9 +37,8 @@ uv run --with pytensor-mojo my_script.py
 The C compiler is the only thing `pip` cannot install for you. If it is missing, the first
 call to `sample` stops with a message that names the command above.
 
-Compiled models are cached in `~/Library/Caches/pytensor-mojo` on macOS and
-`~/.cache/pytensor-mojo` on Linux. To sample on an NVIDIA GPU, install the extra:
-`pip install "pytensor-mojo[gpu]"`.
+To sample on an NVIDIA GPU, install the extra: `pip install "pytensor-mojo[gpu]"`
+([GPU guide](gpu.md)).
 
 ### In a pixi or conda environment
 
@@ -94,8 +93,9 @@ with pm.Model() as model:
 idata = sample(model, chains=4, tune=1000, draws=1000, random_seed=1)
 ```
 
-The first call takes a couple of seconds longer than later ones: the model is turned into
-Mojo code and compiled, and the result is cached for the next run.
+The first call takes a few seconds longer than later ones: the model is turned into Mojo
+code and compiled. The compiled model is cached, so the next run of the same model starts
+sampling in under a second.
 
 `idata` is the same kind of object `pm.sample` returns (an ArviZ `DataTree`), so the usual
 tools work on it:
@@ -106,35 +106,8 @@ print(azs.summary(idata))                     # means, sds, R-hat, ESS
 print(idata.attrs["sampling_time"], "s")      # sampling time, compile excluded
 ```
 
-`idata["sample_stats"]` has the per-draw statistics `pm.sample` reports (`diverging`,
-`energy`, `lp`, `step_size`, `tree_depth`, ...), so `azs.bfmi(idata)` and ArviZ's energy
-plot work.
-
-## Switch an existing `pm.sample` call
-
-`sample` takes `pm.sample`'s arguments, so an existing call keeps working when you change
-the function and nothing else:
-
-```python
-from pytensor_mojo.sample import sample
-
-with model:
-    # was: idata = pm.sample(draws=1000, tune=1000, chains=4, random_seed=1, ...)
-    idata = sample(draws=1000, tune=1000, chains=4, random_seed=1,
-                   target_accept=0.9, var_names=["a", "b"],
-                   initvals={"a": 1.0}, idata_kwargs={"log_likelihood": True})
-```
-
-The result is laid out like `pm.sample`'s, and the same convergence warnings are logged.
-What is different:
-
-- There is no `pm.sample(nuts_sampler="mojo")`: PyMC has no way to add a sampler by name.
-- Without a seed the result is reproducible (seed 1). Pass `random_seed=None` for a fresh
-  seed each run.
-- `initvals` must be one dict for all chains.
-- There is no progress bar, and warmup draws are not returned.
-
-Every argument is in the [Python API](reference/api.md).
+If the chains did not converge, `sample` logs the same warnings `pm.sample` does
+(divergences, high R-hat, low effective sample size).
 
 ## Check it against PyMC
 
@@ -147,35 +120,15 @@ ref = pm.sample(model=model, chains=4, tune=1000, draws=1000, random_seed=1,
 print(azs.summary(ref))
 ```
 
-`nuts_sampler="pymc"` asks for PyMC's own sampler; without it, PyMC uses nutpie when nutpie
-is installed, as it is here.
+`nuts_sampler="pymc"` asks for PyMC's own sampler. Without it, PyMC uses nutpie when nutpie
+is installed.
 
 The posterior means should agree within their Monte Carlo error (the `mcse_mean` column),
 and R-hat should be close to 1.00 for both.
 
-## If something goes wrong
+## Next
 
-**The model does not compile.** `sample` raises `NotImplementedError` naming the first
-operation it cannot compile, for example `MojoND: unsupported op Eigh`. Check
-[What's supported](reference/supported.md), and keep using `pm.sample` for that model:
-nothing in your model needs to change.
-
-**Divergences or high R-hat.** pytensor-mojo uses the same NUTS as nutpie, so the usual
-remedies apply: a non-centered parameterization, a higher `target_accept`, more `tune`
-steps, or `mass_matrix="low_rank"` for strongly correlated posteriors. The default mass-matrix
-estimate falls back to the draw-based one by itself when it breaks down (flat exponential
-tails, #29); `mass_matrix="draw"` uses the draw-based estimate from the start.
-
-**`mojo-nuts not found`.** The sampler comes inside the wheel: reinstall with
-`pip install --force-reinstall pytensor-mojo`. In a source checkout, run
-`pixi run build-sampler`.
-
-**`mojo compiler not found`.** Run `pip install mojo-compiler` in the same Python
-environment.
-
-**`unable to find suitable c compiler`.** Install a C compiler: `xcode-select --install` on
-macOS, `sudo apt-get install gcc libc6-dev` on Debian or Ubuntu.
-
-**Results differ from SciPy by about 1e-9, but not from PyMC.** PyTensor stores Python
-floats such as the `5.0` in `pm.Normal("mu", 0, 5.0)` as float32. Write `np.float64(5.0)`
-when you need exact constants.
+- [Sampling a model](guide/sampling.md): switching existing `pm.sample` calls, the options,
+  predictions, model comparison and saving results.
+- [Will my model run?](reference/supported.md): what compiles and what does not.
+- [Troubleshooting](guide/troubleshooting.md): error messages and sampling problems.

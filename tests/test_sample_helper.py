@@ -242,3 +242,16 @@ def test_guard_is_silent_on_a_normal_model_and_validated():
     for bad in (0.5, "x"):
         with pytest.raises(ValueError):
             sample(m, chains=1, tune=10, draws=10, mass_matrix_guard=bad)
+
+
+def test_discrete_parameters_are_refused_by_name():
+    """A model with an unobserved discrete variable gets a message naming it, not a type error
+    from deep inside the compile."""
+    import pymc as pm
+    with pm.Model() as model:
+        z = pm.Bernoulli("z", 0.5)
+        pm.Normal("x", 0, 1)
+        pm.Normal("obs", z, 1, observed=1.0)
+    with pytest.raises(NotImplementedError, match=r"discrete parameters are not supported: z\b"):
+        sample(model, draws=10, tune=10)
+
