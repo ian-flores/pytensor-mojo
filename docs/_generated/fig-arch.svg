@@ -19,8 +19,9 @@
 <line x1="419.0" y1="97.0" x2="435.5" y2="97.0" stroke="#2b1f12" stroke-width="1.2"/>
 <path d="M434.5,93.0 L441.5,97.0 L434.5,101.0 Z" fill="#2b1f12"/>
 <rect x="441.5" y="60" width="118" height="74" fill="#f4ecdc" stroke="#2b1f12" stroke-width="1.1"/>
-<text x="500.5" y="84" font-size="12.5" fill="#2b1f12" text-anchor="middle" font-weight="700">lib<m>.dylib</text>
-<text x="500.5" y="104" font-size="10.5" fill="#2b1f12" text-anchor="middle">mojo build</text>
+<text x="500.5" y="84" font-size="12.5" fill="#2b1f12" text-anchor="middle" font-weight="700">model library</text>
+<text x="500.5" y="104" font-size="10.5" fill="#2b1f12" text-anchor="middle">mojo build,</text>
+<text x="500.5" y="118" font-size="10.5" fill="#2b1f12" text-anchor="middle">.dylib / .so</text>
 <line x1="559.5" y1="97.0" x2="576.0" y2="97.0" stroke="#2b1f12" stroke-width="1.2"/>
 <path d="M575.0,93.0 L582.0,97.0 L575.0,101.0 Z" fill="#2b1f12"/>
 <rect x="582.0" y="60" width="118" height="74" fill="#f4ecdc" stroke="#2b1f12" stroke-width="1.1"/>

@@ -92,6 +92,73 @@ def summarize(post):
     return rows
 
 
+# Comparing two samplers' posterior means (issue #77). z = (mean_a - mean_b) / hypot(mcse_a, mcse_b)
+# is close to N(0, 1) when both sample the same posterior (measured on an M1 over 40 seeds for
+# gp_marginal, mvn_lkj, eight schools and hlr: pooled sd 1.0). A fixed seed does not fix the draws across machines: a different CPU or
+# libm takes a different floating-point path, so every platform and Python in CI is in effect
+# a fresh seed. The limit is therefore Bonferroni-corrected for the number of coordinates, and
+# a miss is retried once with a new seed for both samplers; the check fails only if both runs
+# miss. False failures per check: MEAN_ALPHA ** 2 = 1e-8 if z ~ N(0, 1); about 5e-6 (3e-5 for
+# 202 coordinates) if every MCSE were 20% too small, the worst ratio seen on one coordinate.
+# A bias of 7 combined MCSE in one coordinate still fails both runs 95-99% of the time.
+MEAN_ALPHA = 1e-4
+RETRY_SEED_OFFSET = 1000
+
+
+def mean_z_limit(n, alpha=MEAN_ALPHA):
+    """|z| limit for n coordinates so that P(any |z| > limit) = alpha when every z ~ N(0, 1)."""
+    from scipy.stats import norm
+    return float(norm.isf(alpha / (2 * n)))
+
+
+def posterior_disagreements(sm, sn, alpha=MEAN_ALPHA, sd_rtol=0.2):
+    """Coordinates where summaries ``sm`` and ``sn`` (from ``summarize``) disagree: mean beyond
+    ``mean_z_limit(len(sm), alpha)`` combined MCSE, or sd off by more than ``sd_rtol``."""
+    lim = mean_z_limit(len(sm), alpha)
+    bad = []
+    for k in sm:
+        a, b = sm[k], sn[k]
+        z = (a["mean"] - b["mean"]) / np.hypot(a["mcse"], b["mcse"])
+        if not abs(z) < lim:
+            bad.append(f"{k}: mean {a['mean']:.5g} vs {b['mean']:.5g}, z {z:+.2f} (limit {lim:.2f})")
+        if not abs(a["sd"] - b["sd"]) < sd_rtol * b["sd"]:
+            bad.append(f"{k}: sd {a['sd']:.5g} vs {b['sd']:.5g} (more than {sd_rtol:.0%} apart)")
+    return bad
+
+
+def cpu_name():
+    """The processor's model name, for failure messages (runs differ between CPUs)."""
+    import platform
+    import sys
+    try:
+        if sys.platform == "darwin":
+            return subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, check=False,
+                                  text=True).stdout.strip() or platform.machine()
+        for line in pathlib.Path("/proc/cpuinfo").read_text().splitlines():
+            if line.lower().startswith(("model name", "cpu model")):
+                return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or platform.machine()
+
+
+def assert_posteriors_agree(run, seed, alpha=MEAN_ALPHA, sd_rtol=0.2, label=""):
+    """``run(seed) -> (sm, sn)`` samples both samplers and summarizes them. Passes if the run
+    with ``seed`` agrees; otherwise reruns with ``seed + RETRY_SEED_OFFSET`` and fails only if
+    that run disagrees too. Returns the agreeing ``(sm, sn)``."""
+    misses = []
+    for s in (seed, seed + RETRY_SEED_OFFSET):
+        sm, sn = run(s)
+        bad = posterior_disagreements(sm, sn, alpha, sd_rtol)
+        if not bad:
+            if misses:
+                print(f"{label}: seed {seed} missed, seed {s} agreed:", *misses[0][1], sep="\n  ")
+            return sm, sn
+        misses.append((s, bad))
+    msg = "\n".join(f"seed {s}:\n  " + "\n  ".join(b) for s, b in misses)
+    raise AssertionError(f"{label}: posteriors disagree in two independent runs on {cpu_name()}\n{msg}")
+
+
 def es8_from_nutpie(post):
     mu, tau, tt = post["mu"], post["tau"], post["theta_tilde"]
     return {"mu": mu, "tau": tau, "theta": mu[..., None] + tau[..., None] * tt}

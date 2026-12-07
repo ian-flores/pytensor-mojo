@@ -140,6 +140,11 @@ sampler call it:
 Each notebook is then run again without interception (the *plain run*), which gives its
 baseline wall time and tells an upstream break from a harness problem.
 
+The harness needs the `gallery` pixi environment (`pixi run -e gallery ...`), which solves
+only on macOS on Apple Silicon: some of the notebooks' pinned packages, such as
+`ripser==0.6.15`, have no Linux ARM64 build. The census and the correctness run have
+therefore only been done on a Mac; the backend itself runs on Linux.
+
 A notebook that does not finish gets a failure class:
 
 - **X-upstream**: the plain run fails as well, with an API or version error, or the notebook

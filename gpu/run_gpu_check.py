@@ -10,6 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "mojo_src")]
 import eight_schools as es  # noqa: E402
 from pytensor_mojo.eight_schools_ref import J, SIGMA, Y  # noqa: E402
+from pytensor_mojo._paths import lib_name  # noqa: E402
 
 D = J + 2
 SRC = ROOT / "gpu" / "eight_schools_gpu.mojo"
@@ -37,7 +38,7 @@ class GpuBatch:
     def __init__(self, n, dtype="float32"):
         import ctypes
         src = kernel_source(dtype, CAPI_SRC)
-        lib = pathlib.Path(tempfile.gettempdir()) / f"libpytensor_mojo_es8gpu_{dtype}.so"
+        lib = pathlib.Path(tempfile.gettempdir()) / lib_name(f"pytensor_mojo_es8gpu_{dtype}")
         if not lib.exists() or lib.stat().st_mtime < CAPI_SRC.stat().st_mtime:
             r = subprocess.run(["mojo", "build", str(src), "--emit", "shared-lib", "-o", str(lib)],
                                capture_output=True, text=True)

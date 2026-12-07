@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 from nuts_bench.runners import (BIN, CAPI, compile_nutpie, es8_constrained, es8_from_nutpie,  # noqa: E402
                                 nutpie_posterior, run_mojo, run_nutpie, summarize)
 from pytensor_mojo import eight_schools_ref as es8ref, hlr_ref  # noqa: E402
+from pytensor_mojo._paths import lib_name  # noqa: E402
 import subprocess  # noqa: E402
 
 
@@ -66,11 +67,11 @@ def one(rows, label, seconds, grad_evals, summ, div):
 
 def bench_model(name, reps, chains_list):
     if name == "es8":
-        model = es8ref.build_model(); lib, sym, data = CAPI / "libes8.dylib", "es8", None
+        model = es8ref.build_model(); lib, sym, data = CAPI / lib_name("es8"), "es8", None
         conv_m, conv_n = es8_constrained, es8_from_nutpie
     else:
         d = hlr_ref.make_data(); model = hlr_ref.build_model(d)
-        lib, sym, data = CAPI / "libhlr.dylib", "hlr", hlr_ref.pack(d)
+        lib, sym, data = CAPI / lib_name("hlr"), "hlr", hlr_ref.pack(d)
         conv_m = lambda u: hlr_constrained(u, d["G"], d["K"])  # noqa: E731
         conv_n = hlr_from_nutpie
     from pytensor_mojo.ndlinker import compile_model_capi

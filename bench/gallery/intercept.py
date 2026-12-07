@@ -228,8 +228,9 @@ def _symbol(call_id=None):
 
 
 def _libs(sym):
+    from pytensor_mojo._paths import lib_name
     from pytensor_mojo.ndcodegen import CACHE
-    return set(CACHE.glob(f"lib{sym}_*.dylib")) | set(CACHE.glob(f"lib{sym}_*.so"))
+    return set(CACHE.glob(lib_name(f"{sym}_*")))
 
 
 def codegen_reason(e) -> str:

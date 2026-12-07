@@ -1,6 +1,6 @@
 //! nuts-rs driver for Mojo models exported through a small C ABI.
 //!
-//! A model library `lib<name>.dylib` exports:
+//! A model library (`lib<name>.dylib` on macOS, `lib<name>.so` on Linux) exports:
 //!   int32_t <name>_dim(const double* data)
 //!   int32_t <name>_logp_grad(const double* data, const double* x, double* grad, double* logp)
 //! `logp_grad` returns 0 on success and nonzero if the point is invalid (recoverable).

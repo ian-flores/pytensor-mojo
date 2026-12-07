@@ -106,3 +106,29 @@ def test_atomic_write_text_leaves_only_the_target(tmp_path):
     _paths.atomic_write_text(target, "b")
     assert target.read_text() == "b"
     assert [p.name for p in tmp_path.iterdir()] == ["model.mojo"]
+
+
+def test_library_names_follow_the_platform():
+    """Compiled model libraries are lib<name>.dylib on macOS and lib<name>.so on Linux, and
+    every code generator names its library through the one helper."""
+    expected = ".dylib" if sys.platform == "darwin" else ".so"
+    assert _paths.LIB_SUFFIX == expected
+    assert _paths.lib_name("m_abc123") == f"libm_abc123{expected}"
+    for mod in ("ndcodegen.py", "gpucodegen.py", "gpu_chains.py", "hlr_ref.py"):
+        src = (ROOT / "pytensor_mojo" / mod).read_text()
+        assert ".dylib" not in src and "lib_name(" in src, mod
+
+
+def test_cache_key_depends_on_the_host_cpu(monkeypatch):
+    """Mojo compiles for the host CPU, so a library built on one machine must not be loaded
+    on another: the cache key hashes the source together with a tag for the processor."""
+    tag = _paths.host_tag()
+    assert len(tag) == 8 and tag == _paths.host_tag()
+    here = _paths.source_digest("fn f() {}")
+    assert here == _paths.source_digest("fn f() {}") and len(here) == 12
+    assert here != _paths.source_digest("fn g() {}")
+    assert len(_paths.source_digest("fn f() {}", 16)) == 16
+    monkeypatch.setattr(_paths, "host_tag", lambda: "another0")
+    assert _paths.source_digest("fn f() {}") != here
+    for mod in ("ndcodegen.py", "gpucodegen.py", "gpu_chains.py", "linker.py"):
+        assert "source_digest(" in (ROOT / "pytensor_mojo" / mod).read_text(), mod
