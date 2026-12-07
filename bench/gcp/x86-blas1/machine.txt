@@ -1,0 +1,7 @@
+CPU(s):                                  16
+Model name:                              INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz
+Thread(s) per core:                      2
+Core(s) per socket:                      8
+commit 284c6e5564a2cddb40f40a4ff3cc7c2fbe178675
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 (bench/gcp/x86: unset, the conda-forge default, MKL 2026.1.0)
+nutpie_chain_scaling.jsonl: nutpie alone, 1/2/4/8 chains, wall and CPU seconds, label default or blas1

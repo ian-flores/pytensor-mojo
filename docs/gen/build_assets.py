@@ -464,8 +464,11 @@ def speed_table(models):
     return "\n".join(lines) + "\n"
 
 
+# The x86-64 server appears twice: nutpie's model function calls BLAS (MKL from conda-forge
+# there), and by default MKL starts its own threads inside each chain (issue #90).
 MACHINES = (("Apple M1 Pro (macOS, 10 cores)", None),
-            ("Intel Xeon 8581C (Linux x86-64, 16 cores)", BENCH / "gcp" / "x86"),
+            ("Intel Xeon 8581C (Linux x86-64, 16 cores), BLAS on one thread", BENCH / "gcp" / "x86-blas1"),
+            ("Intel Xeon 8581C, BLAS threads at their default", BENCH / "gcp" / "x86"),
             ("Arm Neoverse-V2 (Linux ARM64, 16 cores)", BENCH / "gcp" / "arm"))
 
 
