@@ -1,6 +1,6 @@
-# What's supported
+# Will my model run?
 
-## Will my model run?
+## The short answer
 
 The quickest answer is to try it: `sample(model)` raises `NotImplementedError` naming the
 first thing it cannot compile. As a guide:
@@ -47,7 +47,7 @@ gallery notebook or test model):
   Models that need Bessel, inverse error, incomplete gamma or beta functions, or large matrix
   routines, raise `NotImplementedError` with the reason. Tested on one NVIDIA L4 and one
   Apple M1 Pro; the V100 does not work ([which GPUs work](../gpu.md#which-gpus-work)).
-  [Guide](../gpu.md), [measurements](../benchmarks.md#gpus).
+  [Guide](../gpu.md), [measurements](../benchmarks-full.md#gpus).
 - **Shapes:** every free variable needs a static shape. `sample()` freezes `pm.Data` and
   mutable dims at each call, so data of a new size means a new compile
   ([#28](https://github.com/ian-flores/pytensor-mojo/issues/28)).
@@ -57,7 +57,7 @@ gallery notebook or test model):
 - **Numbers:** all computation is float64. The one exception is a GPU run in float32, the only
   choice on Apple GPUs.
 - **Compatibility:** `sample()` takes `pm.sample`'s arguments, with the differences listed in
-  [Get started](../getting-started.md#switch-an-existing-pmsample-call).
+  [Sampling a model](../guide/sampling.md#switching-from-pmsample).
 - **Everything not done yet** is listed, with one issue per item, in
   [issue #36](https://github.com/ian-flores/pytensor-mojo/issues/36).
 

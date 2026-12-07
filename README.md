@@ -161,14 +161,18 @@ otherwise stores them as float32 constants (see [Upstream issues](https://github
 
 ## Learn more
 
-- [Getting started](https://ian-flores.github.io/pytensor-mojo/getting-started/): one model
-  end to end
-- [GPUs](https://ian-flores.github.io/pytensor-mojo/gpu/): experimental GPU sampling and which
-  GPUs work
-- User guide: [compiling models](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/guide/compiling.md),
+- [Get started](https://ian-flores.github.io/pytensor-mojo/getting-started/): install it and
+  sample a first model
+- [Sampling a model](https://ian-flores.github.io/pytensor-mojo/guide/sampling/): switching
+  from `pm.sample`, the options, predictions, model comparison, saving results
+- [Will my model run?](https://ian-flores.github.io/pytensor-mojo/reference/supported/) and
+  [troubleshooting](https://ian-flores.github.io/pytensor-mojo/guide/troubleshooting/)
+- [Sampling on a GPU](https://ian-flores.github.io/pytensor-mojo/gpu/): experimental, and
+  which GPUs work
+- [Benchmarks](https://ian-flores.github.io/pytensor-mojo/benchmarks/)
+- For developers: [compiling models](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/guide/compiling.md),
   [the C ABI](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/guide/c-abi.md), [the `mojo-nuts` CLI](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/guide/sampler-cli.md),
-  [environment flags](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/guide/flags.md),
-  [troubleshooting](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/guide/troubleshooting.md)
+  [environment flags](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/guide/flags.md)
 - [Limitations and roadmap](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/limitations.md)
 - [Upstream issues found](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/upstream-issues.md): Mojo
   `exp` accuracy and float64 math on NVIDIA GPUs, a nuts-rs storage panic, PyMC float32

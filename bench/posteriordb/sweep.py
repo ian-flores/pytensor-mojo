@@ -15,7 +15,7 @@ Outputs: ``bench/posteriordb_results.json`` and the generated tables
 
 Usage::
 
-    python bench/posteriordb/sweep.py --fetch          # shallow sparse clone into .cache/posteriordb
+    python bench/posteriordb/sweep.py --fetch          # shallow sparse clone at PINNED_SHA into .cache/posteriordb
     python bench/posteriordb/sweep.py                  # full sweep (about 25 minutes; diamonds alone is about 10)
     python bench/posteriordb/sweep.py --no-sample      # coverage and PyMC checks only
     python bench/posteriordb/sweep.py --tables-only    # regenerate tables from the JSON
@@ -45,28 +45,39 @@ Z_TOL = 4.5          # |mean - ref mean| / sqrt(mcse^2 + mcse_ref^2), per parame
 RHAT_TOL = 1.05      # and every chain must have mixed: max R-hat below this
 RTOL = 1e-10
 REPO = "https://github.com/stan-dev/posteriordb.git"
+# The posteriordb commit the ports and their reference draws are read from: the head of
+# master on 2026-09-25 (merge of stan-dev/posteriordb#332). CI caches .cache/posteriordb on
+# the hash of this file, so changing the SHA here fetches the data again.
+PINNED_SHA = "91027f9cdd13b7e76283fec3f2898f59d4b83ec4"
 
 
 # ------------------------------------------------------------------ fetching
-def fetch(dest: pathlib.Path):
-    """Shallow, sparse, blob-less clone of posteriordb with only the files the sweep reads."""
+def fetch(dest: pathlib.Path, sha: str = PINNED_SHA):
+    """Shallow, sparse, blob-less clone of posteriordb at ``sha`` with only the files the sweep reads."""
     dest = dest.resolve()
     if not (dest / ".git").exists():
-        subprocess.run(["git", "clone", "--depth", "1", "--filter=blob:none", "--sparse", REPO, str(dest)], check=True)
+        subprocess.run(["git", "clone", "--depth", "1", "--filter=blob:none", "--no-checkout", REPO, str(dest)],
+                       check=True)
+    git = ["git", "-C", str(dest)]
+    have = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout.strip()
+    if have != sha:
+        subprocess.run(git + ["fetch", "--depth", "1", "origin", sha], check=True)
     pats = ["/posterior_database/posteriors/", "/posterior_database/models/stan/",
             "/posterior_database/models/info/", "/posterior_database/data/info/"]
+    subprocess.run(git + ["sparse-checkout", "set", "--no-cone", *pats], check=True)
+    subprocess.run(git + ["checkout", "--detach", sha], check=True)
     for name in M.MODELS:
-        info = json.loads((dest / "posterior_database" / "posteriors" / f"{name}.json").read_text()) \
-            if (dest / "posterior_database" / "posteriors" / f"{name}.json").exists() else None
-        if info is None:
-            subprocess.run(["git", "-C", str(dest), "sparse-checkout", "set", "--no-cone", *pats], check=True)
-            info = json.loads((dest / "posterior_database" / "posteriors" / f"{name}.json").read_text())
+        info = json.loads((dest / "posterior_database" / "posteriors" / f"{name}.json").read_text())
         ref = info["reference_posterior_name"]
         pats += [f"/posterior_database/data/data/{info['data_name']}.json.zip",
                  f"/posterior_database/reference_posteriors/draws/draws/{ref}.json.zip",
                  f"/posterior_database/reference_posteriors/draws/info/{ref}.info.json"]
-    subprocess.run(["git", "-C", str(dest), "sparse-checkout", "set", "--no-cone", "--stdin"],
+    subprocess.run(git + ["sparse-checkout", "set", "--no-cone", "--stdin"],
                    input="\n".join(pats) + "\n", text=True, check=True)
+    head = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    if head != sha:
+        raise SystemExit(f"posteriordb checkout is at {head}, expected {sha}")
+    print(f"posteriordb at {head}")
 
 
 # ------------------------------------------------------------------ pieces

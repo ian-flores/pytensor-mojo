@@ -7,14 +7,16 @@ edit_uri: ""
 copyright: Apache-2.0
 
 docs_dir: docs
-# Only the pages in `nav` are part of the site. Everything else under docs/ is a
-# development note kept in the repository.
+# Development notes kept in the repository but left out of the site.
 exclude_docs: |
   _generated/
   gen/
   overrides/
   plans/
-  guide/
+  guide/c-abi.md
+  guide/compiling.md
+  guide/flags.md
+  guide/sampler-cli.md
   benchmarks/
   FINDINGS.md
   backend_interface.md
@@ -24,6 +26,10 @@ exclude_docs: |
   limitations.md
   results.md
   changelog.md
+
+# Built and linked from the Benchmarks page, but not a navigation entry.
+not_in_nav: |
+  benchmarks-full.md
 
 theme:
   name: material
@@ -87,8 +93,12 @@ validation:
 nav:
   - Home: index.md
   - Get started: getting-started.md
+  - User guide:
+    - Sampling a model: guide/sampling.md
+    - Will my model run?: reference/supported.md
+    - Troubleshooting: guide/troubleshooting.md
+    - Sampling on a GPU: gpu.md
+  - Reference:
+    - Python API: reference/api.md
+    - How it works: concepts.md
   - Benchmarks: benchmarks.md
-  - GPUs: gpu.md
-  - What's supported: reference/supported.md
-  - How it works: concepts.md
-  - Python API: reference/api.md

@@ -107,7 +107,8 @@ impl<F: CpuLogpFunc> GuardedMath<F> {
         }
     }
 
-    /// nuts-rs's draw-only update (as with `use_grad_based_estimate = false`).
+    /// nuts-rs's draw-only update (as with `use_grad_based_estimate = false`). Counts it in
+    /// `fallback_updates` only; the caller counts it in `updates`, once.
     fn draw_estimate(
         &mut self,
         inv_std: &mut Col<f64>,
@@ -125,9 +126,7 @@ impl<F: CpuLogpFunc> GuardedMath<F> {
             fill_invalid,
             clamp,
         );
-        let mut st = self.stats.lock().expect("guard stats");
-        st.updates += 1;
-        st.fallback_updates += 1;
+        self.stats.lock().expect("guard stats").fallback_updates += 1;
     }
 }
 
@@ -468,6 +467,7 @@ impl<F: CpuLogpFunc<ExpandedVector = Vec<f64>>> Math for GuardedMath<F> {
         // The draw and gradient estimators are updated together, so they share the count.
         let scale = self.scales.get(&key(draw_var)).copied();
         if let (true, Some(scale)) = (self.fell_back, scale) {
+            self.stats.lock().expect("guard stats").updates += 1;
             self.draw_estimate(inv_std, std, draw_var, scale, fill_invalid, clamp);
             return;
         }

@@ -242,3 +242,6 @@ body, .md-typeset { font-family: var(--ds-sans); }
 /* Plain front-page header: no side cells */
 .ds-titleblock--plain { display: block; }
 .md-typeset .ds-titleblock--plain .ds-titleblock__desc { font-size: 1.25rem; max-width: 40ch; }
+
+/* Argument and option names in the first column of a table stay on one line. */
+.md-typeset table:not([class]) td:first-child code { white-space: nowrap; }
