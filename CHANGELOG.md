@@ -56,12 +56,11 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   through a hyp2f1 CDF match PyMC through the C ABI. Complex arguments are not planned.
 - Installable package (#32): `pyproject.toml` (maturin, `bindings = "bin"`), so
   `pip install .` or a wheel from `maturin build --release` installs `pytensor_mojo` and the
-  `mojo-nuts` sampler (into the environment's `bin/`). Version `0.2.0.dev0`; the wheel is
-  tagged macOS arm64. Mojo is not on PyPI and stays a conda prerequisite
-  (`https://conda.modular.com/max`). New `pytensor_mojo/_paths.py` finds things from an
-  installed location as well as from a checkout:
-  - `mojo`: new `PYTENSOR_MOJO_COMPILER`, then `PATH`, then the running Python's environment
-    (also the base env of a venv). `MODULAR_HOME` is set for the build when unset;
+  `mojo-nuts` sampler (into the environment's `bin/`). The Mojo compiler and the three
+  platform wheels came later (first entry above). New `pytensor_mojo/_paths.py` finds things
+  from an installed location as well as from a checkout:
+  - `mojo`: new `PYTENSOR_MOJO_COMPILER`, then the running Python's environment (also the
+    base env of a venv), then `PATH`. `MODULAR_HOME` is set for the build when unset;
   - `mojo-nuts`: `PYTENSOR_MOJO_SAMPLER`, `PATH`, the environment's `bin/`, then
     `sampler/target/release` in a checkout;
   - cache: `PYTENSOR_MOJO_CACHE`, `pytensor_mojo/__mojocache__` in a checkout (unchanged),

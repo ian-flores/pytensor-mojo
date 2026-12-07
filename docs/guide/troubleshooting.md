@@ -39,12 +39,15 @@ missing operation blocks a model you care about, please open an issue with the m
 | `NotImplementedError: MojoND: unsupported op X` | an operation without code generation | see the table above |
 | `NotImplementedError: MojoND: unsupported scalar op X` | an elementwise function without an implementation, e.g. `GammaIncInv` | same |
 | `NotImplementedError: value vars need static shapes` | a free variable whose shape is not known until run time | give the variable an explicit `shape=` |
-| `NotImplementedError: runtime K in fused rowdot` | a matrix product whose inner dimension is not fixed | pass the data as a constant array, not a shared variable that may change size |
+| `NotImplementedError: runtime K in fused rowdot` (or `coldot`) | a matrix product whose inner dimension is not known when the model is compiled, typically a `pm.Data` matrix passed to `compile_model_capi` or `MOJO_ND` directly | `sample()` freezes `pm.Data` itself and does not raise this. When compiling yourself, freeze first: `compile_model_capi(pymc.model.transform.optimization.freeze_dims_and_data(model), name)`, or give the matrix a static shape |
 | `RuntimeError: mojo build failed for ...` | the generated Mojo code did not compile: a bug in pytensor-mojo | please report it, with the `.mojo` file path from the message |
 | `mojo-nuts not found` | the wheel's sampler is missing from the environment's `bin/`, or (source checkout) the sampler is not built | `pip install --force-reinstall pytensor-mojo`; in a checkout `pixi run build-sampler`; or point `PYTENSOR_MOJO_SAMPLER` at the binary |
 | `mojo compiler not found` | the Mojo compiler is not in this Python environment | `pip install mojo-compiler`, or set `PYTENSOR_MOJO_COMPILER` |
 | `unable to find suitable c compiler for linking` | Mojo links each compiled model with the system C compiler and found none | macOS: `xcode-select --install`. Debian or Ubuntu: `sudo apt-get install gcc libc6-dev` |
-| `error: unable to locate module 'std'` in a `mojo build failed` message | `mojo` runs outside its activated conda/pixi env and `MODULAR_HOME` points elsewhere | activate the env, or set `MODULAR_HOME=<env>/share/max` |
+| `error: unable to locate module 'std'` in a `mojo build failed` message | the compiler is looking for its standard library in the wrong place, usually because of environment variables left over from another Mojo install | pip install (`mojo-compiler`): unset `MODULAR_MOJO_MAX_IMPORT_PATH` and the other `MODULAR_MOJO_MAX_*` variables, which override the paths the pip package sets. Conda or pixi install: activate the env, or unset `MODULAR_HOME` (pytensor-mojo then sets it), or set `MODULAR_HOME=<env>/share/max` |
+| `GPU architecture 'nvidia:sm_70' is not supported` | a Tesla V100: Mojo 1.2 cannot compile for it | use another NVIDIA GPU; see [which GPUs work](https://ian-flores.github.io/pytensor-mojo/gpu/#which-gpus-work) |
+| `NotImplementedError: MojoND GPU: no loop can run on the GPU: ...` from `sample(model, device="gpu")` | no loop in the model qualifies for the GPU; the message gives the reason for each loop (too short, needs a function with no device version, ...) | sample on the CPU (`device` left out), or see what a loop must do to move to the GPU on the [GPU page](https://ian-flores.github.io/pytensor-mojo/gpu/#large-data) |
+| `NotImplementedError: many-chain GPU: ...` from `gpu_chains.sample_chains` | the model needs a function with no device version, or code the many-chain generator cannot move | use `sample()` on the CPU; the functions available on the GPU are listed on the [GPU page](https://ian-flores.github.io/pytensor-mojo/gpu/#math-functions-on-the-gpu) |
 | `ValueError: ... status 1` | a parameter check failed (in the `MOJO_ND` mode only) | an input is outside the distribution's support |
 
 ## The sampler warns about divergences or high R-hat
@@ -56,7 +59,9 @@ remedies apply: a non-centered parameterization for hierarchical models, a highe
 For strongly correlated posteriors, try `sample(model, mass_matrix="low_rank")`. If many draws
 have `idata["sample_stats"]["reached_max_treedepth"]` set, raise `maxdepth`; if
 `azs.bfmi(idata)` is below 0.3, the energy plot (`arviz_plots.plot_energy(idata)`) shows how
-badly momentum resampling explores the energy.
+badly momentum resampling explores the energy. Plotting needs matplotlib, which
+`pip install pytensor-mojo` does not install; without it ArviZ uses a backend that draws
+nothing (`show()` raises "'none' backend objects can't be shown"). Run `pip install matplotlib`.
 
 One case where pytensor-mojo and nutpie differ: posteriors with long, flat exponential tails
 in the unconstrained space, such as log-scale rates under a vague `Gamma(0.01, 0.01)` prior

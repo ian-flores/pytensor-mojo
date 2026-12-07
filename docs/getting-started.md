@@ -68,8 +68,9 @@ Run your scripts from the repository root with `PYTHONPATH=.`:
 PYTHONPATH=. pixi run python my_script.py
 ```
 
-Optional: `pixi run test` runs the full test suite (about 7 minutes) and confirms everything
-works on your machine.
+Optional: `pixi run test -n auto` runs the full test suite in parallel and confirms everything
+works on your machine. It is slow: about 15 to 35 minutes on GitHub's CI runners, depending
+on the platform.
 
 ## Sample a model
 

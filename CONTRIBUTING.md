@@ -5,16 +5,21 @@ are welcome, especially new ops, models that fail to compile, and accuracy repor
 
 ## Development setup
 
-Requirements: macOS on Apple Silicon, [pixi](https://pixi.sh) and a Rust toolchain.
+Requirements: macOS on Apple Silicon or Linux (x86-64 or ARM64), [pixi](https://pixi.sh) and
+a Rust toolchain.
 
 ```bash
 pixi install
 pixi run build            # baseline Mojo kernels
 pixi run build-sampler    # Rust nuts-rs driver
-pixi run test             # full pytest suite (about 90 s)
+pixi run test -n auto     # full pytest suite, in parallel (see below)
 pixi run test-rust        # cargo fmt --check, clippy -D warnings, cargo test
 pixi run -e docs docs-serve 8000          # documentation site on 127.0.0.1:8000
 ```
+
+On GitHub's CI runners the Python suite with `-n auto` takes about 15 minutes on macOS arm64
+and Linux arm64 and 20 to 35 minutes on Linux x86-64. Compiled models are cached, so later
+runs on the same machine are faster.
 
 ## Rules
 
@@ -28,10 +33,39 @@ pixi run -e docs docs-serve 8000          # documentation site on 127.0.0.1:8000
 - **Generated docs.** After changing ops, the census or benchmark results, run
   `pixi run docs-assets`. `tests/test_docs_generated.py` fails on stale tables.
 
+## Running the GPU tests on Google Cloud
+
+The GPU tests (`tests/test_gpu.py`, `tests/test_gpu_codegen.py`, `tests/test_gpu_chains.py`)
+are skipped where `mojo run gpu/vec_add.mojo` fails, so CI never runs them. On a Mac they run
+in 32-bit on the Apple GPU. For 64-bit, use an NVIDIA GPU; this is how they were run on an L4
+(see [Which GPUs work](https://ian-flores.github.io/pytensor-mojo/gpu/#which-gpus-work)):
+
+1. Create a VM with machine type `g2-standard-8` (one NVIDIA L4) and a boot disk from the
+   deep-learning image family `common-cu129-ubuntu-2404-nvidia-580`. L4 and T4 GPUs are often
+   out of stock; try other zones (an L4 was found in `asia-northeast3-a`). Check that
+   `nvidia-smi` lists the GPU. A V100 does not work (Mojo 1.2 rejects it), and Pascal cards
+   (P4, P100) need `linux-modules-nvidia-580-server-gcp` installed and the `nvidia` module
+   reloaded, because the image's open kernel driver does not support them.
+2. Install pixi and Rust, clone the repository, then:
+
+   ```bash
+   pixi install
+   pixi run build
+   pixi run build-sampler
+   pixi run mojo run gpu/vec_add.mojo     # should report "mismatches: 0 of 1048576"
+   pixi run pytest tests/test_gpu.py tests/test_gpu_codegen.py tests/test_gpu_chains.py
+   ```
+
+   On Linux the tests run both precisions (76 passed on the L4, in about 11 minutes).
+3. Optional: `pixi run python gpu/math_survey.py --float64 --json out.json` repeats the
+   survey of math functions behind the table on the GPU page (results in `bench/gpu-math/`),
+   and `pixi run python gpu/chains_check.py --float64` compares the many-chain sampler with
+   CPU NUTS on the five benchmark models. Logs from the L4 runs are in `bench/gcp/gpu-l4/`.
+
 ## Adding an op
 
 1. **Find it.** Run `missing_ops` on the graph that fails (see the
-   [troubleshooting guide](https://ian-flores.github.io/pytensor-mojo/guide/troubleshooting/)), or `pixi run census-phase4`.
+   [troubleshooting guide](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/guide/troubleshooting.md)), or `pixi run census-phase4`.
 2. **Scalar op.** Add an entry to `_sop_table` in `pytensor_mojo/ndcodegen.py`, mapping the
    PyTensor scalar op class to a Mojo expression template over `SIMD[DType.float64, w]`. Prefer
    libm through `external_call` where it is correctly rounded. Otherwise implement it in the
