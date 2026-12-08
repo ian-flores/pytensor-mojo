@@ -1,0 +1,57 @@
+{"kind": "compare", "model": "hlr", "n": 1000000, "dim": 28, "chains": 4, "tune": 1000, "draws": 1000, "seed": 1, "key": "compare|hlr|1000000|gpu|float32|1000|1000", "impl": "gpu", "dtype": "float32", "sampling_s": 124.92, "wall_s": 155.1, "min_ess_bulk": 7887.6, "max_rhat": 1.00396, "max_mcse_sd": 0.01231, "divergences": 0}
+{"kind": "compare", "model": "hlr", "n": 1000000, "dim": 28, "chains": 4, "tune": 1000, "draws": 1000, "seed": 1, "key": "compare|hlr|1000000|cpu|None|1000|1000", "impl": "cpu", "dtype": "float64", "sampling_s": 124.246, "wall_s": 127.9, "min_ess_bulk": 7823.2, "max_rhat": 1.00389, "max_mcse_sd": 0.01306, "divergences": 0}
+python(21414) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(21415) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(21416) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+{"kind": "compare", "model": "hlr", "n": 1000000, "dim": 28, "chains": 4, "tune": 1000, "draws": 1000, "seed": 1, "key": "compare|hlr|1000000|nutpie|1|1000|1000", "impl": "nutpie", "blas_threads": "1", "sampling_s": 325.876, "compile_s": 10.04, "min_ess_bulk": 8531.8, "max_rhat": 1.00376, "max_mcse_sd": 0.01148, "divergences": 0, "nutpie": "0.16.11", "blas_libs": null}
+python(21417) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(25351) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(25352) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(25353) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+{"kind": "compare", "model": "hlr", "n": 1000000, "dim": 28, "chains": 4, "tune": 1000, "draws": 1000, "seed": 1, "key": "compare|hlr|1000000|nutpie|default|1000|1000", "impl": "nutpie", "blas_threads": "default", "sampling_s": 303.585, "compile_s": 4.43, "min_ess_bulk": 8531.8, "max_rhat": 1.00376, "max_mcse_sd": 0.01148, "divergences": 0, "nutpie": "0.16.11", "blas_libs": null}
+python(25356) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(25379) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(26056) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(26057) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(26058) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+{"kind": "compare", "model": "poisson_glm", "n": 1000000, "dim": 6, "chains": 4, "tune": 1000, "draws": 1000, "seed": 1, "key": "compare|poisson_glm|1000000|gpu|float32|1000|1000", "impl": "gpu", "dtype": "float32", "sampling_s": 32.3, "wall_s": 38.5, "min_ess_bulk": 5969.2, "max_rhat": 1.00219, "max_mcse_sd": 0.01297, "divergences": 0}
+python(26059) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(28439) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(28440) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(28441) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+{"kind": "compare", "model": "poisson_glm", "n": 1000000, "dim": 6, "chains": 4, "tune": 1000, "draws": 1000, "seed": 1, "key": "compare|poisson_glm|1000000|cpu|None|1000|1000", "impl": "cpu", "dtype": "float64", "sampling_s": 40.716, "wall_s": 41.2, "min_ess_bulk": 5049.4, "max_rhat": 1.00337, "max_mcse_sd": 0.01408, "divergences": 0}
+python(28442) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(31163) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(31164) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(31165) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+{"kind": "compare", "model": "poisson_glm", "n": 1000000, "dim": 6, "chains": 4, "tune": 1000, "draws": 1000, "seed": 1, "key": "compare|poisson_glm|1000000|nutpie|1|1000|1000", "impl": "nutpie", "blas_threads": "1", "sampling_s": 119.603, "compile_s": 2.78, "min_ess_bulk": 5285.5, "max_rhat": 1.00136, "max_mcse_sd": 0.01376, "divergences": 0, "nutpie": "0.16.11", "blas_libs": null}
+python(31166) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(34082) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(34087) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(34091) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+{"kind": "compare", "model": "poisson_glm", "n": 1000000, "dim": 6, "chains": 4, "tune": 1000, "draws": 1000, "seed": 1, "key": "compare|poisson_glm|1000000|nutpie|default|1000|1000", "impl": "nutpie", "blas_threads": "default", "sampling_s": 129.513, "compile_s": 3.27, "min_ess_bulk": 5285.5, "max_rhat": 1.00136, "max_mcse_sd": 0.01376, "divergences": 0, "nutpie": "0.16.11", "blas_libs": null}
+python(34092) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(34116) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(34400) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(34401) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(34402) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+{"kind": "compare", "model": "robust_studentt", "n": 1000000, "dim": 6, "chains": 4, "tune": 1000, "draws": 1000, "seed": 1, "key": "compare|robust_studentt|1000000|gpu|float32|1000|1000", "impl": "gpu", "dtype": "float32", "sampling_s": 37.736, "wall_s": 43.6, "min_ess_bulk": 2509.1, "max_rhat": 1.00216, "max_mcse_sd": 0.01996, "divergences": 0}
+python(34403) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(34589) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(34590) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(34591) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+{"kind": "compare", "model": "robust_studentt", "n": 1000000, "dim": 6, "chains": 4, "tune": 1000, "draws": 1000, "seed": 1, "key": "compare|robust_studentt|1000000|cpu|None|1000|1000", "impl": "cpu", "dtype": "float64", "sampling_s": 48.828, "wall_s": 49.7, "min_ess_bulk": 2358.2, "max_rhat": 1.00365, "max_mcse_sd": 0.02061, "divergences": 0}
+python(34592) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(35278) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(35279) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(35280) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+{"kind": "compare", "model": "robust_studentt", "n": 1000000, "dim": 6, "chains": 4, "tune": 1000, "draws": 1000, "seed": 1, "key": "compare|robust_studentt|1000000|nutpie|1|1000|1000", "impl": "nutpie", "blas_threads": "1", "sampling_s": 152.764, "compile_s": 2.56, "min_ess_bulk": 2876.5, "max_rhat": 1.00171, "max_mcse_sd": 0.01865, "divergences": 0, "nutpie": "0.16.11", "blas_libs": null}
+python(35282) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(35864) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(35865) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(35866) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+{"kind": "compare", "model": "robust_studentt", "n": 1000000, "dim": 6, "chains": 4, "tune": 1000, "draws": 1000, "seed": 1, "key": "compare|robust_studentt|1000000|nutpie|default|1000|1000", "impl": "nutpie", "blas_threads": "default", "sampling_s": 152.078, "compile_s": 2.72, "min_ess_bulk": 2876.5, "max_rhat": 1.00171, "max_mcse_sd": 0.01865, "divergences": 0, "nutpie": "0.16.11", "blas_libs": null}
+python(35868) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(35869) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+python(35870) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+{"kind": "compare", "model": "beta_binomial", "n": 1000000, "dim": 1000002, "chains": 4, "tune": 1000, "draws": 1000, "seed": 1, "key": "compare|beta_binomial|1000000|skipped|1000|1000", "impl": "skipped", "reason": "its draws (1,000,002 parameters x 4,000) would take more than 2 GB"}

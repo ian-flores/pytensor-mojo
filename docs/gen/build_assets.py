@@ -22,6 +22,10 @@ Writes into docs/_generated/:
   gallery_speed.md      speed against PyMC and nutpie over the gallery correctness run
   machines_table.md     the five-model benchmark on each machine (bench/gcp/{x86,arm} for Linux)
   gpu_math_table.md     math functions inside GPU kernels, per GPU and precision (bench/gpu-math)
+  gpu_match.md          five benchmark models: GPU posterior against the CPU's (bench/<machine>/issue56/match.jsonl)
+  gpu_crossover.md      five benchmark models: rows from which the GPU evaluates faster (.../sweep.jsonl)
+  gpu_sweep.md          the evaluation times behind gpu_crossover.md
+  gpu_nutpie.md         sampling time, GPU against CPU and nutpie on the same machine (.../compare.jsonl)
   fig-kernel.svg        Figure: logp+grad time per evaluation, generated Mojo vs numba graph
   fig-arch.svg          Figure: architecture
 
@@ -602,6 +606,172 @@ def gpu_math_table():
     return "\n".join(rows) + "\n" + note
 
 
+# ------------------------------------------------------------------ GPU, five benchmark models
+# Records of gpu/generated_check.py --match / --sweep / --compare (gpu/l4_run.py runs all three),
+# per machine. A machine whose directory is missing is left out of every table.
+GPU5_RUNS = [("gpu-m1pro/issue56", "Apple M1 Pro"), ("gcp/gpu-l4/issue56", "NVIDIA L4")]
+GPU5_LABELS = {"hlr": "Hierarchical linear regression", "poisson_glm": "Poisson GLM",
+               "robust_studentt": "Robust Student-t regression", "beta_binomial": "Beta-Binomial",
+               "eight_schools": "Eight schools"}
+BITS = {"float32": "32-bit", "float64": "64-bit"}
+
+
+def _gpu5_records(kind):
+    """(machine label, records) for each machine that has ``<kind>.jsonl``; the last record per
+    key wins."""
+    out = []
+    for d, label in GPU5_RUNS:
+        p = BENCH / d / f"{kind}.jsonl"
+        if p.exists():
+            recs = {}
+            for line in p.read_text().splitlines():
+                if line.strip():
+                    r = json.loads(line)
+                    recs[r["key"]] = r
+            out.append((label, list(recs.values())))
+    return out
+
+
+def _rows_txt(n):
+    return f"{n:,}"
+
+
+def _us(x):
+    return f"{x / 1000:.2f} ms" if x >= 1000 else f"{x:.0f} µs"
+
+
+def gpu5_match_table():
+    head = ("| Model | GPU | Path | Size | Largest \\|z\\| (limit) | Largest mean difference | Largest sd difference "
+            "| R-hat, GPU / CPU | Smallest ESS, GPU / CPU | Divergences, GPU / CPU | Agree |")
+    rows = [head, "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|"]
+    runs = []
+    for label, recs in _gpu5_records("match"):
+        for r in sorted(recs, key=lambda r: (list(GPU5_LABELS).index(r["model"]), r["dtype"])):
+            g, c = r["gpu"], r["cpu"]
+            path = "large data" if r["path"] == "large-data" else "many chains"
+            runs.append(f"{label}, {BITS[r['dtype']]}: GPU {g['chains']:,} chains x {g['draws']:,} draws, "
+                        f"CPU {c['chains']} x {c['draws']:,}" if r["path"] == "many-chain" else
+                        f"{label}, {BITS[r['dtype']]}: {c['chains']} chains, {c['tune']:,} warmup + {c['draws']:,} draws")
+            rows.append(f"| {GPU5_LABELS[r['model']]} | {label}, {BITS[r['dtype']]} | {path} | {_rows_txt(r['n'])} "
+                        f"| {r['max_abs_z']:.1f} ({r['z_limit']:.1f}) | {r['max_mean_diff_sd']:.3f} sd "
+                        f"| {100 * r['max_sd_rel_diff']:.1f}% | {g['max_rhat']:.3f} / {c['max_rhat']:.3f} "
+                        f"| {g['min_ess_bulk']:,.0f} / {c['min_ess_bulk']:,.0f} "
+                        f"| {'' if g.get('divergences') is None else g['divergences']} / {c['divergences']} "
+                        f"| {'yes' if r['passed'] else '**no**'} |")
+    if len(rows) == 2:
+        return ""
+    note = ("\nSize: rows, or groups for the Beta-Binomial. z is the difference of the two posterior means "
+            "divided by their combined Monte Carlo standard error, per coordinate; the limit is the Bonferroni "
+            "bound for 1 false alarm in 10,000 checks over all coordinates. The mean difference is in CPU "
+            "posterior standard deviations. \"Agree\": every |z| under the limit and every sd within 20%. "
+            "Many-chain divergences (`n_divergent`): transitions that left the support or had an energy "
+            "error that was not finite or above 1,000. "
+            "Runs: " + "; ".join(dict.fromkeys(runs)) + ".\n")
+    return "\n".join(rows) + "\n" + note
+
+
+def _crossover_txt(c):
+    if c is None:
+        return ""
+    if "below" in c:
+        return f"below {_rows_txt(c['below'])}"
+    if "above" in c:
+        return f"not up to {_rows_txt(c['above'])}"
+    return f"about {_rows_txt(c['n'])}"
+
+
+def gpu5_crossover_tables():
+    """gpu_crossover.md: per model, the row count from which the GPU evaluates faster, per
+    machine and precision; gpu_sweep.md: the times it comes from."""
+    sys.path[:0] = [p for p in (str(ROOT / "gpu"),) if p not in sys.path]
+    from generated_check import crossover
+    cols, sweep = [], []
+    for label, recs in _gpu5_records("sweep"):
+        for dt in ("float32", "float64"):
+            by = {}
+            for r in recs:
+                if r["dtype"] == dt and "gpu_us_min" in r:
+                    by.setdefault(r["model"], []).append(r)
+            if by:
+                cols.append((f"{label}, {BITS[dt]}", by))
+    if not cols:
+        return {"gpu_crossover.md": "", "gpu_sweep.md": ""}
+    models = [m for m in GPU5_LABELS if any(m in by for _, by in cols)]
+    head = "| Model | " + " | ".join(f"{c}: vs 1 CPU thread | vs 4 CPU threads" for c, _ in cols) + " |"
+    rows = [head, "|---|" + "---:|" * (2 * len(cols))]
+    for m in models:
+        cells = []
+        for _, by in cols:
+            rs = by.get(m, [])
+            cells += [_crossover_txt(crossover(rs, "cpu1")) if rs else "", _crossover_txt(crossover(rs, "cpu4")) if rs else ""]
+        rows.append(f"| {GPU5_LABELS[m]} | " + " | ".join(cells) + " |")
+    sizes = sorted({r["n"] for _, by in cols for rs in by.values() for r in rs})
+    note = (f"\nRows (groups for the Beta-Binomial) from which one log-probability-and-gradient evaluation is "
+            f"faster on the GPU than on the CPU and stays faster, interpolated between the measured sizes "
+            f"({_rows_txt(sizes[0])} to {_rows_txt(sizes[-1])}). Time per evaluation is the fastest of "
+            f"{max(r['repeats'] for _, by in cols for rs in by.values() for r in rs)} repeats, copies to and from "
+            f"the GPU included. \"4 CPU threads\" is the time per evaluation with four threads evaluating at once, "
+            f"which is what four NUTS chains get; the four chains share the one GPU.\n")
+    detail = []
+    for c, by in cols:
+        detail += [f"**{c}.** Time per evaluation.", "",
+                   "| Model | Rows | GPU | 1 CPU thread | 4 CPU threads, per evaluation |", "|---|---:|---:|---:|---:|"]
+        for m in models:
+            for r in sorted(by.get(m, []), key=lambda r: r["n"]):
+                detail.append(f"| {GPU5_LABELS[m]} | {_rows_txt(r['n'])} | {_us(r['gpu_us_min'])} | "
+                              f"{_us(r['cpu1_us_min'])} | {_us(r['cpu4_us_min'])} |")
+        loads = [r["machine"]["load_1min"] for rs in by.values() for r in rs if r.get("machine")]
+        notes = sorted({r["machine"]["note"] for rs in by.values() for r in rs if r.get("machine", {}).get("note")})
+        detail += ["", f"CPU: {next(r['machine']['cpu'] for rs in by.values() for r in rs)}. "
+                   f"Load average during the run: {min(loads):.1f} to {max(loads):.1f}."
+                   + (" " + " ".join(n.rstrip('.') + "." for n in notes) if notes else ""), ""]
+    return {"gpu_crossover.md": "\n".join(rows) + "\n" + note, "gpu_sweep.md": "\n".join(detail)}
+
+
+def _sec(x):
+    return f"{x:,.0f}" if x >= 100 else f"{x:.1f}" if x >= 10 else f"{x:.2f}"
+
+
+def gpu5_compare_table():
+    """Sampling time at the same size on one machine: nutpie (both BLAS settings), pytensor-mojo
+    on the CPU, and the GPU. Columns with no record are left out."""
+    secs = []
+    for label, recs in _gpu5_records("compare"):
+        cols = [("nutpie", "1", "nutpie, 1 BLAS thread"), ("nutpie", "default", "nutpie, BLAS default"),
+                ("cpu", None, "pytensor-mojo, CPU"), ("gpu", "float32", "pytensor-mojo, GPU 32-bit"),
+                ("gpu", "float64", "pytensor-mojo, GPU 64-bit")]
+        cell = {}
+        for r in recs:
+            if r["impl"] == "skipped" or "sampling_s" not in r:
+                continue
+            opt = r.get("blas_threads") if r["impl"] == "nutpie" else (r.get("dtype") if r["impl"] == "gpu" else None)
+            cell[(r["model"], r["n"], r["chains"], r["tune"], r["draws"], r["impl"], opt)] = r
+        runs = sorted({k[:5] for k in cell}, key=lambda k: (list(GPU5_LABELS).index(k[0]), k[1]))
+        if not runs:
+            continue
+        cols = [c for c in cols if any(k[5:] == c[:2] for k in cell)]
+        out = [f"**{label}.** Sampling time in seconds (smallest bulk ESS in brackets).", "",
+               "| Model | Rows | Chains x (warmup + draws) | " + " | ".join(c[2] for c in cols) + " |",
+               "|---|---:|---|" + "---:|" * len(cols)]
+        for run in runs:
+            vals = []
+            for impl, opt, _ in cols:
+                r = cell.get((*run, impl, opt))
+                vals.append(f"{_sec(r['sampling_s'])} ({r['min_ess_bulk']:,.0f})" if r else "")
+            out.append(f"| {GPU5_LABELS[run[0]]} | {_rows_txt(run[1])} | {run[2]} x ({run[3]:,} + {run[4]:,}) | "
+                       + " | ".join(vals) + " |")
+        skipped = sorted({(r["model"], r["reason"]) for r in recs if r["impl"] == "skipped"})
+        ms = [r["machine"] for r in recs if r.get("machine")]
+        notes = sorted({m["note"] for m in ms if m.get("note")})
+        out += ["", f"CPU: {ms[0]['cpu']}, {ms[0]['cpus']} threads; the CPU runs use one thread per chain. "
+                    f"Load average during the run: {min(m['load_1min'] for m in ms):.1f} to "
+                    f"{max(m['load_1min'] for m in ms):.1f}."
+                + (" " + " ".join(n.rstrip('.') + "." for n in notes) if notes else "")
+                + "".join(f" {GPU5_LABELS[m]} not run: {why}." for m, why in skipped), ""]
+        secs.append("\n".join(out))
+    return "\n".join(secs)
+
+
 # ------------------------------------------------------------------ main
 def launch_tables():
     """End-to-end (compile included) and large-model benchmarks: the laptop's results from
@@ -640,6 +810,9 @@ def build():
         "gallery_speed.md": gallery_speed(),
         "machines_table.md": machines_table(),
         "gpu_math_table.md": gpu_math_table(),
+        "gpu_match.md": gpu5_match_table(),
+        **gpu5_crossover_tables(),
+        "gpu_nutpie.md": gpu5_compare_table(),
         "fig-kernel.svg": fig_kernel(models),
         "fig-arch.svg": fig_arch(),
     }
