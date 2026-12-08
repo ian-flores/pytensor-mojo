@@ -2,7 +2,8 @@
 
 The CPU generator (``ndcodegen``) turns the per-row work of a model into fused loops. Here each
 long loop becomes a GPU kernel: every GPU thread runs the scalar loop body over a chunk of rows
-and writes its partial sums; the host adds the partials in float64 and carries on with the rest
+and writes its partial sums (added on the device first when there are many, see
+``DEVICE_REDUCE_MIN``); the host adds them in float64 and carries on with the rest
 of the generated code unchanged. Array constants (the data) live on the device, repacked so that
 everything a row reads is adjacent (one row-major table per loop, with identical columns stored
 once); per call the host uploads the loop's scalar inputs.
@@ -42,7 +43,14 @@ CHUNK = 256      # rows per GPU thread: fewer, larger chunks mean less to copy b
 BLOCK = 256
 MIN_ROWS = 2048  # shorter loops are not worth a launch
 MIN_CHUNK = 16   # refuse group lookups that leave fewer rows than this per GPU thread on average
+# Add the partial sums on the device when a loop has at least this many (threads x partials):
+# below it the second launch costs more than copying the partials back (issue #63, Apple M1 Pro).
+DEVICE_REDUCE_MIN = 2048
 
+# Stages of one GPU loop timed by a library built with ``profile=True`` (issue #63). Each GPU
+# stage ends with a synchronize, so a profiled call is slower than a plain one.
+STAGES = ("pack_params", "h2d_params", "pack_rows", "h2d_rows", "kernel", "device_reduce",
+          "d2h_partials", "d2h_rows", "copy_out", "host_reduce", "unpack_rows")
 
 
 class NotGpu(Exception):
@@ -75,8 +83,10 @@ def _rewrite_loads(line):
 
 
 class GpuCodegen(nd.Codegen):
-    def __init__(self, fgraph, name, dtype="float64", chunk=CHUNK, min_rows=MIN_ROWS):
+    def __init__(self, fgraph, name, dtype="float64", chunk=CHUNK, min_rows=MIN_ROWS, *, profile=False,
+                 device_reduce=None, host_buffers=True):
         super().__init__(fgraph, name, nd.W)
+        self.profile, self.device_reduce, self.host_buffers = profile, device_reduce, host_buffers
         self.narrow_steps = False        # loops are rewritten by pattern: keep the classic shape
         self.T = {"float32": "Float32", "float64": "Float64"}[dtype]
         self.gdt = f"DType.{dtype}"
@@ -393,27 +403,60 @@ class GpuCodegen(nd.Codegen):
         k += [f"    gres[unsafe_offset=g_t * {P} + {len(sums) + j}] = {T}(1) if {s} else {T}(0)"
               for j, s in enumerate(ands)]
         k += [f"    gres[unsafe_offset=g_t * {P} + {len(sums) + len(ands) + m}] = gsk{m}" for m in range(len(scatters))]
+        # device reduction (issue #63): a second kernel folds the partial sums of each column
+        # into BLOCK partials (thread t adds rows t, t + BLOCK, ...), and the host adds those in
+        # float64. Only BLOCK numbers per sum come back instead of one per chunk, and the
+        # float32 rounding stays that of short sums: one device total of a million-row
+        # likelihood would carry an absolute error of several float32 ulps of the logp.
+        # Loops with scatter-adds keep the host reduction.
+        Q = len(sums) + len(ands)
+        want = self.device_reduce if self.device_reduce is not None else nt * P >= DEVICE_REDUCE_MIN
+        dred = bool(want and Q and not scatters)
+        if dred:
+            k += ["", "",
+                  f"def _gr{kid}(gres: Pointer[{T}, MutAnyOrigin], gsum: Pointer[{T}, MutAnyOrigin], g_nt: Int32):",
+                  "    var g_t = Int(thread_idx.x)",
+                  "    var g_c = Int(block_idx.x)",
+                  f"    var g_s = {T}(0)",
+                  "    var g_i = g_t",
+                  "    while g_i < Int(g_nt):",
+                  f"        g_s += gres[unsafe_offset=g_i * {P} + g_c]",
+                  f"        g_i += {BLOCK}",
+                  f"    gsum[unsafe_offset=g_c * {BLOCK} + g_t] = g_s"]
         self.kernels.append(dict(id=kid, source="\n".join(k) + "\n", slots=slots, n_scalars=max(ns, 1),
                                  n_threads=nt, n_partials=max(P, 1), rows=n_int, lookups=J, x_perm=x_perm,
-                                 uploads=len(ups), stores=list(stores), maps=maps))
+                                 uploads=len(ups), stores=list(stores), maps=maps, device_reduce=Q if dred else 0))
         # ---- the host side, in place of the two loops
         g = f"gst{kid}"
+        hb = "b" if self.host_buffers else "h"      # copy from/to HostBuffers or plain host memory
         row = "g_p"
+
+        def stage(name, sync=True):
+            if not self.profile:
+                return []
+            s = 1 + kid * len(STAGES) + STAGES.index(name)
+            return ([f"    {g}[].ctx.synchronize()"] if sync else []) + [f"    _gprof({g}[].prof, {s})"]
+
         h = [f"var {g} = Pointer[_GpuState, MutAnyOrigin](unsafe_from_address=Int(tab[unsafe_offset=__GPU_SLOT__]))"]
         if J and (ups or stores):
             h += [f"var gperm{kid} = Pointer[Int64, MutAnyOrigin](unsafe_from_address={g}[].data + 8 * (__XBASE__ + {x_perm}))"]
             row = f"Int(gperm{kid}[unsafe_offset=g_p])"
         h += ["try:"]
+        h += [f"    {g}[].prof[unsafe_offset=0] = Int64(perf_counter_ns())"] if self.profile else []
         h += [f"    {g}[].hsc{kid}[unsafe_offset={j}] = {T}({s})" for j, s in enumerate(scalars)]
         for (src, j), off in zip(gathers, goff):
             h += [f"    for g_j in range({int(keys[:, j].max()) + 1}):",
                   f"        {g}[].hsc{kid}[unsafe_offset={off} + g_j] = {T}({src})"]
-        h += [f"    {g}[].dsc{kid}.enqueue_copy_from({g}[].hsc{kid})"]
+        h += stage("pack_params", sync=False)
+        h += [f"    {g}[].dsc{kid}.enqueue_copy_from({g}[].{hb}sc{kid})"]
+        h += stage("h2d_params")
         if ups:
             h += [f"    for g_p in range({n_int}):"]
             h += [f"        {g}[].hup{kid}[unsafe_offset=g_p * {len(ups)} + {u}] = {T}({name}[unsafe_offset={off} + {row}])"
                   for u, (name, off) in enumerate(ups)]
-            h += [f"    {g}[].dup{kid}.enqueue_copy_from({g}[].hup{kid})"]
+            h += stage("pack_rows", sync=False)
+            h += [f"    {g}[].dup{kid}.enqueue_copy_from({g}[].{hb}up{kid})"]
+            h += stage("h2d_rows")
         args = [f"{g}[].drow{kid}.unsafe_ptr()"] if slots else []
         args += [f"{g}[].dch{kid}.unsafe_ptr()"] if J else []
         args += [f"{g}[].dup{kid}.unsafe_ptr()"] if ups else []
@@ -426,23 +469,49 @@ class GpuCodegen(nd.Codegen):
                   f"(__XBASE__ + {x_perm + n_int + nt + 1}))"]
         args += [f"{g}[].dsc{kid}.unsafe_ptr()", f"{g}[].dres{kid}.unsafe_ptr()", f"Int32({nt})"]
         h += [f"    {g}[].ctx.enqueue_function[_gk{kid}]({', '.join(args)}, "
-              f"grid_dim={(nt + BLOCK - 1) // BLOCK}, block_dim={BLOCK})",
-              f"    {g}[].dres{kid}.enqueue_copy_to({g}[].hres{kid})"]
+              f"grid_dim={(nt + BLOCK - 1) // BLOCK}, block_dim={BLOCK})"]
+        h += stage("kernel")
+        if dred:
+            h += [f"    {g}[].ctx.enqueue_function[_gr{kid}]({g}[].dres{kid}.unsafe_ptr(), {g}[].dsum{kid}.unsafe_ptr(), "
+                  f"Int32({nt}), grid_dim={Q}, block_dim={BLOCK})"]
+            h += stage("device_reduce")
+            h += [f"    {g}[].dsum{kid}.enqueue_copy_to({g}[].{hb}sum{kid})"]
+        else:
+            h += [f"    {g}[].dres{kid}.enqueue_copy_to({g}[].{hb}res{kid})"]
+        h += stage("d2h_partials")
         h += [f"    __RBCOPY{kid}__"] if stores else []
-        h += [f"    {g}[].ctx.synchronize()",
-              f"    for g_t in range({nt}):"]
-        h += [f"        {s} += Float64({g}[].hres{kid}[unsafe_offset=g_t * {P} + {j}])" for j, s in enumerate(sums)]
-        h += [f"        {s} = {s} and {g}[].hres{kid}[unsafe_offset=g_t * {P} + {len(sums) + j}] != {T}(0)"
-              for j, s in enumerate(ands)]
-        h += [f"        {tgt}[unsafe_offset=Int(gkeys{kid}[unsafe_offset=g_t * {J} + {j}])] += "
-              f"Float64({g}[].hres{kid}[unsafe_offset=g_t * {P} + {len(sums) + len(ands) + m}])"
-              for m, (tgt, j) in enumerate(scatters)]
-        h += ["        pass"] if not P else []
+        h += stage("d2h_rows") if stores else []
+        h += [] if self.profile else [f"    {g}[].ctx.synchronize()"]   # profiled: the last stage synchronized
+        if self.host_buffers:
+            # the CPU reads host-buffer memory slowly (uncached on Apple GPUs): one bulk copy out
+            tag, size = ("sum", Q * BLOCK) if dred else ("res", nt * max(P, 1))
+            h += [f"    unsafe_memcpy(dest={g}[].h{tag}{kid}, src={g}[].b{tag}{kid}.unsafe_ptr(), count={size})"]
+            h += [f"    __RBMEMCPY{kid}__"] if stores else []
+            h += stage("copy_out", sync=False)
+        if dred:
+            # an all() column holds 1 per thread that passed: true when they add up to nt
+            h += [f"    var gand{kid}_{j} = Float64(0)" for j in range(len(ands))]
+            h += [f"    for g_t in range({BLOCK}):"]
+            h += [f"        {s} += Float64({g}[].hsum{kid}[unsafe_offset={j * BLOCK} + g_t])" for j, s in enumerate(sums)]
+            h += [f"        gand{kid}_{j} += Float64({g}[].hsum{kid}[unsafe_offset={(len(sums) + j) * BLOCK} + g_t])"
+                  for j in range(len(ands))]
+            h += [f"    {s} = {s} and gand{kid}_{j} == Float64({nt})" for j, s in enumerate(ands)]
+        else:
+            h += [f"    for g_t in range({nt}):"]
+            h += [f"        {s} += Float64({g}[].hres{kid}[unsafe_offset=g_t * {P} + {j}])" for j, s in enumerate(sums)]
+            h += [f"        {s} = {s} and {g}[].hres{kid}[unsafe_offset=g_t * {P} + {len(sums) + j}] != {T}(0)"
+                  for j, s in enumerate(ands)]
+            h += [f"        {tgt}[unsafe_offset=Int(gkeys{kid}[unsafe_offset=g_t * {J} + {j}])] += "
+                  f"Float64({g}[].hres{kid}[unsafe_offset=g_t * {P} + {len(sums) + len(ands) + m}])"
+                  for m, (tgt, j) in enumerate(scatters)]
+            h += ["        pass"] if not P else []
+        h += stage("host_reduce", sync=False)
         if stores:
             h += [f"    for g_p in range({n_int}):"]
             h += [f"        __RB{kid}_{q}__ {w}[unsafe_offset={row}] = Float64({g}[].hout{kid}[unsafe_offset=g_p * {len(stores)} + {q}])"
                   for q, w in enumerate(stores)]
             h += ["        pass"]
+            h += stage("unpack_rows", sync=False)
         h += ["except:", "    status = Int32(4)"]
         self.lines[start + a - 1:start + c + 1] = [ind + ln for ln in h]
 
@@ -467,7 +536,13 @@ class GpuCodegen(nd.Codegen):
                 lines = [ln.replace(tag, "") if used else None if tag in ln else ln for ln in lines]
                 lines = [ln for ln in lines if ln is not None]
             kern["readback"] = back
-            copy = f"gst{kid}[].dout{kid}.enqueue_copy_to(gst{kid}[].hout{kid})"
+            hb = "b" if self.host_buffers else "h"
+            copy = f"gst{kid}[].dout{kid}.enqueue_copy_to(gst{kid}[].{hb}out{kid})"
+            mc = (f"unsafe_memcpy(dest=gst{kid}[].hout{kid}, src=gst{kid}[].bout{kid}.unsafe_ptr(), "
+                  f"count={kern['rows'] * len(kern['stores'])})")
+            lines = [(ln.replace(f"__RBMEMCPY{kid}__", mc) if any(back) else None) if f"__RBMEMCPY{kid}__" in ln else ln
+                     for ln in lines]
+            lines = [ln for ln in lines if ln is not None]
             lines = [(ln.replace(f"__RBCOPY{kid}__", copy) if any(back) else None) if f"__RBCOPY{kid}__" in ln else ln
                      for ln in lines]
             lines = [ln for ln in lines if ln is not None]
@@ -475,20 +550,32 @@ class GpuCodegen(nd.Codegen):
 
 
 # ---------------------------------------------------------------------- library
+def _host_tags(kern):
+    """Host staging buffers of one GPU loop and their sizes: sc scalars up, up per-row arrays up,
+    res partial sums back (sum: their totals, with device reduction), out stored rows back."""
+    t = {"sc": kern["n_scalars"],
+         "res": kern["n_threads"] * kern["n_partials"]}
+    if kern["uploads"]:
+        t["up"] = kern["rows"] * kern["uploads"]
+    if kern["stores"]:
+        t["out"] = kern["rows"] * len(kern["stores"])
+    if kern["device_reduce"]:
+        t["sum"] = kern["device_reduce"] * BLOCK
+    return t
+
+
 def _state_source(cg, name, flat_dim):
     T, gdt = cg.T, cg.gdt
     nin = len(cg.fg.inputs)
     f = ["struct _GpuState(Movable):", "    var ctx: DeviceContext", "    var data: Int"]
+    f += [f"    var prof: Pointer[Int64, MutUntrackedOrigin]"] if cg.profile else []
     f += [f"    var drow{kern['id']}: DeviceBuffer[{gdt}]" for kern in cg.kernels if kern["slots"]]
     f += [f"    var dch{kern['id']}: DeviceBuffer[DType.int32]" for kern in cg.kernels if kern["lookups"]]
     for kern in cg.kernels:
         i = kern["id"]
-        f += [f"    var dsc{i}: DeviceBuffer[{gdt}]", f"    var dres{i}: DeviceBuffer[{gdt}]",
-              f"    var hsc{i}: Pointer[{T}, MutUntrackedOrigin]", f"    var hres{i}: Pointer[{T}, MutUntrackedOrigin]"]
-        if kern["uploads"]:
-            f += [f"    var dup{i}: DeviceBuffer[{gdt}]", f"    var hup{i}: Pointer[{T}, MutUntrackedOrigin]"]
-        if kern["stores"]:
-            f += [f"    var dout{i}: DeviceBuffer[{gdt}]", f"    var hout{i}: Pointer[{T}, MutUntrackedOrigin]"]
+        for tag in _host_tags(kern):
+            f += [f"    var d{tag}{i}: DeviceBuffer[{gdt}]", f"    var h{tag}{i}: Pointer[{T}, MutUntrackedOrigin]"]
+            f += [f"    var b{tag}{i}: HostBuffer[{gdt}]"] if cg.host_buffers else []
         f += [f"    var dmap{i}_{A}: DeviceBuffer[DType.int32]" for A in kern["maps"]]
     f += ["", "    def __init__(out self, data: Pointer[Float64, MutAnyOrigin]) raises:",
           "        self.data = Int(data)", "        self.ctx = DeviceContext()",
@@ -526,20 +613,61 @@ def _state_source(cg, name, flat_dim):
               "        self.ctx.synchronize()",
               f"        tmp{i}.unsafe_free()"]
     for kern in cg.kernels:
-        i, ns, nr = kern["id"], kern["n_scalars"], kern["n_threads"] * kern["n_partials"]
-        f += [f"        self.dsc{i} = self.ctx.enqueue_create_buffer[{gdt}]({ns})",
-              f"        self.dres{i} = self.ctx.enqueue_create_buffer[{gdt}]({nr})",
-              f"        self.hsc{i} = unsafe_alloc[{T}]({ns})",
-              f"        self.hres{i} = unsafe_alloc[{T}]({nr})"]
-        for tag, cols in (("up", kern["uploads"]), ("out", len(kern["stores"]))):
-            if cols:
-                f += [f"        self.d{tag}{i} = self.ctx.enqueue_create_buffer[{gdt}]({kern['rows'] * cols})",
-                      f"        self.h{tag}{i} = unsafe_alloc[{T}]({kern['rows'] * cols})"]
+        i = kern["id"]
+        for tag, size in _host_tags(kern).items():
+            f += [f"        self.d{tag}{i} = self.ctx.enqueue_create_buffer[{gdt}]({size})"]
+            if cg.host_buffers:
+                f += [f"        self.b{tag}{i} = self.ctx.enqueue_create_host_buffer[{gdt}]({size})"]
+            if cg.host_buffers and tag in ("sc", "up"):     # written by the CPU: in place
+                f += [f"        self.h{tag}{i} = Pointer[{T}, MutUntrackedOrigin](unsafe_from_address=Int(self.b{tag}{i}.unsafe_ptr()))"]
+            else:                                          # read by the CPU: a plain copy
+                f += [f"        self.h{tag}{i} = unsafe_alloc[{T}]({size})"]
+    if cg.profile:
+        f += [f"        self.prof = unsafe_alloc[Int64]({1 + len(cg.kernels) * len(STAGES) + 1})",
+              f"        for i in range({1 + len(cg.kernels) * len(STAGES) + 1}):",
+              "            self.prof[unsafe_offset=i] = 0"]
+    f += ["        self.ctx.synchronize()"] if cg.host_buffers else []
     nconst = len(cg.consts)
-    frees = "".join(f"    st[].hsc{k['id']}.unsafe_free()\n    st[].hres{k['id']}.unsafe_free()\n" for k in cg.kernels)
-    frees += "".join(f"    st[].hup{k['id']}.unsafe_free()\n" for k in cg.kernels if k["uploads"])
-    frees += "".join(f"    st[].hout{k['id']}.unsafe_free()\n" for k in cg.kernels if k["stores"])
-    return "\n".join(f) + f"""
+    frees = "".join(f"    st[].h{tag}{k['id']}.unsafe_free()\n" for k in cg.kernels for tag in _host_tags(k)
+                    if not (cg.host_buffers and tag in ("sc", "up")))
+    frees += "    st[].prof.unsafe_free()\n" if cg.profile else ""
+    nprof = 1 + len(cg.kernels) * len(STAGES)
+    profile = f"""
+
+@always_inline
+def _gprof(p: Pointer[Int64, MutUntrackedOrigin], k: Int):
+    var now = Int64(perf_counter_ns())
+    p[unsafe_offset=k] += now - p[unsafe_offset=0]
+    p[unsafe_offset=0] = now
+
+
+@export
+def {name}_gpu_profile(handle: Int, dst: Pointer[Int64, MutAnyOrigin], reset: Int32) abi("C") -> Int32:
+    # accumulated ns per (loop, stage) after slot 0, then the whole logp_grad call; slot 0 is scratch
+    var st = Pointer[_GpuState, MutAnyOrigin](unsafe_from_address=handle)
+    for k in range({nprof + 1}):
+        dst[unsafe_offset=k] = st[].prof[unsafe_offset=k]
+        if reset != 0:
+            st[].prof[unsafe_offset=k] = 0
+    return Int32({nprof + 1})
+
+
+@export
+def {name}_gpu_sync_ns(handle: Int, reps: Int32) abi("C") -> Int64:
+    # mean time of a synchronize with nothing enqueued
+    var st = Pointer[_GpuState, MutAnyOrigin](unsafe_from_address=handle)
+    try:
+        st[].ctx.synchronize()
+        var t0 = perf_counter_ns()
+        for _ in range(Int(reps)):
+            st[].ctx.synchronize()
+        return Int64((perf_counter_ns() - t0) // max(Int(reps), 1))
+    except:
+        return -1
+""" if cg.profile else ""
+    t_in = "    var g_t0 = Int64(perf_counter_ns())\n" if cg.profile else ""
+    t_out = f"    st[].prof[unsafe_offset={nprof}] += Int64(perf_counter_ns()) - g_t0\n" if cg.profile else ""
+    return "\n".join(f) + profile + f"""
 
 
 @export
@@ -572,7 +700,7 @@ def {name}_logp_grad(
     lp: Pointer[Float64, MutAnyOrigin],
 ) abi("C") -> Int32:
     var st = Pointer[_GpuState, MutAnyOrigin](unsafe_from_address=Int(handle))
-    var data = Pointer[Float64, MutAnyOrigin](unsafe_from_address=st[].data)
+{t_in}    var data = Pointer[Float64, MutAnyOrigin](unsafe_from_address=st[].data)
     var tab_s = Array[Int64, {1 + nconst + 3}](fill=0)
     var shp_s = Array[Int64, 1](fill=Int64({flat_dim}))
     var tab = tab_s.unsafe_ptr()
@@ -590,20 +718,26 @@ def {name}_logp_grad(
     )
     if rc == 0 and not (lp[unsafe_offset=0] == lp[unsafe_offset=0] and abs(lp[unsafe_offset=0]) < POS_INF):
         rc = Int32(1)
-    return rc
+{t_out}    return rc
 """
 
 
-def build_gpu_library(fgraph, name, flat_input_dim, dtype="float64", chunk=CHUNK, min_rows=MIN_ROWS):
+def build_gpu_library(fgraph, name, flat_input_dim, dtype="float64", chunk=CHUNK, min_rows=MIN_ROWS, **opts):
     """Like ``ndcodegen.build_library`` with the sampler ABI, but long fused loops run on the GPU.
 
     Returns ``(so_path, info)``; ``info["gpu_kernels"]`` lists the loops moved to the GPU and
     ``info["kept_on_cpu"]`` why the others were not. Raises ``NotImplementedError`` when no loop
     qualifies.
+
+    Options (keywords; issue #63): ``profile=True`` times every stage of every GPU loop
+    (``GpuModel.profile``). ``device_reduce`` adds the partial sums on the device and copies back
+    only the totals: ``None`` (default) does so for loops with at least ``DEVICE_REDUCE_MIN``
+    partial sums, ``True``/``False`` for every loop or none. ``host_buffers`` (default ``True``)
+    stages copies through host buffers of the device context instead of plain host memory.
     """
     from . import fusion_rewrites
     fgraph = fusion_rewrites.prepare(fgraph)
-    cg = GpuCodegen(fgraph, name, dtype, chunk, min_rows)
+    cg = GpuCodegen(fgraph, name, dtype, chunk, min_rows, **opts)
     body = cg.finish(cg.generate())
     if not cg.kernels:
         raise NotImplementedError("MojoND GPU: no loop can run on the GPU: " + "; ".join(cg.kept_on_cpu or ["no fused loop"]))
@@ -616,7 +750,9 @@ def build_gpu_library(fgraph, name, flat_input_dim, dtype="float64", chunk=CHUNK
     src = nd.HEADER.replace("{W}", str(nd.W)) + mm.prelude()
     src += f"""
 from max.gpu import thread_idx, block_idx, block_dim
-from max.gpu.host import DeviceContext, DeviceBuffer
+from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
+from std.memory import unsafe_memcpy
+from std.time import perf_counter_ns
 from std.math import exp
 {gpu_math.source(dtype)}
 comptime GPOS_INF = {T}(1.0) / {T}(0.0)
@@ -648,16 +784,18 @@ comptime GNAN = {T}(0.0) / {T}(0.0)
                                + build_hint(r.stdout + r.stderr))
     extra = np.concatenate(cg.extra).view(np.float64) if cg.extra else np.zeros(0)
     info = dict(consts=consts, extra=extra, xbase=xbase, source=src, src_path=srcf, kept_on_cpu=cg.kept_on_cpu,
+                options=dict(profile=cg.profile, device_reduce=cg.device_reduce, host_buffers=cg.host_buffers),
                 gpu_kernels=[{k: v for k, v in kern.items() if k != "source"} for kern in cg.kernels])
     return so, info
 
 
-def compile_model_gpu(model, name, dtype="float64", chunk=CHUNK, min_rows=MIN_ROWS):
+def compile_model_gpu(model, name, dtype="float64", chunk=CHUNK, min_rows=MIN_ROWS, **opts):
     """Compile a PyMC model's logp and gradient with its long data loops on the GPU.
 
     Same returns as ``ndlinker.compile_model_capi``: ``(so_path, data, dim, info)``. The library
     exports the sampler ABI with ``<name>_gpu_init`` (see ``docs/guide/c-abi.md``), so ``mojo-nuts``
     samples it directly. ``dtype`` is the device precision: Apple GPUs need ``"float32"``.
+    ``opts`` are the options of ``build_gpu_library``.
     """
     import pytensor
     from pytensor.compile.mode import Mode
@@ -666,7 +804,7 @@ def compile_model_gpu(model, name, dtype="float64", chunk=CHUNK, min_rows=MIN_RO
     q, lp, g, dim = flat_logp_grad(model)
     _Capture.sink.clear()
     pytensor.function([q], [lp, g], mode=Mode(_Capture(), QUERY))
-    so, info = build_gpu_library(_Capture.sink[-1], name, dim, dtype, chunk, min_rows)
+    so, info = build_gpu_library(_Capture.sink[-1], name, dim, dtype, chunk, min_rows, **opts)
     data = nd.pack_data(info["consts"])
     assert info["extra"].size == 0 or data.size == info["xbase"]
     return so, np.concatenate([data, info["extra"]]), dim, info
@@ -688,6 +826,27 @@ class GpuModel:
         self.handle = init(self.data.ctypes.data)
         if not self.handle:
             raise RuntimeError("no GPU context")
+        self._prof = getattr(self.lib, f"{name}_gpu_profile", None)
+        if self._prof is not None:
+            self._prof.restype, self._prof.argtypes = ctypes.c_int32, [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int32]
+            self._sync = getattr(self.lib, f"{name}_gpu_sync_ns")
+            self._sync.restype, self._sync.argtypes = ctypes.c_int64, [ctypes.c_void_p, ctypes.c_int32]
+
+    def profile(self, reset=True):
+        """Nanoseconds spent per stage since the last reset, for a library built with ``profile=True``.
+
+        Returns ``(stages, call)``: ``stages[k][s]`` for GPU loop ``k`` and stage ``STAGES[s]``,
+        and the time inside ``logp_grad`` (the GPU loops plus the model's CPU code).
+        """
+        if self._prof is None:
+            raise RuntimeError("library was not built with profile=True")
+        buf = np.zeros(4096, np.int64)
+        n = self._prof(self.handle, buf.ctypes.data, int(reset))
+        return buf[1:n - 1].reshape(-1, len(STAGES)), int(buf[n - 1])
+
+    def sync_ns(self, reps=200):
+        """Mean time of a ``synchronize`` with nothing enqueued (``profile=True`` libraries)."""
+        return int(self._sync(self.handle, reps))
 
     def __call__(self, x):
         x = np.ascontiguousarray(x, dtype=np.float64)
