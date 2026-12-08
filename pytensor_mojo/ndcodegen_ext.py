@@ -150,8 +150,9 @@ def _const_int(v):
 def _indices_static(x, idx, run_time_bounds=False):
     """True if every index is a constant int or a slice of constants (None allowed).
 
-    With ``run_time_bounds``, slice start / stop may also be integer expressions of shapes and
-    integer inputs (``ndcodegen.int_expr_ok``), for example the ``:n_steps`` of a Scan buffer.
+    With ``run_time_bounds``, slice start / stop and scalar indices may also be integer
+    expressions of shapes and integer inputs (``ndcodegen.int_expr_ok``), for example the
+    ``:n_steps`` of a Scan buffer or ``x[i]`` with an int64 input ``i`` (#28).
     """
     for it in idx:
         if isinstance(it, slice):
@@ -159,7 +160,7 @@ def _indices_static(x, idx, run_time_bounds=False):
                 if b is not None and _const_int(b) is None and not (
                         run_time_bounds and k < 2 and _nd().int_expr_ok(b)):
                     return False
-        elif _const_int(it) is None:
+        elif _const_int(it) is None and not (run_time_bounds and _nd().int_expr_ok(it)):
             return False
     return True
 
@@ -318,7 +319,7 @@ def _materialize(cg, var):
 
 
 def _view(cg, val, x, idx):
-    """(shape, strides, offset) of ``val[idx]`` for constant indices; ``val`` is a Buf of ``x``."""
+    """(shape, strides, offset) of ``val[idx]`` for constant or ``int_expr`` indices and bounds; ``val`` is a Buf of ``x``."""
     nd = _nd()
     shape, st, off = [], [], val.offset
     d = 0
@@ -354,7 +355,21 @@ def _view(cg, val, x, idx):
                 st.append(nd._mul(f"({s})", stride))
         else:
             i = _const_int(it)
-            ie = str(i) if i >= 0 else f"({n} - {-i})"
+            if i is None:
+                # run-time index (#28): Python negative indexing; out of range sets status 1
+                # and writes to element 0 instead of outside the buffer
+                e = cg.int_expr(it)
+                if e is None:
+                    raise NotImplementedError(_nd().INC_INDEX_MSG)
+                ie = cg.fresh("q")
+                cg.emit(f"var {ie} = Int({e})")
+                cg.emit(f"if {ie} < 0:")
+                cg.emit(f"    {ie} += {n}")
+                cg.emit(f"if {ie} < 0 or {ie} >= {n}:")
+                cg.emit("    status = Int32(1)          # index out of range")
+                cg.emit(f"    {ie} = 0")
+            else:
+                ie = str(i) if i >= 0 else f"({n} - {-i})"
             off = nd._add(off, nd._mul(ie, stride))
         d += 1
     shape += list(val.shape[d:])
@@ -1391,8 +1406,10 @@ def _adv_parse(node, inc):
 
 
 def _adv_layout(x, ents):
-    """``(B, first)``: the static broadcast shape of the index arrays (None if not static) and
-    where it goes in the result (the first index dim when the arrays are consecutive, else 0)."""
+    """``(B, first)``: the broadcast shape of the index arrays and where it goes in the result
+    (the first index dim when the arrays are consecutive, else 0). Each entry of ``B`` is an int,
+    or None when it is known only at run time (#28). ``(None, None)`` when two static extents
+    other than 1 differ (the arrays cannot broadcast)."""
     arrs = [e for e in ents if e is not None]
     pos = [d for d, e in enumerate(ents) if e is not None]
     consecutive = pos == list(range(pos[0], pos[0] + len(pos)))
@@ -1404,13 +1421,65 @@ def _adv_layout(x, ents):
             jj = j - (nb - e.type.ndim)
             if jj >= 0:
                 ext.add(e.type.shape[jj])
-        if None in ext:
-            return None, None
         ext.discard(1)
-        if len(ext) > 1:
+        static = ext - {None}
+        if len(static) > 1:
             return None, None
-        B.append(ext.pop() if ext else 1)
+        if static:
+            B.append(static.pop())
+        else:
+            B.append(None if None in ext else 1)
     return B, (pos[0] if consecutive else 0)
+
+
+def _adv_bshape(cg, arrs, Is, Bs):
+    """Int expressions of the broadcast shape ``Bs`` (from ``_adv_layout``) and, per index
+    array, a function giving its read index along each of its dims from the loop indices.
+
+    A run-time extent is the max of the arrays' extents there (NumPy broadcasting: each is 1 or
+    the common length). An array whose extent is known only at run time and that shares the
+    dim with another array reads element 0 when its extent is 1."""
+    nd = _nd()
+    nb = len(Bs)
+    B, read = [], []
+    for j, b in enumerate(Bs):
+        exts = []
+        for e, I in zip(arrs, Is):
+            jj = j - (nb - e.type.ndim)
+            if jj < 0 or e.type.shape[jj] == 1:
+                continue
+            if e.type.shape[jj] is not None:
+                exts.append(str(e.type.shape[jj]))
+            elif isinstance(I, nd.Buf):
+                exts.append(I.shape[jj])
+            else:
+                raise NotImplementedError("MojoND: advanced index array without a buffer and with a "
+                                          "run-time shape; give the index array a static shape")
+        if b is not None:
+            B.append(str(b))
+        elif len(exts) == 1:
+            B.append(exts[0])
+        else:
+            e0 = exts[0]
+            for e1 in exts[1:]:
+                e0 = f"max({e0}, {e1})"
+            B.append(e0)
+        read.append(exts)
+
+    def index(e, I, own):
+        """Read index of array ``e`` along its dims, ``own`` its loop indices."""
+        out = []
+        for jj in range(e.type.ndim):
+            j = jj + nb - e.type.ndim
+            s = e.type.shape[jj]
+            if s == 1:
+                out.append("0")
+            elif s is None and len(read[j]) > 1:
+                out.append(f"({own[jj]} if ({I.shape[jj]}) != 1 else 0)")
+            else:
+                out.append(own[jj])
+        return out
+    return B, index
 
 
 def _adv_claims(node, inc):
@@ -1421,11 +1490,7 @@ def _adv_claims(node, inc):
     if x.type.dtype != "float64" or node.outputs[0].type.dtype != "float64":
         return False
     arrs = [e for e in ents if e is not None]
-    if all(e.type.ndim == 1 for e in arrs) and _consecutive(ents):
-        ok = True                              # 1-D arrays: lengths may be runtime (as before)
-    else:
-        ok = _adv_layout(x, ents)[0] is not None
-    if not ok:
+    if _adv_layout(x, ents)[0] is None:        # extents may be run-time (#28), not conflicting
         return False
     simple = x.type.ndim == 1 and len(arrs) == 1 and arrs[0].type.ndim == 1
     if inc:                                    # 1-D gather / scatter-add stay in ndcodegen (fused)
@@ -1461,14 +1526,8 @@ def _advanced(cg, node):
         cg.vals[o] = nd.RowGather(X, Is[0], shape)
         return
     xs = [_sdim(x, X, d) for d in range(x.type.ndim)]
-    if all(e.type.ndim == 1 for e in arrs) and _consecutive(ents):
-        L = next((str(e.type.shape[0]) for e in arrs if e.type.shape[0] not in (None, 1)), None)
-        if L is None:
-            L = next((I.shape[0] for e, I in zip(arrs, Is) if e.type.shape[0] != 1), "1")
-        B, first = [L], ents.index(arrs[0])
-    else:
-        Bs, first = _adv_layout(x, ents)
-        B = [str(b) for b in Bs]
+    Bs, first = _adv_layout(x, ents)
+    B, read_index = _adv_bshape(cg, arrs, Is, Bs)
     slice_dims = [d for d, e in enumerate(ents) if e is None]
     if first == ents.index(arrs[0]) and _consecutive(ents):
         p = first
@@ -1500,8 +1559,7 @@ def _advanced(cg, node):
             cg.emit(f"var {q} = Int({cg.scalar_of(I)})")
         else:
             own = bl[len(bl) - e.type.ndim:]
-            use = ["0" if e.type.shape[j] == 1 else own[j] for j in range(e.type.ndim)]
-            cg.emit(f"var {q} = Int({cg.scalar_of(I, use)})")
+            cg.emit(f"var {q} = Int({cg.scalar_of(I, read_index(e, I, own))})")
         if not _nonneg_const(e):
             cg.emit(f"if {q} < 0:")
             cg.emit(f"    {q} += {xs[d]}")

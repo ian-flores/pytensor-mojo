@@ -104,7 +104,8 @@ def test_missing_ops_now_empty_for_gallery_patterns():
 
 
 def test_missing_ops_still_reports_unsupported_indexing():
-    """Index arrays of rank > 1 with runtime shapes, and bool masks, are not emitted."""
+    """Bool masks computed from model variables are not emitted. Index arrays of rank > 1 with
+    runtime shapes are, since #28."""
     from pytensor.compile.mode import Mode
     from pytensor_mojo.ndcodegen import missing_ops
     from pytensor_mojo.ndlinker import QUERY, _Capture
@@ -112,7 +113,8 @@ def test_missing_ops_still_reports_unsupported_indexing():
     I = pt.lmatrix("I")                        # runtime shape
     _Capture.sink.clear()
     pytensor.function([W, I], W[I, I].sum(), mode=Mode(_Capture(), QUERY))
-    assert "AdvancedSubtensor[N-d source or several index arrays]" in missing_ops(_Capture.sink[-1])[0]
+    assert missing_ops(_Capture.sink[-1]) == ([], [])
+    same_as_c([W, I], [W[I, I].sum(), W[I, I] * 2.0], [rng.normal(size=(5, 5)), np.array([[0, 4], [2, 2], [1, 3]])])
     x = pt.dvector("x", shape=(6,))
     _Capture.sink.clear()
     pytensor.function([x], x[x > 0].sum(), mode=Mode(_Capture(), QUERY))
