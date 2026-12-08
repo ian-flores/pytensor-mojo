@@ -253,7 +253,8 @@ CPU threads, and the four chains queue for the one GPU.
 ### Many chains
 
 4,096 chains, 300 warmup transitions and 200 kept draws per chain (819,200 draws), on the same
-L4, in 32-bit. The CPU column is NUTS with 4 chains of 10,000 draws (40,000 draws) on 4 threads
+L4, in 32-bit. These runs predate the warmup schedule of
+[#98](https://github.com/ian-flores/pytensor-mojo/pull/98) and have not been repeated since. The CPU column is NUTS with 4 chains of 10,000 draws (40,000 draws) on 4 threads
 of that machine, for scale; the two are different samplers.
 
 | Model | GPU warmup | GPU sampling | Smallest effective sample size | CPU NUTS | Smallest effective sample size |
@@ -268,18 +269,58 @@ With 65,536 chains, eight schools produces 13.1 million draws in 0.37 s of sampl
 0.38 s of warmup. In 64-bit the same runs take 2x (eight schools) to 12x (the regressions)
 longer.
 
-Warmup dominates for the three models with thousands of rows: it starts from a small step
-size, where every transition takes up to 64 leapfrog steps, and each step evaluates every row
-for every chain. For those models the CPU gets to a usable posterior sooner; the GPU path is
-for small models.
+In these runs warmup dominates for the three models with thousands of rows: the warmup of the
+time set its step size by the narrowest parameter until the first mass-matrix estimate, at 30%
+of warmup, so transitions ran at the cap of 64 leapfrog steps, and each step evaluates every
+row for every chain. Warmup now estimates the mass matrix from 5% of warmup and searches for
+the step size after each estimate; on the M1 Pro that made warmup 2x to 9x faster for these
+models ([details](gpu.md#limits)). The L4 has not been re-measured. With thousands of rows the
+CPU may still reach a usable posterior sooner; the GPU path is for small models.
 
 **The posteriors match.** Against the CPU NUTS run, posterior means differ by at most 0.015
 posterior standard deviations and standard deviations by at most 2%, for all five models in
 both precisions. R-hat across the GPU chains is at most 1.018 (Beta-Binomial) and 1.011 for
 the others.
 
-**Limits.** Measured on one GPU model (L4) and synthetic data. The CPU columns are
-pytensor-mojo on the GPU machine's own Xeon; nutpie was not run on that machine. Apple GPUs work in 32-bit only
+### The five benchmark models on a GPU
+
+The five models of [the benchmark above](#five-models-measured-carefully), with the same
+priors and data generators, at sizes where a GPU can help. Four of them have a loop over the
+data that `sample(model, device="gpu")` moves to the GPU once it has 2,048 rows or more (groups,
+for the Beta-Binomial, which has one parameter per group; at the 200 groups of the benchmark
+above it stays on the CPU). Eight schools has 8 rows: the large-data path refuses it with
+`NotImplementedError`, and it is sampled with the many-chain path instead. All tables here
+are generated from the records of `gpu/generated_check.py` (`gpu/l4_run.py` runs every step);
+a GPU with no record has no row or column.
+
+**The posteriors match.** The GPU run against pytensor-mojo's CPU run of the same model and
+data:
+
+--8<-- "gpu_match.md"
+
+**Where the GPU starts to win.** One log-probability-and-gradient evaluation, GPU against the
+generated CPU kernel:
+
+--8<-- "gpu_crossover.md"
+
+The Apple M1 Pro was busy with other programs during these measurements (load average below
+each table), which slows both the CPU and the GPU timings by amounts that were not measured:
+its crossovers are approximate.
+
+--8<-- "gpu_sweep.md"
+
+**Against nutpie on the same machine.** Sampling the same model and data with the GPU,
+with pytensor-mojo on the CPU and with nutpie:
+
+--8<-- "gpu_nutpie.md"
+
+No machine has a record of this comparison on the page yet. A run on the Apple M1 Pro
+(`bench/gpu-m1pro/issue56/compare_busy.jsonl`) was taken while unrelated programs kept the load
+average between 11 and 195, so its times are not shown.
+
+**Limits.** Measured on one NVIDIA GPU model (L4), one Apple GPU and synthetic data. In the large-data and
+many-chain tables the CPU columns are pytensor-mojo on the GPU machine's own Xeon; nutpie was
+not run for those. Apple GPUs work in 32-bit only
 and are slower per call, so the large-data path pays off later there (from a few hundred
 thousand rows). The many-chain sampler is HMC with a fixed trajectory length, not NUTS. The
 logs are in `bench/gcp/gpu-l4/`, and progress is tracked in

@@ -47,10 +47,22 @@ Beta-Binomial and Poisson models with one parameter per row.
 
 **When it pays off.** Each call to the GPU has a fixed cost (about 0.2 ms on an NVIDIA L4,
 0.5 ms on an Apple M1 Pro; see [Where a GPU call spends its time](#where-a-gpu-call-spends-its-time)),
-and the four chains of a NUTS run share the one GPU. Expect a
-gain from roughly 100,000 rows on NVIDIA and a few hundred thousand on Apple; below that the
-CPU is faster. A model with one parameter per row gains least, because its parameters and
-gradient cross between CPU and GPU on every evaluation.
+and the four chains of a NUTS run share the one GPU. Below some number of rows the CPU is
+faster. For four of the five benchmark models, measured
+([details](benchmarks-full.md#the-five-benchmark-models-on-a-gpu)):
+
+--8<-- "gpu_crossover.md"
+
+The Apple M1 Pro numbers were measured on a busy machine (other programs ran at the same
+time; the load averages are on the benchmark page), so its crossovers are approximate.
+
+On an NVIDIA L4, an earlier hand-written Poisson regression kernel became faster than one
+CPU thread at about 50,000 rows in 32-bit and 150,000 in 64-bit
+([issue #56](https://github.com/ian-flores/pytensor-mojo/issues/56)), before the changes
+described in [Where a GPU call spends its time](#where-a-gpu-call-spends-its-time).
+
+A model with one parameter per row (the Beta-Binomial here) gains least, because its
+parameters and gradient cross between CPU and GPU on every evaluation.
 
 ## Many chains
 
