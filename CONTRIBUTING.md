@@ -56,7 +56,8 @@ in 32-bit on the Apple GPU. For 64-bit, use an NVIDIA GPU; this is how they were
    pixi run pytest tests/test_gpu.py tests/test_gpu_codegen.py tests/test_gpu_chains.py
    ```
 
-   On Linux the tests run both precisions (76 passed on the L4, in about 11 minutes).
+   On Linux the tests run both precisions (76 passed on the L4, in about 11 minutes; ten of
+   those covered the eight-schools prototypes now in `gpu/archive/`, so 66 remain).
 3. Optional: `pixi run python gpu/math_survey.py --float64 --json out.json` repeats the
    survey of math functions behind the table on the GPU page (results in `bench/gpu-math/`),
    and `pixi run python gpu/chains_check.py --float64` compares the many-chain sampler with
