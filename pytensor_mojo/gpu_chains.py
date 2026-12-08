@@ -94,12 +94,15 @@ def _std_normal(u: T) -> T:
 def _mc_eval(
     qb: Pointer[T, MutAnyOrigin],
     lpb: Pointer[T, MutAnyOrigin],
+    gb: Pointer[T, MutAnyOrigin],
+    db: Pointer[Int32, MutAnyOrigin],
     wb: Pointer[T, MutAnyOrigin],
     gdata: Pointer[T, MutAnyOrigin],
     gidata: Pointer[Int32, MutAnyOrigin],
     n: Int32,
 ):
-    # logp and gradient at every chain's position; the gradient is left in the work block
+    # logp and gradient at every chain's position, kept for the next transition (the gradient
+    # is also left in the work block); clears the divergence counts
     var c = Int(block_idx.x * block_dim.x + thread_idx.x)
     if c >= Int(n):
         return
@@ -108,11 +111,16 @@ def _mc_eval(
         q[unsafe_offset=k] = qb[unsafe_offset=c * D + k]
     var rc = _lg(q, q.unsafe_offset(2 * D), q.unsafe_offset(3 * D), gdata, gidata, q.unsafe_offset(3 * D + 1))
     lpb[unsafe_offset=c] = q[unsafe_offset=3 * D] if rc == 0 else GNAN
+    for k in range(D):
+        gb[unsafe_offset=c * D + k] = q[unsafe_offset=2 * D + k]
+    db[unsafe_offset=c] = 0
 
 
 def _mc_step(
     qb: Pointer[T, MutAnyOrigin],
     lpb: Pointer[T, MutAnyOrigin],
+    gb: Pointer[T, MutAnyOrigin],
+    db: Pointer[Int32, MutAnyOrigin],
     accb: Pointer[T, MutAnyOrigin],
     minv: Pointer[T, MutAnyOrigin],
     wb: Pointer[T, MutAnyOrigin],
@@ -122,6 +130,7 @@ def _mc_step(
     n_leap: Int32,
     iteration: UInt32,
     seed: UInt32,
+    count_div: Int32,
     n: Int32,
 ):
     var c = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -133,10 +142,13 @@ def _mc_step(
     var g = q.unsafe_offset(2 * D)
     var lpv = q.unsafe_offset(3 * D)
     var scr = q.unsafe_offset(3 * D + 1)
+    # start from the stored position, logp and gradient: no evaluation needed. A NaN logp marks
+    # a starting point the model rejects.
     for k in range(D):
         q[unsafe_offset=k] = qb[unsafe_offset=c * D + k]
-    var bad = _lg(q, g, lpv, gdata, gidata, scr) != 0
-    var lp0 = lpv[unsafe_offset=0]
+        g[unsafe_offset=k] = gb[unsafe_offset=c * D + k]
+    var lp0 = lpb[unsafe_offset=c]
+    var bad = Bool(lp0 != lp0)
     # step size jittered per chain and iteration, so no chain sits on a resonant trajectory
     var eps = eps0 * (T(0.8) + T(0.4) * _uniform(seed, iteration, cu, UInt32(D)))
     # momentum p ~ N(0, 1 / minv), then the first half step
@@ -164,17 +176,23 @@ def _mc_step(
     var a = T(0)
     if not bad and dh == dh:  # an invalid point or NaN (a divergent trajectory) is rejected
         a = T(1) if dh >= T(0) else exp(dh)
+    # divergent: the trajectory left the support, or the energy error is not finite or above 1000
+    if count_div != 0 and (bad or not (dh > T(-1000))):
+        db[unsafe_offset=c] = db[unsafe_offset=c] + 1
     accb[unsafe_offset=c] = a
     if _uniform(seed, iteration, cu, UInt32(D + 1)) < a:
         lpb[unsafe_offset=c] = lp
         for k in range(D):
             qb[unsafe_offset=c * D + k] = q[unsafe_offset=k]
+            gb[unsafe_offset=c * D + k] = g[unsafe_offset=k]
 
 
 struct _State(Movable):
     var ctx: DeviceContext
     var qb: DeviceBuffer[GDT]
     var lb: DeviceBuffer[GDT]
+    var gb: DeviceBuffer[GDT]
+    var db: DeviceBuffer[DType.int32]
     var ab: DeviceBuffer[GDT]
     var mb: DeviceBuffer[GDT]
     var wb: DeviceBuffer[GDT]
@@ -186,6 +204,8 @@ struct _State(Movable):
         self.ctx = DeviceContext()
         self.qb = self.ctx.enqueue_create_buffer[GDT](n * D)
         self.lb = self.ctx.enqueue_create_buffer[GDT](n)
+        self.gb = self.ctx.enqueue_create_buffer[GDT](n * D)
+        self.db = self.ctx.enqueue_create_buffer[DType.int32](n)
         self.ab = self.ctx.enqueue_create_buffer[GDT](n)
         self.mb = self.ctx.enqueue_create_buffer[GDT](D)
         self.wb = self.ctx.enqueue_create_buffer[GDT](n * WS)
@@ -214,8 +234,8 @@ def __NAME___mc_set_state(handle: Int, q: Pointer[T, MutAnyOrigin]) abi("C") -> 
     try:
         st[].qb.enqueue_copy_from(q)
         st[].ctx.enqueue_function[_mc_eval](
-            st[].qb.unsafe_ptr(), st[].lb.unsafe_ptr(), st[].wb.unsafe_ptr(), st[].fd.unsafe_ptr(),
-            st[].id.unsafe_ptr(), Int32(n), grid_dim=(n + BLOCK - 1) // BLOCK, block_dim=BLOCK)
+            st[].qb.unsafe_ptr(), st[].lb.unsafe_ptr(), st[].gb.unsafe_ptr(), st[].db.unsafe_ptr(),
+            st[].wb.unsafe_ptr(), st[].fd.unsafe_ptr(), st[].id.unsafe_ptr(), Int32(n), grid_dim=(n + BLOCK - 1) // BLOCK, block_dim=BLOCK)
         st[].ctx.synchronize()
         return 0
     except:
@@ -224,15 +244,15 @@ def __NAME___mc_set_state(handle: Int, q: Pointer[T, MutAnyOrigin]) abi("C") -> 
 
 @export
 def __NAME___mc_step(handle: Int, eps: T, n_leap: Int32, iteration: UInt32, seed: UInt32,
-                     inv_mass: Pointer[T, MutAnyOrigin]) abi("C") -> Int32:
+                     inv_mass: Pointer[T, MutAnyOrigin], count_div: Int32) abi("C") -> Int32:
     var st = Pointer[_State, MutAnyOrigin](unsafe_from_address=handle)
     var n = st[].n
     try:
         st[].mb.enqueue_copy_from(inv_mass)
         st[].ctx.enqueue_function[_mc_step](
-            st[].qb.unsafe_ptr(), st[].lb.unsafe_ptr(), st[].ab.unsafe_ptr(), st[].mb.unsafe_ptr(),
-            st[].wb.unsafe_ptr(), st[].fd.unsafe_ptr(), st[].id.unsafe_ptr(),
-            eps, n_leap, iteration, seed, Int32(n), grid_dim=(n + BLOCK - 1) // BLOCK, block_dim=BLOCK)
+            st[].qb.unsafe_ptr(), st[].lb.unsafe_ptr(), st[].gb.unsafe_ptr(), st[].db.unsafe_ptr(),
+            st[].ab.unsafe_ptr(), st[].mb.unsafe_ptr(), st[].wb.unsafe_ptr(), st[].fd.unsafe_ptr(),
+            st[].id.unsafe_ptr(), eps, n_leap, iteration, seed, count_div, Int32(n), grid_dim=(n + BLOCK - 1) // BLOCK, block_dim=BLOCK)
         return 0
     except:
         return 1
@@ -251,6 +271,18 @@ def __NAME___mc_get(handle: Int, which: Int32, dst: Pointer[T, MutAnyOrigin]) ab
             st[].lb.enqueue_copy_to(dst)
         else:
             st[].wb.enqueue_copy_to(dst)
+        st[].ctx.synchronize()
+        return 0
+    except:
+        return 1
+
+
+@export
+def __NAME___mc_divergent(handle: Int, dst: Pointer[Int32, MutAnyOrigin]) abi("C") -> Int32:
+    # divergent transitions counted per chain since the last set_state (n int32)
+    var st = Pointer[_State, MutAnyOrigin](unsafe_from_address=handle)
+    try:
+        st[].db.enqueue_copy_to(dst)
         st[].ctx.synchronize()
         return 0
     except:
@@ -392,17 +424,20 @@ class ChainModel:
         L = self._lib = ctypes.CDLL(str(so))
         real = ctypes.c_float if self.dtype == np.float32 else ctypes.c_double
         f = lambda s: getattr(L, f"{name}_mc_{s}")  # noqa: E731
-        self._init, self._set, self._step, self._get, self._free = (f(s) for s in ("init", "set_state", "step", "get", "free"))
+        self._init, self._set, self._step, self._get, self._div, self._free = (
+            f(s) for s in ("init", "set_state", "step", "get", "divergent", "free"))
         self._init.restype = ctypes.c_void_p
         self._init.argtypes = [ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p]
         self._set.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        self._step.argtypes = [ctypes.c_void_p, real, ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+        self._step.argtypes = [ctypes.c_void_p, real, ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+                               ctypes.c_int32]
         self._get.argtypes = [ctypes.c_void_p, ctypes.c_int32, ctypes.c_void_p]
+        self._div.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         self._free.argtypes = [ctypes.c_void_p]
         self._h, self.chains = None, 0
 
     def start(self, q):
-        """Put one chain at each row of ``q`` (chains x dim)."""
+        """Put one chain at each row of ``q`` (chains x dim); clears the divergence counts."""
         q = np.ascontiguousarray(q, self.dtype)
         if q.ndim != 2 or q.shape[1] != self.dim:
             raise ValueError(f"expected (chains, {self.dim}) positions, got {q.shape}")
@@ -415,10 +450,22 @@ class ChainModel:
         if self._set(self._h, q.ctypes.data):
             raise RuntimeError("GPU launch failed")
 
-    def step(self, eps, n_leapfrog, iteration, seed, inv_mass):
+    def step(self, eps, n_leapfrog, iteration, seed, inv_mass, count_divergent=False):
+        """One HMC transition of every chain. With ``count_divergent`` each chain counts its
+        divergent transitions on the device (see ``divergent``)."""
         m = np.ascontiguousarray(inv_mass, self.dtype)
-        if self._step(self._h, float(eps), int(n_leapfrog), int(iteration), int(seed) & 0xFFFFFFFF, m.ctypes.data):
+        if self._step(self._h, float(eps), int(n_leapfrog), int(iteration), int(seed) & 0xFFFFFFFF, m.ctypes.data,
+                      int(bool(count_divergent))):
             raise RuntimeError("GPU launch failed")
+
+    def divergent(self):
+        """Divergent transitions per chain since ``start``, among those stepped with
+        ``count_divergent``: the trajectory left the support, or its energy error was not finite
+        or above 1000."""
+        out = np.empty(self.chains, np.int32)
+        if self._div(self._h, out.ctypes.data):
+            raise RuntimeError("GPU copy failed")
+        return out
 
     def _read(self, which, shape, out=None):
         out = np.empty(shape, self.dtype) if out is None else out
@@ -460,8 +507,12 @@ def sample_chains(model, chains=1024, tune=300, draws=200, *, seed=1, dtype=None
 
     Returns ``(draws, info)``: ``draws`` is a (chains, draws, dim) float64 array in the
     unconstrained space, in the order of ``model.value_vars``; ``info`` has the adapted step size,
-    the inverse mass matrix, timings and the mean acceptance. ``path_length`` is the trajectory
-    length in units of the adapted scale of each parameter.
+    the inverse mass matrix, timings, the mean acceptance and ``n_divergent``, the number of
+    divergent transitions after warmup summed over chains (``divergent_per_chain`` has the
+    counts per chain). A transition is divergent when its trajectory leaves the support or its
+    energy error is not finite or above 1000; it is counted on the device, with no extra copy
+    per transition. ``path_length`` is the trajectory length in units of the adapted scale of
+    each parameter.
 
     With ``return_inferencedata=True`` the first element is an ArviZ DataTree laid out like
     ``sample``'s instead (constrained values, deterministics). That conversion evaluates the
@@ -492,12 +543,36 @@ def sample_chains(model, chains=1024, tune=300, draws=200, *, seed=1, dtype=None
         inv_mass = np.ones(D, dt)
         log_eps, it = np.log(0.05), 0
         n_leap = lambda: int(np.clip(round(path_length / np.exp(log_eps)), 1, max_leapfrog))  # noqa: E731
-        mass_updates = {int(tune * f) for f in (0.3, 0.5, 0.7)}
+
+        def find_step_size(log_eps, it):
+            # double or halve the step size with one-leapfrog transitions until the mean
+            # acceptance crosses the target; returns the last one at or above it. These are real
+            # transitions, so they also move the chains.
+            above = None
+            for _ in range(12):
+                cm.step(np.exp(log_eps), 1, it, seed, inv_mass)
+                it += 1
+                now = float(cm.accept().mean()) > target_accept
+                if above is not None and now != above:
+                    return (log_eps if now else log_eps - np.log(2)), it
+                above = now
+                log_eps += np.log(2) if now else -np.log(2)
+            return log_eps, it
+
+        # The mass matrix is re-estimated from the spread of the chains early and often: with
+        # thousands of chains the spread is a usable estimate after a few transitions, and until
+        # the first estimate the scale of each parameter is unknown, so the step size is set by
+        # the narrowest one and trajectories are capped at 8 leapfrog steps.
+        mass_updates = sorted({int(tune * f) for f in (0.05, 0.1, 0.2, 0.35, 0.5, 0.7)})
+        first_update = mass_updates[0]
         t0 = time.perf_counter()
-        since = 0
+        log_eps, it = find_step_size(log_eps, it)
+        since, warm_leap = 0, 0
         for w in range(tune):
-            cm.step(np.exp(log_eps), n_leap(), it, seed, inv_mass)
+            L = min(n_leap(), 8) if w <= first_update else n_leap()
+            cm.step(np.exp(log_eps), L, it, seed, inv_mass)
             it += 1
+            warm_leap += L
             # step size: stochastic approximation toward the target mean acceptance, restarted
             # whenever the mass matrix changes (the right step size changes with it)
             log_eps += (float(cm.accept().mean()) - target_accept) * 2.0 / (since + 10) ** 0.6
@@ -506,21 +581,26 @@ def sample_chains(model, chains=1024, tune=300, draws=200, *, seed=1, dtype=None
                 # diagonal mass matrix from the spread of the chains themselves
                 inv_mass = np.maximum(cm.positions().astype(np.float64).var(axis=0), 1e-10).astype(dt)
                 since = 0
+                log_eps, it = find_step_size(log_eps, it)
         warm_s = time.perf_counter() - t0
+        warm_steps = it
         eps, L = float(np.exp(log_eps)), n_leap()
         out = np.empty((draws, chains, D), dt)
         acc = 0.0
         t0 = time.perf_counter()
         for d in range(draws):
-            cm.step(eps, L, it, seed, inv_mass)
+            cm.step(eps, L, it, seed, inv_mass, count_divergent=True)
             it += 1
             cm.positions(out[d])
             acc += float(cm.accept().mean()) if d % 10 == 0 else 0.0
+        div = cm.divergent()
         draw_s = time.perf_counter() - t0
         U = np.ascontiguousarray(out.transpose(1, 0, 2), np.float64)
         info = dict(chains=chains, tune=tune, draws=draws, dim=D, dtype=str(dt), step_size=eps, n_leapfrog=L,
                     mean_accept=acc / max(len(range(0, draws, 10)), 1), warmup_seconds=warm_s,
-                    sampling_seconds=draw_s, inv_mass=inv_mass.astype(np.float64).tolist())
+                    warmup_transitions=warm_steps, warmup_leapfrog_steps=warm_leap + warm_steps - tune,
+                    sampling_seconds=draw_s, n_divergent=int(div.sum()), divergent_per_chain=div,
+                    inv_mass=inv_mass.astype(np.float64).tolist())
         if not return_inferencedata:
             return U, info
         raw = dict(dim=D, sample_seconds=draw_s,
@@ -529,6 +609,7 @@ def sample_chains(model, chains=1024, tune=300, draws=200, *, seed=1, dtype=None
         tree = raw_to_datatree(model, raw, source_model=source, tuning_steps=tune)
         tree.attrs["sampler"] = "many-chain HMC on the GPU (pytensor_mojo.gpu_chains)"
         tree.attrs["device"] = f"gpu ({dt})"
+        tree.attrs["n_divergent"] = int(div.sum())  # per-draw flags are not recorded on the device
         return tree, info
     finally:
         cm.close()

@@ -63,6 +63,26 @@ def test_invalid_points_are_reported_and_rejected(gpu):
     assert abs(x.mean() - np.sqrt(2 / np.pi)) < 0.03
 
 
+def test_divergences_are_counted_on_the_device(gpu):
+    """Centered eight schools diverges in the neck of its funnel; a normal mean model does not."""
+    import pymc as pm
+    from pytensor_mojo import eight_schools_ref as es, gpu_chains as gc
+    with pm.Model() as centered:
+        mu = pm.Normal("mu", np.float64(0), np.float64(5))
+        tau = pm.HalfCauchy("tau", np.float64(5))
+        theta = pm.Normal("theta", mu, tau, shape=8)
+        pm.Normal("y", theta, sigma=es.SIGMA, observed=es.Y)
+    _, info = gc.sample_chains(centered, chains=512, tune=200, draws=100, dtype=_dtype(), name="tmc_div_c")
+    assert info["divergent_per_chain"].shape == (512,)
+    assert info["n_divergent"] == int(info["divergent_per_chain"].sum())
+    assert info["n_divergent"] > 50, info["n_divergent"]
+    with pm.Model() as normal:
+        m = pm.Normal("m", np.float64(0), np.float64(10))
+        pm.Normal("y", m, np.float64(1), observed=np.random.default_rng(0).normal(1.0, 1.0, size=50))
+    _, info = gc.sample_chains(normal, chains=512, tune=200, draws=100, dtype=_dtype(), name="tmc_div_n")
+    assert info["n_divergent"] <= 2, info["n_divergent"]
+
+
 def test_small_multivariate_model_runs_on_the_device(gpu):
     """An LKJ prior and a multivariate normal likelihood: small matrices are unrolled to scalars."""
     import pymc as pm

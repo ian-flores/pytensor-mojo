@@ -73,6 +73,7 @@ def compare(which, dtype, chains=4096, tune=300, draws=200, cpu_draws=10000, see
                 gpu_draws=chains * draws, step_size=round(info["step_size"], 4), n_leapfrog=info["n_leapfrog"],
                 mean_accept=round(info["mean_accept"], 3),
                 gpu_warmup_seconds=round(info["warmup_seconds"], 3),
+                gpu_warmup_leapfrog_steps=info["warmup_leapfrog_steps"], gpu_n_divergent=info["n_divergent"],
                 gpu_sampling_seconds=round(info["sampling_seconds"], 3), gpu_wall_seconds=round(wall, 2),
                 cpu_nuts_draws=4 * cpu_draws, cpu_nuts_seconds=round(c["sample_seconds"], 3),
                 max_mean_diff_in_sd=round(float(np.max(np.abs(gm - cmn) / cs)), 4),

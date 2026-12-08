@@ -57,23 +57,32 @@ from pytensor_mojo import gpu_chains
 
 draws, info = gpu_chains.sample_chains(model, chains=4096, tune=300, draws=200)
 draws.shape        # (4096, 200, dim): unconstrained values, in the order of model.value_vars
-info["step_size"], info["n_leapfrog"], info["mean_accept"]
+info["step_size"], info["n_leapfrog"], info["mean_accept"], info["n_divergent"]
 
 idata, info = gpu_chains.sample_chains(model, chains=256, return_inferencedata=True)
 ```
 
 Every chain is one GPU thread that evaluates the whole model. One launch moves all chains by
-one HMC transition; chain positions stay on the GPU. During warmup the CPU adapts one step
-size and one diagonal mass matrix for all chains, from the acceptance rate and the spread of
-the chains.
+one HMC transition; chain positions, log-probabilities and gradients stay on the GPU, so a
+transition with L leapfrog steps evaluates the model L times. During warmup the CPU adapts one
+step size and one diagonal mass matrix for all chains, from the acceptance rate and the spread
+of the chains. The mass matrix is re-estimated at 5%, 10%, 20%, 35%, 50% and 70% of warmup;
+after each estimate a few one-step transitions double or halve the step size until the
+acceptance rate crosses the target, and before the first estimate trajectories are capped at
+8 leapfrog steps.
 
 Differences from `sample()`:
 
 - **HMC, not NUTS.** Every transition takes the same number of leapfrog steps, set from
   `path_length` and the adapted step size. Posteriors that need very different trajectory
   lengths in different regions (strong funnels) mix more slowly than under NUTS.
-- **No divergence report.** A trajectory that leaves the support or overflows is rejected and
-  the chain stays where it was.
+- **Divergences are counted, not located.** A trajectory that leaves the support, or whose
+  energy error is not finite or above 1000, is rejected and counted on the GPU.
+  `info["n_divergent"]` is the total after warmup and `info["divergent_per_chain"]` the count
+  per chain; which draws diverged is not recorded, so the DataTree's `diverging` is all false
+  and the total is in its attributes. With 512 chains and 100 draws each, centered eight
+  schools reports about 2,400 divergent transitions (4.7%) and the non-centered model about 55
+  (0.1%).
 - **Short chains.** The default is 200 draws per chain after 300 warmup transitions. The
   precision comes from the number of chains.
 - **The DataTree is optional**, because building it evaluates the model once per draw on the
@@ -90,7 +99,8 @@ the number of chains rather than their length. It suits ensemble and SMC-style m
 and simulation-based checks, and quick posteriors of models with up to a few thousand data
 rows. On Apple GPUs it runs in 32-bit floating point, because the hardware has no 64-bit. It
 is not a replacement for `sample()`: it runs HMC with a fixed number of leapfrog steps, not
-NUTS. It reports no divergences, and it is not meant for large-data models; use
+NUTS. It counts divergent transitions but has no other divergence diagnostics, and it is not
+meant for large-data models; use
 `sample(model, device="gpu")` for those, or the CPU. Supported: any model whose whole logp
 and gradient the generator can emit as one device function, using the math functions listed
 on this page and small unrolled matrices. Other models are refused with
@@ -150,9 +160,21 @@ tests on such a machine are in
   pays the fixed cost several times per evaluation. Where the fixed cost and the copy time go
   has not been broken down yet
   ([#63](https://github.com/ian-flores/pytensor-mojo/issues/63)).
-- Many-chain warmup is slow for models with thousands of rows (14 s to 46 s on the L4 for the
-  benchmark models with 5,000 to 10,000 rows); CPU NUTS reaches a usable posterior sooner
-  there.
+- Many-chain warmup is slow for models with thousands of rows. On the L4, measured before the
+  warmup change described here, it took 14 s to 46 s for the benchmark models with 5,000 to
+  10,000 rows. Measured on the M1 Pro for the Poisson regression, 94% of warmup was leapfrog steps (9,001
+  steps at 1.8 ms each, of 17.5 s): until the first mass-matrix estimate, at 30% of warmup, the
+  step size was set by the narrowest parameter, so transitions ran at the 64-step cap. Host
+  adaptation and mass-matrix copies took under 0.1%, and compilation (6 s) is not counted in
+  warmup. Warmup now estimates the mass matrix from 5% of warmup and searches for the step size
+  after each estimate. On the M1 Pro, 4,096 chains and 300 warmup transitions: Poisson
+  regression (10,000 rows) 17.1 s before, 1.9 s after; robust Student-t regression (5,000 rows)
+  23.4 s before, 2.6 s after; hierarchical linear regression (10,000 rows) 255 s before, 27 s
+  after; Beta-Binomial 7.7 s before, 3.4 s after. For the hierarchical regression the old
+  warmup also ended with a poor mass matrix (31 leapfrog steps per draw, R-hat 1.07 across
+  chains), so its sampling went from 93 s to 6.5 s too. Posterior means still agree with CPU
+  NUTS within 0.016 posterior sd for all five models (0.015 before). The L4 has not been
+  re-measured. With thousands of rows the CPU may still reach a usable posterior sooner.
 - No GPU runs in continuous integration: the GPU tests are skipped where no GPU is present.
 
 Progress and open questions are in
