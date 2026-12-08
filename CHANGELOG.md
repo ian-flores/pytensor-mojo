@@ -312,8 +312,25 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   mode give NaN (no asymptotic expansion). The inverses (`GammaIncInv`, `GammaIncCInv`,
   `BetaIncInv`) are not planned for now: they appear in quantile functions, not in logp.
 
+- Shapes known only at run time (#28). `compile_model_capi` and the GPU entry points now
+  freeze `pm.Data` and mutable dims as `sample()` does, so models with data containers
+  compile directly and keep the order of `model.value_vars`. `Reshape` takes a target that
+  is an integer expression of shapes and int64 inputs (one `-1` allowed);
+  `set_subtensor` / `inc_subtensor` take a scalar index of the same kind (`x[i]`, negative
+  indices included, bounds-checked); advanced indexing takes index arrays of any rank with
+  run-time shapes. Errors for shapes, reshape targets and indices computed from float data,
+  and for free variables without a resolvable shape, now name the workaround. Mat-vecs and
+  scatter-adds whose sizes are unknown at compile time use unfused loops
+  (`tests/test_runtime_shapes.py`).
+
 ### Fixed
 
+- `inc_subtensor(x[idx], v)` with a rank-2 index array of run-time shape scattered only the
+  first column of `idx`, with no error (#28).
+- `KeyError: MatrixTranspose.0` when a loop fused `X.T @ r` for a matrix `X` that is a
+  function input, as in the gradient of `X @ b` (#86).
+- `X @ b` with an inner dimension unknown at compile time no longer raises
+  `runtime K in fused rowdot`; it uses the unfused mat-vec loop (#28).
 - The flat-tails test runs on every platform again (#64): the seed-dependent, ARM-only
   check of the unguarded collapse is replaced by Rust tests of the estimator and the guard
   on a constructed warmup window, with no sampling. The two flat-tail sampling tests take

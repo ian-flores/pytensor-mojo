@@ -38,8 +38,8 @@ missing operation blocks a model you care about, please open an issue with the m
 |---|---|---|
 | `NotImplementedError: MojoND: unsupported op X` | an operation without code generation | see the table above |
 | `NotImplementedError: MojoND: unsupported scalar op X` | an elementwise function without an implementation, e.g. `GammaIncInv` | same |
-| `NotImplementedError: value vars need static shapes` | a free variable whose shape is not known until run time | give the variable an explicit `shape=` |
-| `NotImplementedError: runtime K in fused rowdot` (or `coldot`) | a matrix product whose inner dimension is not known when the model is compiled, typically a `pm.Data` matrix passed to `compile_model_capi` or `MOJO_ND` directly | `sample()` freezes `pm.Data` itself and does not raise this. When compiling yourself, freeze first: `compile_model_capi(pymc.model.transform.optimization.freeze_dims_and_data(model), name)`, or give the matrix a static shape |
+| `NotImplementedError: value vars need static shapes` | a free variable whose shape is not known until run time | give the variable a shape of integers or dims; `pm.Data` and mutable dims are frozen automatically |
+| `NotImplementedError: MojoND: unsupported op Reshape[shape from a computed value]` (or `IncSubtensor[index from a computed value]`, `...[size from a computed value]`) | a size, reshape target or index computed from float data | compute it from int64 inputs or shapes, give the value a static shape, or use an int64 index array |
 | `RuntimeError: mojo build failed for ...` | the generated Mojo code did not compile: a bug in pytensor-mojo | please report it, with the `.mojo` file path from the message |
 | `mojo-nuts not found` | the wheel's sampler is missing from the environment's `bin/`, or (source checkout) the sampler is not built | `pip install --force-reinstall pytensor-mojo`; in a checkout `pixi run build-sampler`; or point `PYTENSOR_MOJO_SAMPLER` at the binary |
 | `mojo compiler not found` | the Mojo compiler is not in this Python environment | `pip install mojo-compiler`, or set `PYTENSOR_MOJO_COMPILER` |
