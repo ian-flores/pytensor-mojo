@@ -13,10 +13,21 @@ import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "gpu")]
 from pytensor_mojo._paths import lib_name  # noqa: E402
-from run_gpu_check import kernel_source  # noqa: E402
 
 SRC = ROOT / "gpu" / "poisson_glm_gpu.mojo"
 K = 5
+
+
+def kernel_source(dtype, src=SRC):
+    """Path of a kernel source for `dtype`. float64 is derived from the float32 file."""
+    if dtype == "float32":
+        return src
+    text = (src.read_text().replace("DType.float32", "DType.float64").replace("Float32", "Float64")
+            .replace("comptime BYTES = 4", "comptime BYTES = 8"))
+    out = pathlib.Path(tempfile.gettempdir()) / f"pytensor_mojo_{src.stem}64.mojo"
+    if not out.exists() or out.read_text() != text:
+        out.write_text(text)
+    return out
 
 
 def make_data(n, seed=0):

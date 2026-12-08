@@ -407,6 +407,11 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   int64.
 - PyTensor semantics are reproduced for numeric Switch conditions, bool upcasts and bool
   Mul / Add.
+- The GPU page states the scope of the many-chain path (`gpu_chains.sample_chains`): what it
+  is for, what it is tested against and what is out of scope. The hand-written eight-schools
+  GPU prototypes moved to `gpu/archive/`, since `pytensor_mojo.gpu_chains` generates such
+  kernels from the model; their 10 tests are removed, and the Poisson large-data GPU checks
+  are unchanged (#34).
 
 ## 0.1.0 (2026-11-26)
 
