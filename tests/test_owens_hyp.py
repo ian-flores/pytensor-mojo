@@ -2,7 +2,10 @@
 
 * accuracy subsets of bench/owens_hyp_accuracy.py against the Decimal references in
   bench/hiprec_ref.py. Both kernels are ports of SciPy's routines (Patefield-Tandy for T,
-  Cephes hyp2f1), so the limits are a little above SciPy's own maximum error on each set.
+  Cephes hyp2f1), so the limits are a little above SciPy's own maximum error on each set,
+  except for z < -1 and negative c, where #84 made 2F1 choose among formulas by their error
+  estimates: there the limits are tighter, also in units of the condition number of 2F1;
+* points where Cephes / SciPy lose digits (#84), and d 2F1 / dz for z < -1;
 * agreement with scipy.special on wide random arguments, including where SciPy returns inf
   (z > 1, poles in c) or NaN, and special values;
 * gradients: Owen's T has closed-form partials; d 2F1 / da, db, dc come from PyTensor's
@@ -33,24 +36,42 @@ PY = Mode(linker="py", optimizer="fast_compile")
 REL = {
     "owens_t": {"h in (-5, 5), a in (-1, 1)": 1e-12, "h in (-5, 5), |a|": 1e-13, "tails": 1e-12,
                 "small h": 1e-15},
+    # full-set maxima (bench/owens_hyp_accuracy.json, 7 Dec 2026, macOS arm64) in the comments
     "hyp2f1": {"|z| < 0.5": 5e-13, "z in (0.5, 0.9)": 5e-11, "z in (0.9, 0.99), a, b": 5e-10,
-               "z in (0.9, 0.99), integer": 3e-12, "z in (-1, -0.5)": 3e-12, "z in (-50, -1)": 2e-10,
-               "polynomials": 1e-12, "negative non-integer c": 5e-10},
+               "z in (0.9, 0.99), integer": 3e-12, "z in (-1, -0.5)": 3e-12,
+               "z in (-50, -1), a, b": 2e-11,               # 5.4e-12 (SciPy 6.4e-11)
+               "polynomials": 1e-12,
+               "negative non-integer c": 3e-13,             # 9.5e-14 (SciPy 1.7e-10)
+               # issue #84 sets
+               "z in (-50, -1), b - a": 5e-11,              # 1.5e-11 (SciPy inf: one NaN)
+               "z in (-1000, -50)": 2e-12,                  # 4.2e-13 (SciPy 4.5e-12)
+               "wide: a, b, c in (-12, 12), z in (-50": 3e-11,   # 8.5e-12 (SciPy 1.7e-9)
+               "wide: a, b in (-12, 12), c in (-12, 0)": 2e-10,  # 6.4e-11 (SciPy 1.4e-4)
+               # not fixed (#84): z near 1 with c - a - b near an integer and large |a|, |b|,
+               # where 15.3.6 cancels as SciPy's does
+               "wide: a, b in (-12, 12), c in (0, 12)": 2e-2},  # 5.7e-3 (SciPy 4.9e-3)
 }
 
-# For z < -1 both routines add two terms that nearly cancel, each scaled by a ratio of gamma
-# functions, so one or two ulp in gamma, pow or a fused multiply-add becomes about 1e-12 in
-# the result. SciPy's own worst error on these 225 points therefore moves from platform to
-# platform, and "3x SciPy" is a lottery. Measured on 6 Dec 2026 (#76), ours / SciPy:
-#   macOS arm64  3.2e-12 / 2.1e-12     Linux arm64  2.0e-12 / 2.2e-12
-#   Linux x86-64 2.0e-12 / 3.4e-13 (GitHub runner; 1.0e-12 / 3.4e-13 emulated on an M1)
-# Below this floor, 20 times tighter than the set's limit in REL, SciPy's error is not compared.
+# For z < -1, 15.3.7 adds two terms that can nearly cancel, each scaled by a ratio of gamma
+# functions, so one or two ulp in gamma or pow become about 1e-12 in the result, and SciPy's
+# own worst error moves from platform to platform (#76: on these 225 points 2.1e-12 on macOS
+# arm64, 2.2e-12 on Linux arm64, 3.4e-13 on Linux x86-64). Since #84 ours takes 15.3.7 only
+# when its error estimate is small. Below this floor SciPy's error is not compared.
 SCIPY_FLOOR = {"z in (-50, -1)": 1e-11}
+
+# Largest error in units of cond * eps (cond: condition number of 2F1 at the point, see
+# bench/hiprec_ref.hyp2f1_cond) among the points above 1e-13, full-set values in the comments.
+# Cephes / SciPy reach 2e5 to 1e18 on the same sets.
+COND_EPS = {"z in (-50, -1), a, b": 3e3,                    # 823
+            "z in (-50, -1), b - a": 1.5e4,                 # 4.3e3
+            "z in (-1000, -50)": 300,                       # 28
+            "wide: a, b, c in (-12, 12), z in (-50": 5e3,   # 1.3e3
+            "wide: a, b in (-12, 12), c in (-12, 0)": 3e4}  # 1.0e4
 
 
 @pytest.mark.parametrize("name", list(REL))
 def test_accuracy_subset(name):
-    rows = acc.measure(name, 1500, workers=4)
+    rows = acc.measure(name, 1500, workers=4, cond=("",))
     for r in rows:
         lim = next(v for k, v in REL[name].items() if r["set"].startswith(k))
         assert r["max_rel"] <= lim, r
@@ -58,6 +79,51 @@ def test_accuracy_subset(name):
         # floor below which the comparison is noise (see SCIPY_FLOOR)
         floor = next((v for k, v in SCIPY_FLOOR.items() if r["set"].startswith(k)), 1e-13)
         assert r["max_rel"] <= max(3 * r["scipy_max_rel"], floor), r
+        lim = next((v for k, v in COND_EPS.items() if r["set"].startswith(k)), None)
+        if lim is not None:
+            assert r["max_rel_per_cond_eps"] <= lim, r
+
+
+# (a, b, c, z, limit): points where Cephes / SciPy lose digits (#84), against the Decimal
+# reference. SciPy's error (= this kernel's before #84), ours after, and cond:
+_HYP_POINTS = [
+    (4.092766636370227, 1.0942014454431581, 8.95765620860131, -2.115403799942854, 1e-14),
+    # 15.3.7 with b - a 1.4e-3 from an integer: SciPy 1.5e-8, ours 2.3e-16, cond 0.7
+    (-1.0581647371853165, -4.338146107650066, 8.950009664118227, -21.096515831687583, 1e-11),
+    # near a zero of 2F1 (cond 1.5e4, so cond * eps = 3.4e-12): SciPy 3.7e-10, ours 3.4e-12
+    (-4.7330938846870545, -6.7330938846870545, 9.905218166454125, -19.83896967235247, 1e-10),
+    # integer b - a: SciPy 6.5 (relative), Cephes port NaN, ours 2.1e-11, cond 170
+    (-4.5909446915596845, -4.590944693841459, 8.112429882463358, -12.37009352993278, 1e-10),
+    # b - a = -2.3e-9: SciPy 4.1e-6, ours 2.2e-11, cond 45
+    (10.960290706955853, 11.398144322619764, -9.982222604360459, -0.004973808131697233, 1e-14),
+    # c < 0, Euler + recurrence in a: SciPy 2.6e-5, ours 2.1e-16, cond 0.06
+    (9.117454818095325, -6.336939671748178, -11.226972032128973, -0.7394768502809332, 1e-12),
+    # c < 0, z < 0: SciPy 5.7e-7, ours 2.9e-14, cond 8e3
+]
+
+
+def test_hyp2f1_points_fixed_in_84():
+    import hiprec_ref as hp
+    a, b, c, z, lim = (np.array(col) for col in zip(*_HYP_POINTS))
+    got = _hyp()(a, b, c, z)
+    ref = np.array([float(hp.hyp2f1_D(*p[:4])) for p in _HYP_POINTS])
+    rel = np.abs(got - ref) / np.abs(ref)
+    assert np.all(rel <= lim), rel
+
+
+def test_hyp2f1_dz_below_minus_one():
+    """d2F1/dz = (a b / c) 2F1(a + 1, b + 1; c + 1; z) at z in (-50, -1) against the Decimal
+    reference: before #84 up to 2.2e-12 on these points (4.9e-11 on others), now 6.5e-14."""
+    import hiprec_ref as hp
+    A, B, C, Z = pt.dvectors("a", "b", "c", "z")
+    g = np.random.default_rng(84)
+    n = 200
+    a, b, c = g.uniform(-5, 5, n), g.uniform(-5, 5, n), g.uniform(0.5, 10, n)
+    z = -np.exp(g.uniform(0, np.log(50), n))
+    dz = pytensor.function([A, B, C, Z], pytensor.grad(pt.sum(pt.hyp2f1(A, B, C, Z)), Z), mode=MOJO_ND)(a, b, c, z)
+    ref = np.array([float(hp.hyp2f1_D(*q)) for q in zip(a + 1, b + 1, c + 1, z)]) * a * b / c
+    rel = np.abs(dz - ref) / np.abs(ref)
+    assert rel.max() < 3e-13, rel.max()
 
 
 def _owens():
@@ -121,11 +187,12 @@ def test_hyp2f1_matches_scipy_wide():
     fin = np.isfinite(ref)
     rel = np.abs(got[fin] - ref[fin]) / np.maximum(np.abs(ref[fin]), 1e-300)
     # cancellation in the transformations (15.3.6, 15.3.7, the recurrences) amplifies ulp-level
-    # differences of gamma / psi / pow between the two builds; nearly all points agree closely.
-    # The share within 1e-11 was 1.000 on Linux arm64, 0.9986 on macOS arm64 and 0.9853 on a
-    # Linux x86-64 GitHub runner (6 Dec 2026, #76).
+    # differences of gamma / psi / pow between the two builds; most points agree closely. The
+    # share within 1e-11 was 0.9853 to 1.000 across platforms before #84 (6 Dec 2026, #76);
+    # since #84 changed z < -1 and negative c, it is 0.9703 on macOS arm64: the other 87 points
+    # are all ones where SciPy is the one that is off (up to 6.8e-8; ours at most 2.8e-13).
     assert np.median(rel) < 1e-15, np.median(rel)
-    assert np.mean(rel < 1e-11) > 0.97, np.sort(rel)[-10:]
+    assert np.mean(rel < 1e-11) > 0.95, np.sort(rel)[-10:]
     # Where the two disagree, neither is the reference: compare both with the true value
     # (50-digit series, bench/hiprec_ref.py). We must not be the one that is far off.
     import hiprec_ref as hp
@@ -136,11 +203,10 @@ def test_hyp2f1_matches_scipy_wide():
         scale = max(abs(true), 1e-300)
         table.append((abs(gf[i] - true) / scale, abs(rf[i] - true) / scale,
                       (af[i], bf[i], cf[i], zf[i]), gf[i], rf[i], true))
-    # Errors under 1e-9 are not compared with SciPy's: at a = 5, b = 11.7588..., c = -6.3500...,
-    # z = -41.02 ours is 2.14e-10 on all three platforms, and SciPy's is 2.14e-10 on macOS and
-    # Linux arm64 but 1.8e-11 on Linux x86-64 (#76). Above 1e-9 (the largest seen is 6.8e-8,
-    # where SciPy is at 8.6e-8) ours must be within 3x of SciPy's.
-    bad = sorted((row for row in table if row[0] > max(3 * row[1], 1e-9)), key=lambda row: -row[0])
+    # Before #84 ours was as far off as SciPy here (up to 6.8e-8 for both). Now at every point
+    # where the two differ ours is the closer one, at most 2.8e-13 from the true value (macOS
+    # arm64); the limit leaves room for platform differences in gamma and pow.
+    bad = sorted((row for row in table if row[0] > max(3 * row[1], 1e-11)), key=lambda row: -row[0])
     report = "\n".join(f"ours {o:.2e} scipy {q:.2e} at a, b, c, z = {tuple(map(float, pt))}: "
                        f"ours {float(g)!r} scipy {float(r)!r} true {t!r}" for o, q, pt, g, r, t in bad)
     assert not bad, f"{len(bad)} of {len(table)} disagreeing points:\n{report}"
