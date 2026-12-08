@@ -8,7 +8,14 @@ bench/hiprec_ref.py (Owen's T: tanh-sinh quadrature of its positive integrands a
 CPU cores. The references agree with mpmath (quadrature, hyp2f1) to 1e-17 or better on the
 spot checks in the PR. ulp error = |result - ref| / ulp(ref); relative error is also kept, and
 SciPy's relative error on the same points is reported for comparison (both kernels are ports
-of SciPy's own routines, so the two columns should be close).
+of SciPy's own routines, so the two columns should be close, except where #84 changed 2F1:
+z < -1 and negative c, where ours picks among several formulas by their error estimates).
+
+The last five 2F1 sets (#84) cover near-integer b - a and wide parameters. On the z < -1 and
+wide sets the points with a relative error above 1e-13 also get the condition number of 2F1
+(hiprec_ref.hyp2f1_cond: max over the arguments p of |p dF/dp| / |F|), and the record keeps
+the largest error in units of cond * eps, for ours and for SciPy: near zeros of 2F1 no float64
+algorithm that rounds its intermediate parameters does much better than cond * eps.
 
 Usage: python bench/owens_hyp_accuracy.py [--n 20000] [--funcs owens_t,hyp2f1]
                                           [--out bench/owens_hyp_accuracy.json] [--workers N]
@@ -78,6 +85,24 @@ def point_sets(name, n, seed=0):
         sets.append(("negative non-integer c in (-10, -0.5), a, b in (-5, 5), |z| < 0.9",
                      (g.uniform(-5, 5, k), g.uniform(-5, 5, k), g.integers(-10, 0, k) + g.uniform(0.05, 0.95, k),
                       g.uniform(-0.9, 0.9, k))))
+        # issue #84 (appended, so the sets above keep their points)
+        k = q(0.1)
+        a = g.uniform(-5, 5, k)
+        off = np.where(g.random(k) < 0.3, 0.0, _sign(g, k) * _logu(g, 1e-9, 1e-2, k))
+        sets.append(("z in (-50, -1), b - a an integer or within 1e-2 of one, a in (-5, 5), c in (0.5, 10)",
+                     (a, a + g.integers(-4, 5, k) + off, g.uniform(0.5, 10, k), -_logu(g, 1, 50, k))))
+        k = q(0.1)
+        sets.append(("z in (-1000, -50), a, b in (-5, 5), c in (0.5, 10)",
+                     (*abc(k, -5, 5), -_logu(g, 50, 1000, k))))
+        k = q(0.1)
+        sets.append(("wide: a, b, c in (-12, 12), z in (-50, -1)",
+                     (*abc(k, -12, 12, -12, 12), -_logu(g, 1, 50, k))))
+        k = q(0.1)
+        sets.append(("wide: a, b in (-12, 12), c in (-12, 0), |z| < 1",
+                     (*abc(k, -12, 12, -12, 0), g.uniform(-1, 1, k))))
+        k = q(0.1)
+        sets.append(("wide: a, b in (-12, 12), c in (0, 12), |z| < 1",
+                     (*abc(k, -12, 12, 0, 12), g.uniform(-1, 1, k))))
         return sets
     raise KeyError(name)
 
@@ -102,6 +127,17 @@ def _err_chunk(args):
     return u, rel
 
 
+# 2F1 sets whose points with a relative error above COND_FROM also get the condition number
+# of 2F1 there (hp.hyp2f1_cond), to tell an ill-conditioned value from a lossy formula (#84)
+COND_SETS = ("z in (-50, -1)", "z in (-1000, -50)", "wide")
+COND_FROM = 1e-13
+EPS = 2.0 ** -52
+
+
+def _cond_chunk(pts):
+    return [hp.hyp2f1_cond(*p) for p in pts]
+
+
 def compiled(name):
     import pytensor, pytensor.tensor as pt
     from pytensor_mojo.ndlinker import MOJO_ND
@@ -112,7 +148,9 @@ def compiled(name):
     return pytensor.function([h, a], pt.owens_t(h, a), mode=MOJO_ND)
 
 
-def measure(name, n, workers=None, chunk=200):
+def measure(name, n, workers=None, chunk=200, cond=("", "scipy_")):
+    """Rows of error statistics per point set. cond: for which results ("" ours, "scipy_")
+    the condition-number columns are computed on the COND_SETS."""
     import scipy.special as sp
     f = compiled(name)
     rows = []
@@ -129,11 +167,26 @@ def measure(name, n, workers=None, chunk=200):
             rel = np.concatenate([r[1] for r in res[:len(parts)]])
             srel = np.concatenate([r[1] for r in res[len(parts):]])
             j = int(np.argmax(u))
-            rows.append(dict(func=name, set=label, n=len(ys), max_ulp=float(u[j]), mean_ulp=float(u.mean()),
-                             median_rel=float(np.median(rel)), frac_le_1=float(np.mean(u <= 1.0)),
-                             max_rel=float(rel.max()), scipy_max_rel=float(srel.max()),
-                             scipy_median_rel=float(np.median(srel)),
-                             worst=[float(c[j]) for c in cols]))
+            row = dict(func=name, set=label, n=len(ys), max_ulp=float(u[j]), mean_ulp=float(u.mean()),
+                       median_rel=float(np.median(rel)), frac_le_1=float(np.mean(u <= 1.0)),
+                       max_rel=float(rel.max()), scipy_max_rel=float(srel.max()),
+                       scipy_median_rel=float(np.median(srel)),
+                       worst=[float(c[j]) for c in cols])
+            if name == "hyp2f1" and label.startswith(COND_SETS):
+                # error in units of cond * eps where the error exceeds COND_FROM (ours, then SciPy)
+                for key, r in (("", rel), ("scipy_", srel)):
+                    if key not in cond:
+                        continue
+                    big = np.flatnonzero((r > COND_FROM) & np.isfinite(r))
+                    pts = [tuple(float(c[i]) for c in cols) for i in big]
+                    conds = [k for part in ex.map(_cond_chunk, [pts[i:i + 4] for i in range(0, len(pts), 4)])
+                             for k in part]
+                    ratio = r[big] / (np.array(conds) * EPS) if len(big) else np.zeros(0)
+                    row[key + "n_above_1e-13"] = len(big)
+                    row[key + "max_rel_per_cond_eps"] = float(ratio.max()) if len(big) else 0.0
+                # non-finite results (wrong in kind) are counted, not ratioed
+                row["scipy_n_nonfinite"] = int(np.sum(~np.isfinite(srel)))
+            rows.append(row)
     return rows
 
 
@@ -158,6 +211,13 @@ def main():
         print(f"| {r['func']} | {r['set']} | {r['n']:,} | {r['max_ulp']:.1f} | {r['mean_ulp']:.2f} | "
               f"{100 * r['frac_le_1']:.1f}% | {r['median_rel']:.1e} | {r['max_rel']:.1e} | {r['scipy_max_rel']:.1e} | "
               f"{', '.join(f'{v:.6g}' for v in r['worst'])} |")
+    print("\nError in units of cond * eps (cond: condition number of 2F1) at the points above 1e-13:")
+    print("| set | n | ours: n > 1e-13 | ours: max err / (cond eps) | SciPy: n > 1e-13 | SciPy: max err / (cond eps) | SciPy non-finite |")
+    print("|---|---|---|---|---|---|---|")
+    for r in allrows:
+        if "scipy_n_above_1e-13" in r:
+            print(f"| {r['set']} | {r['n']:,} | {r['n_above_1e-13']} | {r['max_rel_per_cond_eps']:.3g} | "
+                  f"{r['scipy_n_above_1e-13']} | {r['scipy_max_rel_per_cond_eps']:.3g} | {r['scipy_n_nonfinite']} |")
 
 
 if __name__ == "__main__":

@@ -624,11 +624,15 @@ def hyp2f1_D(a: float, b: float, c: float, z: float) -> Decimal:
     z / (z - 1)) for z < 0 (exact in Decimal), so the series argument is in [0, 1). Carried at
     50 digits plus the digits lost to cancellation between terms (rerun when terms exceed
     the sum)."""
-    prec = 50
+    return _hyp2f1_dec(Decimal(a), Decimal(b), Decimal(c), Decimal(z), 50)
+
+
+def _hyp2f1_dec(A: Decimal, B: Decimal, C: Decimal, Z: Decimal, digits: int) -> Decimal:
+    """hyp2f1_D at Decimal arguments, good to about `digits` significant digits."""
+    prec = digits
     for _ in range(3):
         with localcontext() as ctx:
             ctx.prec = prec
-            A, B, C, Z = Decimal(a), Decimal(b), Decimal(c), Decimal(z)
             if Z < 0:
                 s, big = _hyp_series_D(A, C - B, C, Z / (Z - 1))
                 pref = (-A * (1 - Z).ln()).exp()
@@ -636,7 +640,31 @@ def hyp2f1_D(a: float, b: float, c: float, z: float) -> Decimal:
                 s, big = _hyp_series_D(A, B, C, Z)
                 pref = Decimal(1)
             lost = 0 if s == 0 else max(0, int((big / abs(s)).log10()))
-            if lost <= prec - 45:
+            if lost <= prec - (digits - 5):
                 return +(pref * s)
-            prec = 50 + lost + 5
+            prec = digits + lost + 5
     return +(pref * s)
+
+
+def hyp2f1_cond(a: float, b: float, c: float, z: float) -> float:
+    """Condition number of 2F1 at (a, b, c, z): max over the four arguments p of
+    |p dF/dp| / |F| (central differences with relative step 1e-25 at 80 digits). A result
+    computed from arguments perturbed by a relative eps each is off by up to about
+    cond * eps; algorithms that form c - b, z / (z - 1) and the like in float64 cannot do much
+    better near the zeros of 2F1, where cond is large."""
+    args = [Decimal(v) for v in (a, b, c, z)]
+    with localcontext() as ctx:
+        ctx.prec = 100
+        f0 = _hyp2f1_dec(*args, 80)
+        if f0 == 0:
+            return math.inf
+        h, worst = Decimal("1e-25"), 0.0
+        for j in range(4):
+            if args[j] == 0:
+                continue
+            up, dn = list(args), list(args)
+            up[j] = args[j] * (1 + h)
+            dn[j] = args[j] * (1 - h)
+            d = (_hyp2f1_dec(*up, 80) - _hyp2f1_dec(*dn, 80)) / (2 * h)
+            worst = max(worst, float(abs(d / f0)))
+        return worst
