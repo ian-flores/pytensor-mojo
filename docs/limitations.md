@@ -56,8 +56,9 @@
 5. **GPU sampling, first pass done (experimental).** `sample(model, device="gpu")` runs a
    model's long data loops on an NVIDIA or Apple GPU, and `gpu_chains.sample_chains` runs
    thousands of HMC chains of a small model on the GPU, both generated from the PyMC model
-   ([GPU page](gpu.md)). Next: break down the per-call cost (#63), a NUTS-like trajectory
-   length for many chains, and nutpie timings on the GPU machine.
+   ([GPU page](gpu.md)). The per-call cost is broken down on Apple (#63); next: the same
+   breakdown on NVIDIA, a NUTS-like trajectory length for many chains, and nutpie timings on
+   the GPU machine.
 6. **PyMC example gallery benchmark, correctness done.** All 151 notebooks classified, and
    184 of 199 sampler calls reproduce PyMC's posterior
    ([results](benchmarks/gallery-census.md)). Next: timing every notebook on an otherwise

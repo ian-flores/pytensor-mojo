@@ -1,0 +1,85 @@
+GPU round trips, per stage, and the accuracy of the device reduction (issue #63).
+Apple M1 Pro, float32, Mojo 1.2, 2026-12-08. NVIDIA: not yet measured.
+
+The machine was not idle: other processes ran GPU tests and timings during every run. Some
+medians include stalls of about 8 ms (the GPU time-shared with another process), and the speed
+at which the CPU reads memory the GPU wrote varied by more than 2x within one run. The docs
+quote the minimum of 200 calls; differences under about 20% mean little.
+
+Record files (all from gpu/roundtrip_stages.py --reps 200 unless noted)
+
+  apple_m1pro_float32.json/.log
+      Final code: on main 678b961 (after #98), host buffers by default, device reduction folding
+      the partial sums into 256 per sum that the host adds in float64. All variants, both
+      models, and the many-chain transition. The docs' "Now" and "Before" numbers come from
+      here and from the next file.
+  apple_m1pro_float32_after_98.json/.log
+      Same final code, a second run: poisson only (baseline, host_buffers, both, default) and
+      the many-chain transition.
+  apple_m1pro_float32_first_run.json/.log
+      Earliest code, before #98: the device reduction added everything into one float32 total
+      (since replaced), no "default" variant, and a host-buffer variant of the many-chain
+      read-backs (dropped: 3-4x slower). Kept as the record of the two replaced choices.
+  accuracy_apple_m1pro_float32.json/.log
+      gpu/reduce_accuracy.py on the final code.
+
+Variants: baseline = generator before #63 (plain host memory, partial sums added on the host);
+device_reduce / host_buffers / both = one change or both; default = what sample(device="gpu")
+builds now (host buffers; device reduction for loops with >= DEVICE_REDUCE_MIN = 2048 partial
+sums, so not at 10k rows).
+
+Large data, fastest call of 200, ms (apple_m1pro_float32 / apple_m1pro_float32_after_98)
+
+  model        rows       baseline     host_buffers  default
+  poisson      10,000     0.66 / 0.80  0.39 / 0.53   0.37 / 0.47
+  poisson      100,000    1.00 / 0.99  0.72 / 0.65   0.69 / 0.54
+  poisson      1,000,000  1.89 / 1.79  1.54 / 1.53   0.99 / 0.73
+  row_effects  10,000     1.35         0.62          0.71
+  row_effects  100,000    3.64         1.96          2.99   (same code as host_buffers here:
+                                                             the read-back speed varied)
+  row_effects  1,000,000  23.2         21.3          20.9
+
+Remedies
+  1. Device reduction. First version: one float32 total per sum; at 1M rows 1.23 -> 0.58 ms
+     (first_run), but up to 3x the absolute logp error of the host reduction. Final version:
+     256 partials per sum, added on the host in float64; 8 KB back at 1M rows instead of
+     125 KB; 1.53 -> 0.73 and 1.54 -> 0.99 ms at 1M rows; accuracy as the host reduction
+     (table below). Kept, automatic above DEVICE_REDUCE_MIN; device_reduce=True/False forces it.
+  2. Host buffers (enqueue_create_host_buffer): each copy about 0.1-0.2 ms cheaper; calls at
+     10k rows about 40-45% faster. CPU reads of that memory are slow (about 70 ns per float
+     element by element; one memcpy reads at about 2-4.6 ns/byte), so read-backs are copied
+     out in one block first. Kept as the default; host_buffers=False restores plain memory.
+     For many-chain read-backs: 3-4x slower, dropped (first_run).
+  3. Unchanged inputs. Large-data path: data and index tables go up once, at init; per call
+     only parameters and per-row arrays computed from them. Many-chain path: the inverse mass
+     matrix is now copied only when it changes. Fastest transition with / without the copy
+     (eight schools, 8 leapfrog steps), ms:
+       chains   apple_m1pro_float32   after_98
+       256      0.62 / 0.45           0.45 / 0.29
+       4096     0.94 / 0.80           0.80 / 0.55
+       65536    3.13 / 3.00           2.97 / 2.76
+     Kept.
+
+Accuracy of the logp against the float64 CPU kernel (accuracy_apple_m1pro_float32): 20 points
+at the posterior mode plus noise scaled by the curvature there; absolute logp error median /
+max, largest relative logp error, largest absolute gradient error.
+
+  model             rows       device_reduce=False                 device_reduce=True (256 partials)
+  poisson           100,000    0.0053 / 0.0084  4.5e-8  0.024     0.0054 / 0.0081  4.3e-8  0.024
+  poisson           1,000,000  0.049 / 0.060    3.2e-8  0.148     0.049 / 0.068    3.6e-8  0.147
+  poisson           3,000,000  0.161 / 0.198    3.5e-8  0.623     0.179 / 0.260    4.6e-8  0.623
+  logistic          100,000    0.0020 / 0.0029  4.8e-8  0.00044   0.0020 / 0.0030  5.0e-8  0.00043
+  logistic          1,000,000  0.020 / 0.027    4.5e-8  0.0039    0.021 / 0.028    4.6e-8  0.0039
+  logistic          3,000,000  0.066 / 0.074    4.0e-8  0.0101    0.068 / 0.092    5.0e-8  0.0101
+  gamma_glm_groups  100,000    0.0041 / 0.0097  8.0e-8  0.0128    identical: its logp loop has
+  gamma_glm_groups  1,000,000  0.069 / 0.124    1.0e-7  0.116     group scatter-adds and stays on
+  gamma_glm_groups  3,000,000  0.199 / 0.353    9.4e-8  0.358     the host reduction
+
+  The replaced single-total version, measured the same way for poisson only (not in a record
+  file, the code is gone): 0.011 / 0.019, 0.056 / 0.153, 0.246 / 0.591 at 100k, 1M, 3M rows.
+
+NVIDIA L4, to fill in:
+  python gpu/roundtrip_stages.py --json bench/gpu-roundtrip/nvidia_l4_float32.json > bench/gpu-roundtrip/nvidia_l4_float32.log
+  python gpu/roundtrip_stages.py --float64 --json bench/gpu-roundtrip/nvidia_l4_float64.json > bench/gpu-roundtrip/nvidia_l4_float64.log
+  python gpu/reduce_accuracy.py --json bench/gpu-roundtrip/accuracy_nvidia_l4_float32.json
+  python gpu/reduce_accuracy.py --float64 --json bench/gpu-roundtrip/accuracy_nvidia_l4_float64.json

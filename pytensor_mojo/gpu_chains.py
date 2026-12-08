@@ -248,7 +248,8 @@ def __NAME___mc_step(handle: Int, eps: T, n_leap: Int32, iteration: UInt32, seed
     var st = Pointer[_State, MutAnyOrigin](unsafe_from_address=handle)
     var n = st[].n
     try:
-        st[].mb.enqueue_copy_from(inv_mass)
+        if Int(inv_mass) != 0:  # null: the inverse mass matrix on the device is unchanged
+            st[].mb.enqueue_copy_from(inv_mass)
         st[].ctx.enqueue_function[_mc_step](
             st[].qb.unsafe_ptr(), st[].lb.unsafe_ptr(), st[].gb.unsafe_ptr(), st[].db.unsafe_ptr(),
             st[].ab.unsafe_ptr(), st[].mb.unsafe_ptr(), st[].wb.unsafe_ptr(), st[].fd.unsafe_ptr(),
@@ -283,6 +284,16 @@ def __NAME___mc_divergent(handle: Int, dst: Pointer[Int32, MutAnyOrigin]) abi("C
     var st = Pointer[_State, MutAnyOrigin](unsafe_from_address=handle)
     try:
         st[].db.enqueue_copy_to(dst)
+        st[].ctx.synchronize()
+        return 0
+    except:
+        return 1
+
+
+@export
+def __NAME___mc_sync(handle: Int) abi("C") -> Int32:
+    var st = Pointer[_State, MutAnyOrigin](unsafe_from_address=handle)
+    try:
         st[].ctx.synchronize()
         return 0
     except:
@@ -424,8 +435,8 @@ class ChainModel:
         L = self._lib = ctypes.CDLL(str(so))
         real = ctypes.c_float if self.dtype == np.float32 else ctypes.c_double
         f = lambda s: getattr(L, f"{name}_mc_{s}")  # noqa: E731
-        self._init, self._set, self._step, self._get, self._div, self._free = (
-            f(s) for s in ("init", "set_state", "step", "get", "divergent", "free"))
+        self._init, self._set, self._step, self._get, self._div, self._free, self._sync = (
+            f(s) for s in ("init", "set_state", "step", "get", "divergent", "free", "sync"))
         self._init.restype = ctypes.c_void_p
         self._init.argtypes = [ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p]
         self._set.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
@@ -434,7 +445,8 @@ class ChainModel:
         self._get.argtypes = [ctypes.c_void_p, ctypes.c_int32, ctypes.c_void_p]
         self._div.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         self._free.argtypes = [ctypes.c_void_p]
-        self._h, self.chains = None, 0
+        self._sync.argtypes = [ctypes.c_void_p]
+        self._h, self.chains, self._mass = None, 0, None
 
     def start(self, q):
         """Put one chain at each row of ``q`` (chains x dim); clears the divergence counts."""
@@ -445,18 +457,31 @@ class ChainModel:
             self.close()
             self.chains = q.shape[0]
             self._h = self._init(self.chains, self._fdata.ctypes.data, self._idata.ctypes.data)
+            self._mass = None
             if not self._h:
                 raise RuntimeError("no GPU context")
         if self._set(self._h, q.ctypes.data):
             raise RuntimeError("GPU launch failed")
 
-    def step(self, eps, n_leapfrog, iteration, seed, inv_mass, count_divergent=False):
-        """One HMC transition of every chain. With ``count_divergent`` each chain counts its
-        divergent transitions on the device (see ``divergent``)."""
+    def step(self, eps, n_leapfrog, iteration, seed, inv_mass, count_divergent=False, resend=False):
+        """Enqueue one HMC transition of every chain (returns before the GPU is done). With
+        ``count_divergent`` each chain counts its divergent transitions on the device (see
+        ``divergent``). The inverse mass matrix is copied to the device only when it differs
+        from the one sent last (issue #63), or always with ``resend=True``."""
         m = np.ascontiguousarray(inv_mass, self.dtype)
-        if self._step(self._h, float(eps), int(n_leapfrog), int(iteration), int(seed) & 0xFFFFFFFF, m.ctypes.data,
+        if not resend and self._mass is not None and np.array_equal(m, self._mass):
+            ptr = None
+        else:
+            self._mass = m.copy()          # kept alive: the copy to the device may run later
+            ptr = self._mass.ctypes.data
+        if self._step(self._h, float(eps), int(n_leapfrog), int(iteration), int(seed) & 0xFFFFFFFF, ptr,
                       int(bool(count_divergent))):
             raise RuntimeError("GPU launch failed")
+
+    def sync(self):
+        """Wait until the GPU has finished the enqueued work."""
+        if self._sync(self._h):
+            raise RuntimeError("GPU synchronize failed")
 
     def divergent(self):
         """Divergent transitions per chain since ``start``, among those stepped with
@@ -493,6 +518,7 @@ class ChainModel:
         if self._h:
             self._free(self._h)
             self._h = None
+            self._mass = None
 
     def __del__(self):
         try:

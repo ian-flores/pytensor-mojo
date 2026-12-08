@@ -1,0 +1,15 @@
+poisson      N=   10,000 baseline       call     1216 us (min 796)  sync 140  stages: pack_params=0 h2d_params=332 kernel=483 d2h_partials=344 host_reduce=0 cpu_code=0 ctypes=13
+poisson      N=   10,000 host_buffers   call      999 us (min 530)  sync 319  stages: pack_params=0 h2d_params=296 kernel=608 d2h_partials=281 copy_out=6 host_reduce=0 cpu_code=0 ctypes=18
+poisson      N=   10,000 both           call      805 us (min 558)  sync 164  stages: pack_params=0 h2d_params=220 kernel=480 device_reduce=247 d2h_partials=230 copy_out=39 host_reduce=0 cpu_code=0 ctypes=13
+poisson      N=   10,000 default        call      614 us (min 474)  sync 307  stages: pack_params=0 h2d_params=248 kernel=513 d2h_partials=232 copy_out=6 host_reduce=0 cpu_code=0 ctypes=6
+poisson      N=  100,000 baseline       call     1352 us (min 986)  sync 176  stages: pack_params=0 h2d_params=339 kernel=644 d2h_partials=410 host_reduce=1 cpu_code=0 ctypes=6
+poisson      N=  100,000 host_buffers   call      915 us (min 651)  sync 237  stages: pack_params=0 h2d_params=223 kernel=672 d2h_partials=230 copy_out=56 host_reduce=0 cpu_code=0 ctypes=6
+poisson      N=  100,000 both           call      967 us (min 654)  sync 168  stages: pack_params=0 h2d_params=208 kernel=645 device_reduce=238 d2h_partials=224 copy_out=37 host_reduce=0 cpu_code=0 ctypes=6
+poisson      N=  100,000 default        call      795 us (min 539)  sync 150  stages: pack_params=0 h2d_params=199 kernel=651 device_reduce=233 d2h_partials=202 copy_out=38 host_reduce=0 cpu_code=0 ctypes=12
+poisson      N=1,000,000 baseline       call     2263 us (min 1793)  sync 195  stages: pack_params=0 h2d_params=356 kernel=956 d2h_partials=998 host_reduce=4 cpu_code=0 ctypes=18
+poisson      N=1,000,000 host_buffers   call     1871 us (min 1532)  sync 242  stages: pack_params=0 h2d_params=230 kernel=994 d2h_partials=262 copy_out=597 host_reduce=4 cpu_code=0 ctypes=13
+poisson      N=1,000,000 both           call     1095 us (min 730)  sync 184  stages: pack_params=0 h2d_params=218 kernel=942 device_reduce=291 d2h_partials=235 copy_out=39 host_reduce=0 cpu_code=0 ctypes=15
+poisson      N=1,000,000 default        call      975 us (min 730)  sync 239  stages: pack_params=0 h2d_params=300 kernel=1024 device_reduce=379 d2h_partials=252 copy_out=39 host_reduce=0 cpu_code=0 ctypes=19
+eight_schools chains=    256 sync_empty_us=155 resend_mass_us=586 keep_mass_us=369 enqueue_step_us=80 d2h_accept_us=268 host_mean_us=3 d2h_positions_us=307 warmup_transition_us=498 sampling_transition_us=658
+eight_schools chains=  4,096 sync_empty_us=174 resend_mass_us=1272 keep_mass_us=782 enqueue_step_us=179 d2h_accept_us=403 host_mean_us=3 d2h_positions_us=1120 warmup_transition_us=1322 sampling_transition_us=1862
+eight_schools chains= 65,536 sync_empty_us=174 resend_mass_us=3106 keep_mass_us=2915 enqueue_step_us=2543 d2h_accept_us=1693 host_mean_us=15 d2h_positions_us=13837 warmup_transition_us=5919 sampling_transition_us=20314
