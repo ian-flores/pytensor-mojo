@@ -5,7 +5,7 @@
 #   pglm_eval(handle, beta, grad, logp)   beta, grad: K + 1 float64 (intercept first); logp: 1
 #   pglm_free(handle)
 # Model: a ~ Normal(0, 2), b ~ Normal(0, 1), y ~ Poisson(exp(a + X b)).
-# float32 here; run_gpu_check.py derives the float64 variant (NVIDIA only).
+# float32 here; data_parallel_check.py derives the float64 variant (NVIDIA only).
 from max.gpu import thread_idx, block_idx, block_dim
 from max.gpu.host import DeviceContext, DeviceBuffer
 from std.math import exp, log, lgamma

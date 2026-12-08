@@ -84,6 +84,23 @@ data, so a model with 10,000 rows and 4,096 chains does 41 million row evaluatio
 leapfrog step. Models that need matrix routines larger than the code generator unrolls, or a
 function missing from the table below, are refused with `NotImplementedError`.
 
+**Scope of the many-chain GPU path.** `gpu_chains.sample_chains` is for running thousands of
+short HMC chains of a small model at once, one GPU thread per chain. Its precision comes from
+the number of chains rather than their length. It suits ensemble and SMC-style methods, prior
+and simulation-based checks, and quick posteriors of models with up to a few thousand data
+rows. On Apple GPUs it runs in 32-bit floating point, because the hardware has no 64-bit. It
+is not a replacement for `sample()`: it runs HMC with a fixed number of leapfrog steps, not
+NUTS. It reports no divergences, and it is not meant for large-data models; use
+`sample(model, device="gpu")` for those, or the CPU. Supported: any model whose whole logp
+and gradient the generator can emit as one device function, using the math functions listed
+on this page and small unrolled matrices. Other models are refused with
+`NotImplementedError`. Tested on every run where a GPU is present: in 32-bit, the device logp
+and gradient of five benchmark models and an LKJ model agree with the 64-bit CPU kernel to
+2e-5 relative; the eight-schools and Beta-Binomial posteriors agree with CPU NUTS within
+0.06 posterior sd (in 32-bit on Apple, 64-bit on NVIDIA). Out of scope: 64-bit on Apple, NUTS on the GPU, divergence diagnostics,
+models with sharp posteriors that need 64-bit, and the hand-written eight-schools
+prototypes, which the generator replaces.
+
 ## Math functions on the GPU
 
 GPU kernels cannot call the C math library, and the CPU generator's own 64-bit SIMD routines

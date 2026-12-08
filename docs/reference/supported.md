@@ -48,8 +48,11 @@ gallery notebook or test model):
   routines, raise `NotImplementedError` with the reason. Tested on one NVIDIA L4 and one
   Apple M1 Pro; the V100 does not work ([which GPUs work](../gpu.md#which-gpus-work)).
   [Guide](../gpu.md), [measurements](../benchmarks-full.md#gpus).
-- **Shapes:** every free variable needs a static shape. `sample()` freezes `pm.Data` and
-  mutable dims at each call, so data of a new size means a new compile
+- **Shapes:** fused loops specialize on static sizes. `sample()` and `compile_model_capi`
+  freeze `pm.Data` and mutable dims at each call, so after `pm.set_data` with a new size the
+  model is compiled again, with nothing to change on your side. Reshape targets,
+  `set_subtensor` indices and index arrays may also have sizes known only at run time; such
+  graphs then use unfused loops for mat-vecs and scatters
   ([#28](https://github.com/ian-flores/pytensor-mojo/issues/28)).
 - **Sampler:** NUTS with a diagonal or low-rank mass matrix; no dense mass matrix.
 - **Linear algebra:** plain loops without BLAS, meant for matrices up to about 100 x 100.

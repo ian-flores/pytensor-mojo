@@ -312,8 +312,31 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   mode give NaN (no asymptotic expansion). The inverses (`GammaIncInv`, `GammaIncCInv`,
   `BetaIncInv`) are not planned for now: they appear in quantile functions, not in logp.
 
+- Shapes known only at run time (#28). `compile_model_capi` and the GPU entry points now
+  freeze `pm.Data` and mutable dims as `sample()` does, so models with data containers
+  compile directly and keep the order of `model.value_vars`. `Reshape` takes a target that
+  is an integer expression of shapes and int64 inputs (one `-1` allowed);
+  `set_subtensor` / `inc_subtensor` take a scalar index of the same kind (`x[i]`, negative
+  indices included, bounds-checked); advanced indexing takes index arrays of any rank with
+  run-time shapes. Errors for shapes, reshape targets and indices computed from float data,
+  and for free variables without a resolvable shape, now name the workaround. Mat-vecs and
+  scatter-adds whose sizes are unknown at compile time use unfused loops
+  (`tests/test_runtime_shapes.py`).
+
+- Benchmark harness for more baselines (`bench/baselines/`, pixi environment `baselines`,
+  #89): Stan programs for the benchmark models, each checked against the PyMC log density up
+  to a constant (`tests/test_baselines_stan.py`), and a runner for pytensor-mojo, nutpie
+  (numba and JAX), PyMC, NumPyro and CmdStan with BLAS threads at one or at the default.
+  No timings from it are published yet.
+
 ### Fixed
 
+- `inc_subtensor(x[idx], v)` with a rank-2 index array of run-time shape scattered only the
+  first column of `idx`, with no error (#28).
+- `KeyError: MatrixTranspose.0` when a loop fused `X.T @ r` for a matrix `X` that is a
+  function input, as in the gradient of `X @ b` (#86).
+- `X @ b` with an inner dimension unknown at compile time no longer raises
+  `runtime K in fused rowdot`; it uses the unfused mat-vec loop (#28).
 - `sample()` raises `NotImplementedError` naming the discrete parameters of a model. Before,
   such a model failed with a type error from inside the compile.
 - The mass-matrix guard's `updates` count (in `return_raw=True` output and the sampler's
@@ -341,7 +364,6 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   the failure message names the processor.
 - CI fetches the posteriordb data (37 MB, cached) before the tests, so
   `tests/test_posteriordb.py` runs on every platform instead of skipping (#66).
-
 - The flat-tails test runs on every platform again (#64): the seed-dependent, ARM-only
   check of the unguarded collapse is replaced by Rust tests of the estimator and the guard
   on a constructed warmup window, with no sampling. The two flat-tail sampling tests take
@@ -402,13 +424,24 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Changed
 
+- Benchmarks on the x86-64 server show nutpie twice: with BLAS on one thread and with BLAS
+  threads at their default (#90). nutpie's compiled function calls a threaded BLAS (Intel MKL
+  from conda-forge) inside each chain, and with the default thread count it ran about 2.5
+  times slower there. Against nutpie on one BLAS thread pytensor-mojo is about 3.5 times
+  faster on the four regression-type models; the earlier 3.5 to 7.9 was against the default.
+- `Hyp2F1` is more accurate where Cephes and SciPy lose digits (#84). For z < -1 it
+  evaluates 15.3.7 and both Pfaff forms with an error estimate for each and keeps the best;
+  for c < 0 it tries the series and Pfaff forms before the recurrence on c. Worst relative
+  error, 20k-point sets on macOS arm64: z in (-50, -1) from 5.4e-11 to 5.4e-12; negative
+  non-integer c from 1.7e-10 to 9.5e-14; wide parameters with negative c 6.4e-11 (SciPy 1.4e-4).
+  Where b - a is an integer it returned NaN and is now within 1.5e-11. These cases take about
+  1.3 times as long. Not fixed: a, b in (-12, 12) near z = 1, up to 5.7e-3, as in SciPy.
 - Documentation site reorganized around using the package: a new guide to `sample()`
   (`docs/guide/sampling.md`: options, results, predictions, model comparison, saving, the
   compile cache), the troubleshooting page published, and a short benchmarks page with the
   full results in `docs/benchmarks-full.md`.
 - The posteriordb data used by the tests and `bench/posteriordb/sweep.py --fetch` is pinned
   to stan-dev/posteriordb commit 91027f9 (`PINNED_SHA`) instead of the head of `master`.
-
 - N-d Elemwise loops (media mix models): an axis shorter than the SIMD width is processed 4
   and 2 lanes at a time, not one element at a time; an Elemwise whose only use is a Sum
   over any of its axes is summed in the loop and never stored (before: last axis only); sums
@@ -435,6 +468,11 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   int64.
 - PyTensor semantics are reproduced for numeric Switch conditions, bool upcasts and bool
   Mul / Add.
+- The GPU page states the scope of the many-chain path (`gpu_chains.sample_chains`): what it
+  is for, what it is tested against and what is out of scope. The hand-written eight-schools
+  GPU prototypes moved to `gpu/archive/`, since `pytensor_mojo.gpu_chains` generates such
+  kernels from the model; their 10 tests are removed, and the Poisson large-data GPU checks
+  are unchanged (#34).
 
 ## 0.1.0 (2026-11-26)
 

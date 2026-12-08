@@ -256,6 +256,45 @@ def reshape_target(node):
     return want if int(np.prod(want)) == total else None
 
 
+def reshape_target_items(node):
+    """The target shape of a Reshape node as a list of int constants and 0-d integer variables,
+    or None when it is neither a constant nor a ``MakeVector`` of scalars."""
+    sh = node.inputs[1]
+    if isinstance(sh, Constant):
+        return [int(v) for v in np.asarray(sh.data).ravel()]
+    if sh.owner is not None and isinstance(sh.owner.op, MakeVector):
+        return [int(x.data) if isinstance(x, Constant) else x for x in sh.owner.inputs]
+    return None
+
+
+def reshape_runtime_ok(node):
+    """Static form of ``Codegen.reshape``'s run-time target: every entry a constant or an
+    ``int_expr`` of input shapes and integer inputs."""
+    items = reshape_target_items(node)
+    return items is not None and all(isinstance(x, int) or int_expr_ok(x) for x in items)
+
+
+def _shape_vector_only(fgraph, var):
+    """True when every client of ``var`` reads it as a Reshape target shape."""
+    cl = fgraph.clients.get(var, [])
+    return bool(cl) and all(isinstance(getattr(c, "op", None), Reshape) and i == 1 for c, i in cl)
+
+
+RESHAPE_MSG = ("MojoND: unsupported op Reshape[shape from a computed value]: the target shape "
+               "must be constants or integer expressions of input shapes and int64 inputs "
+               "(e.g. (x.shape[0] // 2, -1) or (n, -1)); give the reshape a static shape instead "
+               "(constant sizes, or pt.specify_shape on its input)")
+
+
+_SIZE_HINT = "compute them from int64 inputs or shapes, or give the value a static shape"
+
+INC_INDEX_MSG = ("MojoND: unsupported op IncSubtensor[index from a computed value]: set_subtensor / "
+                 "inc_subtensor indices and slice bounds must be constants or integer expressions "
+                 "of input shapes and int64 inputs (e.g. x[i], x[n:], x[:x.shape[0] - 1]); for an "
+                 "index computed from float data, build an int64 index array and use "
+                 "x[pt.as_tensor([i])] (advanced indexing) instead")
+
+
 def _prod(xs):
     xs = [x for x in xs if x != "1"]
     return " * ".join(f"({x})" for x in xs) if xs else "1"
@@ -953,7 +992,10 @@ class Codegen:
                         and isinstance(o.inputs[0].owner.op, Dot) and len(_clients(fg, o.inputs[0])) == 1:
                     dot = o.inputs[0].owner
                     A, b2 = dot.inputs
-                    if A.type.ndim == 2 and _ds_is(b2.owner, _expand1) and len(_clients(fg, b2)) == 1:
+                    # the row dot unrolls over K: a K known only at run time (#28) leaves the
+                    # Dot to the unfused mat-vec loop
+                    if A.type.ndim == 2 and A.type.shape[1] is not None and _ds_is(b2.owner, _expand1) \
+                            and len(_clients(fg, b2)) == 1:
                         p.inlined[x] = ("rowdot", [o, dot, b2.owner], (A, b2.owner.inputs[0]))
                         if isinstance(A, Constant):
                             self.const_order[A] = "F"
@@ -1173,7 +1215,9 @@ class Codegen:
             return str(c)
         e = self.int_expr(var)
         if e is None:
-            raise NotImplementedError(f"MojoND: unsupported op {what}[size from a computed value]")
+            raise NotImplementedError(f"MojoND: unsupported op {what}[size from a computed value]: sizes "
+                                      f"and bounds must be constants or integer expressions of input "
+                                      f"shapes and int64 inputs; {_SIZE_HINT}")
         return e
 
     def ensure(self, v):
@@ -1255,6 +1299,9 @@ class Codegen:
             return self.dimshuffle(node)
         if isinstance(op, Subtensor):
             return self.subtensor(node)
+        if isinstance(op, _st.IncSubtensor) and node.inputs[0].type.dtype == "float64" \
+                and _size_gaps(node):
+            raise NotImplementedError(INC_INDEX_MSG)   # the extension module emits the rest
         if isinstance(op, CheckAndRaise):
             return self.check(node)
         if isinstance(op, (ScalarFromTensor, TensorFromScalar)):
@@ -1367,7 +1414,9 @@ class Codegen:
                 if i is None:
                     e = self.int_expr(it)
                     if e is None:
-                        raise NotImplementedError("MojoND: unsupported op Subtensor[symbolic index]")
+                        raise NotImplementedError("MojoND: unsupported op Subtensor[symbolic index]: an index computed "
+                                                  "from float data; use an int64 input or an integer "
+                                                  "expression of shapes, or an index array (x[idx])")
                     n = val.shape[d]
                     ie = f"(({e}) + ({n}) if ({e}) < 0 else ({e}))"     # Python negative indexing
                 else:
@@ -1976,6 +2025,20 @@ class Codegen:
             late = sorted({a for a in anc if pos[a] > pos[prod]}, key=pos.get)
             if late:
                 pull.setdefault(prod, []).extend(late)
+        # a fused loop also reads the other operand of its column dots (X.T in X.T @ r) and of
+        # its row dots (A, b): emit their pending ancestors first (#28: X.T of an input matrix
+        # was read before it was computed)
+        for node, p in self.plans.items():
+            if node not in pos:
+                continue
+            operands = [dot.inputs[0] for lst in p.coldots.values() for (_c, dot, _sq) in lst]
+            operands += [v for kind, _prods, info in p.inlined.values() if kind == "rowdot" for v in info]
+            anc = {a.owner for a in ancestors(operands) if a.owner is not None and a.owner in pos}
+            if node in anc:
+                continue
+            late = sorted({a for a in anc if pos[a] > pos[node]}, key=pos.get)
+            if late:
+                pull.setdefault(node, []).extend(late)
         if not pull:
             return order
         out, seen = [], set()
@@ -2215,6 +2278,9 @@ class Codegen:
 
     def make_vector(self, node):
         o = node.outputs[0]
+        if o.type.dtype not in ("bool", "float64") and _shape_vector_only(self.fg, o):
+            self.vals[o] = Virtual()       # a Reshape target: read from the graph by reshape()
+            return
         items = [self.as_scal(self.vals[x], x.type.dtype) for x in node.inputs]
         if o.type.dtype == "bool":
             self.vals[o] = ScalList(items, "bool")
@@ -2338,8 +2404,11 @@ class Codegen:
         base, vals, idx = node.inputs
         B = self.vals[base]
         L = self.shape_of(base)
-        if len(L) != 1:
-            raise NotImplementedError("only 1-D scatter-add")
+        if len(L) != 1 or idx.type.ndim != 1:
+            # the loop below reads one index per element of a 1-D index array: anything else
+            # would scatter only part of the values (#28)
+            raise NotImplementedError("MojoND: unsupported op AdvancedIncSubtensor[N-d target or "
+                                      "index array]: give the index array a static shape")
         ptr = self.alloc("float64", L)
         bb = Buf(ptr, "float64", L, ["1"])
         self.copy_into(bb, B, L)
@@ -2390,12 +2459,15 @@ class Codegen:
         self.vals[o] = Buf(ptr, "float64", shape, st)
 
     def reshape(self, node):
-        """Reshape to a static shape: a zero-copy view of a C-contiguous buffer, else a copy."""
+        """Reshape: a zero-copy view of a C-contiguous buffer, else a copy.
+
+        The target shape is static, or (#28) known at run time as integer expressions of input
+        shapes and int64 inputs, with at most one -1; a size mismatch sets status 1."""
         x, o = node.inputs[0], node.outputs[0]
         shape = reshape_target(node)
-        if shape is None:
-            raise NotImplementedError("MojoND: unsupported op Reshape[symbolic shape]")
         val = self.vals[x]
+        if shape is None:
+            shape = self._reshape_runtime_target(node, val)
         if isinstance(val, Scal):          # one element: 0-d or all-1 shape
             self.vals[o] = val if not shape else Bcast(val, len(shape))
             return
@@ -2419,6 +2491,37 @@ class Codegen:
             self.copy_into(dst, val, src_shape)
             val = dst
         self.vals[o] = Buf(val.ptr, val.dtype, new, self.c_strides(new), val.offset, mask=val.mask)
+
+    def _reshape_runtime_target(self, node, val):
+        """Int expressions of a Reshape target known only at run time (see ``reshape``)."""
+        items = reshape_target_items(node)
+        if items is None:
+            raise NotImplementedError(RESHAPE_MSG)
+        es = []
+        for it, s in zip(items, node.outputs[0].type.shape):
+            if s is not None:
+                es.append(str(s))
+            elif isinstance(it, int):
+                es.append(str(it))
+            else:
+                e = self.int_expr(it)
+                if e is None:
+                    raise NotImplementedError(RESHAPE_MSG)
+                es.append(f"({e})")
+        if isinstance(val, (Scal, Bcast)):
+            return es                           # one value repeated: the sizes are not read
+        total = _prod(self.shape_of(node.inputs[0]))
+        if es.count("-1") > 1:
+            raise NotImplementedError("MojoND: Reshape with more than one -1")
+        if "-1" in es:
+            k = es.index("-1")
+            rest = _prod([e for j, e in enumerate(es) if j != k])
+            es[k] = f"(({total}) // max({rest}, 1))"
+        t = self.fresh("t")
+        self.emit(f"var {t} = {_prod(es)} != {total}")
+        self.emit(f"if {t}:")
+        self.emit("    status = Int32(1)          # Reshape: the total size changed")
+        return es
 
     def alloc_op(self, node):
         v, *dims = node.inputs
@@ -2598,8 +2701,7 @@ def _size_gaps(node):
                     return {f"{name}[slice bound from a computed value]"}
                 if it.step is not None and not isinstance(it.step, (int, np.integer, Constant)):
                     return {f"{name}[symbolic step]"}
-            elif not isinstance(it, (int, np.integer, Constant)) and not (isinstance(op, Subtensor)
-                                                                         and int_expr_ok(it)):
+            elif not isinstance(it, (int, np.integer, Constant)) and not int_expr_ok(it):
                 return {f"{name}[symbolic index]"}
     return set()
 
@@ -2678,8 +2780,12 @@ def missing_ops(fgraph, const_masks=True, inner=False):
         if not isinstance(op, _TENSOR_OK):
             miss_t.add(type(op).__name__)
             continue
-        if isinstance(op, Reshape) and reshape_target(node) is None:
-            miss_t.add("Reshape[symbolic shape]")
+        if isinstance(op, Reshape) and reshape_target(node) is None and not reshape_runtime_ok(node):
+            miss_t.add("Reshape[shape from a computed value]")
+            continue
+        if isinstance(op, MakeVector) and node.outputs[0].type.dtype not in ("bool", "float64") \
+                and not _shape_vector_only(fgraph, node.outputs[0]):
+            miss_t.add(f"MakeVector[{node.outputs[0].type.dtype}]")
             continue
         if isinstance(op, Elemwise) and all(o.type.ndim == 0 and o.type.dtype in ("int64", "bool")
                                             for o in node.outputs) and all(int_expr_ok(o) for o in node.outputs):

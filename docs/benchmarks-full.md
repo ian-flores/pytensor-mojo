@@ -55,17 +55,32 @@ PyMC's own sampler was not part of this benchmark.
 
 ### The same five models on three machines
 
-Each cell shows nutpie's time, then pytensor-mojo's, on that machine.
+Each cell shows nutpie's time, then pytensor-mojo's, on that machine. The x86 server appears
+twice, for two settings of nutpie's linear-algebra library (explained below the table).
 
 --8<-- "machines_table.md"
 
-The gain is largest on the x86 server and smallest on the ARM server, where pytensor-mojo's
-own code runs about half as fast as on the other two machines
-([#65](https://github.com/ian-flores/pytensor-mojo/issues/65)). Eight schools is slower
-than nutpie everywhere, for the reason given above. nutpie itself is slower on the x86
-server than on the laptop (robust StudentT regression: 1.93 s against 0.64 s), which has not
-been explained and makes the x86 gains look larger
-([#67](https://github.com/ian-flores/pytensor-mojo/issues/67)).
+**Why the x86 server has two columns.** nutpie's compiled model calls a linear-algebra
+library (BLAS) for matrix products. On this server the library is Intel MKL, as installed
+from conda-forge, and by default it starts its own threads inside each of the four chains.
+The chains then get in each other's way: four chains of the robust StudentT regression use
+29 seconds of CPU time to do 2.9 seconds of work, and take 1.9 s where one chain alone
+takes 0.8 s. With the library limited to one thread (`MKL_NUM_THREADS=1`,
+`OMP_NUM_THREADS=1`) nutpie is about 2.5 times faster on the three models with matrix
+products. pytensor-mojo does not call BLAS and is unaffected.
+
+Both columns are real. The first is nutpie at its best, and the fair comparison: 3.5x to
+3.6x. The second is what a user gets from a default conda-forge install on Linux: 3.5x to
+7.3x. The record of nutpie alone with 1, 2, 4 and 8 chains is in
+`bench/gcp/x86-blas1/nutpie_chain_scaling.jsonl`
+([#90](https://github.com/ian-flores/pytensor-mojo/issues/90)).
+
+The gain is smallest on the ARM server, where pytensor-mojo's own code runs about half as
+fast as on the other two machines
+([#65](https://github.com/ian-flores/pytensor-mojo/issues/65)). The ARM column was taken
+with BLAS threads at their default, and the Poisson GLM there shows the same pattern as on
+x86, so that speedup is probably overstated too; it has not been rerun. Eight schools is
+about the same as nutpie or slower everywhere, for the reason given above.
 
 ### 196 real models from PyMC's example notebooks
 
@@ -88,6 +103,14 @@ The tables above time sampling alone. A user waits for more than that: the model
 compiled first. Here each fit runs in a new Python process and is timed from the moment the
 model object exists to the moment the draws are in an `InferenceData`, at `pm.sample`'s
 defaults (4 chains, 1000 warmup + 1000 draws).
+
+!!! note "x86-64 times for nutpie on this page"
+    The x86-64 tables in this section were taken with nutpie's linear-algebra threads at
+    their default, which slows nutpie down on that server (see
+    [the five-model table](#the-same-five-models-on-three-machines)). They have not been
+    rerun with one thread yet
+    ([#91](https://github.com/ian-flores/pytensor-mojo/issues/91)), so read nutpie's x86-64
+    times here as an upper bound.
 
 - **First run**: every compile cache is empty (pytensor-mojo's compiled models, PyTensor's C
   modules, Numba).
@@ -118,6 +141,14 @@ Three models that take minutes to fit: two regressions with a million rows, and 
 model with 50 regions, 156 weeks and 6 channels (geometric adstock over 12 weeks, a
 saturation curve, and channel effects that vary by region; 382 parameters). 4 chains, 1000
 warmup + 10,000 draws, compile time included.
+
+!!! note "x86-64 times for nutpie on this page"
+    The x86-64 tables in this section were taken with nutpie's linear-algebra threads at
+    their default, which slows nutpie down on that server (see
+    [the five-model table](#the-same-five-models-on-three-machines)). They have not been
+    rerun with one thread yet
+    ([#91](https://github.com/ian-flores/pytensor-mojo/issues/91)), so read nutpie's x86-64
+    times here as an upper bound.
 
 Linux x86-64 server, nothing else running:
 

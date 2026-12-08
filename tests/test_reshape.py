@@ -74,18 +74,26 @@ def test_reshape_lifted_through_elementwise():
 
 
 def test_symbolic_shape_reported_by_missing_ops():
+    """A target shape from an int64 input is supported since #28; one computed from float data
+    is not, and missing_ops reports it."""
     from pytensor.compile.mode import Mode
     from pytensor_mojo.ndcodegen import missing_ops
     from pytensor_mojo.ndlinker import QUERY, _Capture
     x = pt.dvector("x")
     n = pt.lscalar("n")
-    out = x.reshape((n, -1)).sum(axis=0)
+    k = pt.dscalar("k")
+    ok = x.reshape((n, -1)).sum(axis=0)
     _Capture.sink.clear()
-    pytensor.function([x, n], out, mode=Mode(_Capture(), QUERY))
+    pytensor.function([x, n], ok, mode=Mode(_Capture(), QUERY))
+    assert missing_ops(_Capture.sink[-1]) == ([], [])
+    same_as_c([x, n], [ok], [rng.normal(size=12), 4])
+    out = x.reshape((pt.cast(k, "int64"), -1)).sum(axis=0)
+    _Capture.sink.clear()
+    pytensor.function([x, k], out, mode=Mode(_Capture(), QUERY))
     t, _ = missing_ops(_Capture.sink[-1])
-    assert "Reshape[symbolic shape]" in t
-    with pytest.raises(NotImplementedError):
-        pytensor.function([x, n], out, mode=MOJO_ND)
+    assert "Reshape[shape from a computed value]" in t
+    with pytest.raises(NotImplementedError, match="static shape"):
+        pytensor.function([x, k], out, mode=MOJO_ND)
 
 
 def test_prod_value_and_grad():

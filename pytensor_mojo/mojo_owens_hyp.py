@@ -12,10 +12,14 @@ parts of the domain where SciPy returns inf or NaN agree with ``scipy.special``:
 * ``vhyp2f1[w](a, b, c, z)`` = 2F1(a, b; c; z): Cephes ``hyp2f1`` (SciPy's real-argument
   routine): power series with the two-term recurrence in ``a`` for |a| >> |c|; Pfaff /
   Euler transformations for z < -1/2 and c - a - b <= -1; AMS 15.3.6 for z > 0.9 (the
-  digamma expansion 15.3.10-12 when c - a - b is an integer); the 1/z transformation
-  15.3.7 for z < -2; a recurrence on c to make c - a - b > 0; polynomial cases for
-  non-positive integer a or b. z > 1 (outside the polynomial cases) and the poles at
-  non-positive integer c give inf, as SciPy.
+  digamma expansion 15.3.10-12 when c - a - b is an integer); a recurrence on c to make
+  c - a - b > 0; polynomial cases for non-positive integer a or b. z > 1 (outside the
+  polynomial cases) and the poles at non-positive integer c give inf, as SciPy.
+  Two changes from Cephes (#84), where its fixed choice of formula cancels: for z < -1 the
+  1/z transformation 15.3.7 and both Pfaff forms are tried cheapest first, each with an
+  error estimate, and the first good one (else the best) is kept (``_hy_neg``); for c < 0
+  and |z| < 1 the plain series and, for z < 0, both Pfaff forms are tried before Cephes'
+  route, and kept when their estimate is below 1e-12 (``_hy_cneg``).
 """
 from __future__ import annotations
 
@@ -245,6 +249,8 @@ comptime _HY_EPS = 1.0e-13
 comptime _HY_ETHRESH = 1.0e-12
 comptime _HY_MAXITER = 10000.0
 comptime _HY_MACHEP = 1.11022302462515654042e-16
+comptime _HY_NEG_ACC = 1.0e-13            # x < -1: accept a formula whose error estimate is this small
+comptime _HY_NEG_XMAX = 250.0             # x < -1: Pfaff series only for x >= -250 (< 10^4 terms)
 
 
 @always_inline
@@ -489,6 +495,127 @@ def _hy_neg_c_equal_bc(a: Float64, b: Float64, x: Float64) -> Float64:
     return sum
 
 
+def _hy_pser(a: Float64, b: Float64, c: Float64, x: Float64) -> Tuple[Float64, Float64]:
+    # the plain power series, |x| < 1, with Cephes' estimate of its relative error (largest
+    # term over the sum, plus one rounding per term). Unlike _hy_s2f1 it never switches to the
+    # recurrence in a, whose error the estimate does not see: _hy_neg picks among formulas by
+    # these estimates, so they must be honest.
+    var umax = 0.0
+    var s = 1.0
+    var u = 1.0
+    var k = 0.0
+    while True:
+        if abs(c + k) < _HY_EPS:
+            return (POS_INF, POS_INF)
+        u = u * ((a + k) * (b + k) * x / ((c + k) * (k + 1.0)))
+        s += u
+        umax = max(umax, abs(u))
+        k += 1.0
+        if k > _HY_MAXITER:
+            return (s, POS_INF)
+        if s == 0.0 or abs(u / s) <= _HY_MACHEP:
+            break
+    var err = _HY_MACHEP * umax / abs(s) + _HY_MACHEP * k
+    if not (err == err):
+        err = POS_INF
+    return (s, err)
+
+
+def _hy_1537(a: Float64, b: Float64, c: Float64, x: Float64, dist: Float64) -> Tuple[Float64, Float64]:
+    # AMS55 15.3.7 for x < -1, b - a not an integer (dist: its distance to the nearest one),
+    # with an estimate of the relative error: the two terms' own errors (series estimates, and
+    # 16 eps for the gamma ratios, growing as 1 / dist near the poles of Gamma(b - a) and
+    # Gamma(a - b)), amplified by the cancellation |tp| + |tq| over |tp + tq|.
+    var rp = _hy_pser(a, 1.0 - c + a, 1.0 - b + a, 1.0 / x)
+    var rq = _hy_pser(b, 1.0 - c + b, 1.0 - a + b, 1.0 / x)
+    var gc = _hy_gamma(c)
+    var tp = gc * _hy_gamma(b - a) * (_hy_rgamma(b) * _hy_rgamma(c - a)) * rp[0] * _hy_pow(-x, -a)
+    var tq = gc * _hy_gamma(a - b) * (_hy_rgamma(a) * _hy_rgamma(c - b)) * rq[0] * _hy_pow(-x, -b)
+    var y = tp + tq
+    var g = 16.0 * _HY_MACHEP * (1.0 + 1.0 / dist)
+    var err = (abs(tp) * (rp[1] + g) + abs(tq) * (rq[1] + g)) / abs(y)
+    if not (err == err):                  # NaN (y = 0, or inf terms): no usable estimate
+        err = POS_INF
+    return (y, err)
+
+
+def _hy_neg(a: Float64, b: Float64, c: Float64, x: Float64) -> Float64:
+    # x < -1, a and b not non-positive integers, c not a non-positive integer (#84). Three
+    # formulas for the same value, each with an error estimate, tried cheapest first until one
+    # is good to _HY_NEG_ACC; else the one with the smallest estimate:
+    #   15.3.7, the 1/x transformation (x < -2 only at first: two series in 1/x, |1/x| < 1/2);
+    #   Pfaff, (1 - x)^-a 2F1(a, c - b; c; w), w = x / (x - 1) in (1/2, 1), keeping the smaller
+    #   of |a|, |b| first, then the other. Its series in w needs about 37 (1 - x) terms, so it
+    #   is tried only for x >= -_HY_NEG_XMAX.
+    # Each of them can lose many digits to cancellation (Cephes used 15.3.7 for x < -2 and Pfaff
+    # otherwise, up to 1.5e-8 relative error); rarely all three do at once, mostly near zeros
+    # of 2F1 where the value itself is ill-conditioned.
+    var s = 1.0 - x
+    var w = -x / s
+    var t1 = abs(b - a)
+    var dist = abs(t1 - _hy_round(t1))
+    var has_t = dist > _HY_EPS
+    var best = NAN
+    var best_err = POS_INF
+    var t_done = False
+    if has_t and x < -2.0:
+        var rt = _hy_1537(a, b, c, x, dist)
+        t_done = True
+        if rt[1] <= _HY_NEG_ACC:
+            return rt[0]
+        best = rt[0]
+        best_err = rt[1]
+    if x >= -_HY_NEG_XMAX:
+        var a1 = a
+        var b1 = b
+        if abs(b) < abs(a):
+            a1 = b
+            b1 = a
+        var r1 = _hy_pser(a1, c - b1, c, w)
+        var v1 = _hy_pow(s, -a1) * r1[0]
+        if r1[1] <= _HY_NEG_ACC:
+            return v1
+        if r1[1] < best_err:
+            best = v1
+            best_err = r1[1]
+        var r2 = _hy_pser(b1, c - a1, c, w)
+        if r2[1] < best_err:
+            best = _hy_pow(s, -b1) * r2[0]
+            best_err = r2[1]
+    if has_t and not t_done:
+        var rt = _hy_1537(a, b, c, x, dist)
+        if rt[1] < best_err:
+            best = rt[0]
+            best_err = rt[1]
+    if not (best_err < POS_INF):
+        # nothing usable (integer b - a and x < -_HY_NEG_XMAX, or every series failed):
+        # Cephes' route, Pfaff and then 15.3.6 or its digamma form 15.3.10-12 at 1 - w
+        if abs(a) < abs(b):
+            return _hy_pow(s, -a) * _hyp2f1(a, c - b, c, w)
+        return _hy_pow(s, -b) * _hyp2f1(b, c - a, c, w)
+    return best
+
+
+def _hy_cneg(a: Float64, b: Float64, c: Float64, x: Float64) -> Tuple[Float64, Float64]:
+    # c < 0 (not an integer), |x| < 1 (#84): the plain series, and for x < 0 also both Pfaff
+    # forms (1 - x)^-a 2F1(a, c - b; c; x / (x - 1)) and the one with a and b swapped, whose
+    # argument is in (0, 1/2); the value with the smallest error estimate. Cephes instead
+    # applies Euler's transformation for c - a - b <= -1 and the recurrence in a for large |a|,
+    # which lose up to 2.6e-5 here; _hyp2f1 uses this when its estimate is below _HY_ETHRESH.
+    var r = _hy_pser(a, b, c, x)
+    if r[1] <= _HY_NEG_ACC or x > 0.0:
+        return r
+    var s = 1.0 - x
+    var w = -x / s
+    var r1 = _hy_pser(a, c - b, c, w)
+    if r1[1] < r[1]:
+        r = (_hy_pow(s, -a) * r1[0], r1[1])
+    var r2 = _hy_pser(b, c - a, c, w)
+    if r2[1] < r[1]:
+        r = (_hy_pow(s, -b) * r2[0], r2[1])
+    return r
+
+
 def _hyp2f1(a: Float64, b: Float64, c: Float64, x: Float64) -> Float64:
     var ax = abs(x)
     var s = 1.0 - x
@@ -508,6 +635,10 @@ def _hyp2f1(a: Float64, b: Float64, c: Float64, x: Float64) -> Float64:
     var neg_int_a = a <= 0.0 and abs(a - ia) < _HY_EPS
     var neg_int_b = b <= 0.0 and abs(b - ib) < _HY_EPS
     var neg_ab = neg_int_a or neg_int_b
+    if c < 0.0 and ax < 1.0 and not neg_ab:
+        var rs = _hy_cneg(a, b, c, x)
+        if rs[1] <= _HY_ETHRESH:
+            return rs[0]
     if d <= -1.0 and not (abs(d - id) > _HY_EPS and s < 0.0) and not neg_ab:
         return _hy_pow(s, d) * _hyp2f1(c - a, c - b, c, x)
     if d <= 0.0 and x == 1.0 and not neg_ab:
@@ -527,19 +658,8 @@ def _hyp2f1(a: Float64, b: Float64, c: Float64, x: Float64) -> Float64:
             return POS_INF
     if neg_ab:                            # polynomial
         return _hy_t2f1(a, b, c, x)[0]
-    var t1 = abs(b - a)
-    if x < -2.0 and abs(t1 - _hy_round(t1)) > _HY_EPS:
-        # AMS55 15.3.7 (pole for integer b - a)
-        var p = _hyp2f1(a, 1.0 - c + a, 1.0 - b + a, 1.0 / x) * _hy_pow(-x, -a)
-        var q = _hyp2f1(b, 1.0 - c + b, 1.0 - a + b, 1.0 / x) * _hy_pow(-x, -b)
-        var gc = _hy_gamma(c)
-        var sp = gc * _hy_gamma(b - a) * (_hy_rgamma(b) * _hy_rgamma(c - a))
-        var sq = gc * _hy_gamma(a - b) * (_hy_rgamma(a) * _hy_rgamma(c - b))
-        return sp * p + sq * q
-    elif x < -1.0:
-        if abs(a) < abs(b):
-            return _hy_pow(s, -a) * _hyp2f1(a, c - b, c, x / (x - 1.0))
-        return _hy_pow(s, -b) * _hyp2f1(b, c - a, c, x / (x - 1.0))
+    if x < -1.0:
+        return _hy_neg(a, b, c, x)
     if ax > 1.0:                          # series diverges
         return POS_INF
     var p = c - a

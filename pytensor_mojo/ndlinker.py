@@ -121,12 +121,37 @@ def value_shapes(model):
         try:
             ip = model.initial_point()
         except Exception as e:      # noqa: BLE001 (any failure means: no static shape)
-            raise NotImplementedError(f"value vars need static shapes ({type(e).__name__}: {e})") from e
+            names = [v.name for v, s in zip(vv, shapes) if any(d is None for d in s)]
+            raise NotImplementedError(
+                f"value vars need static shapes: the shape of {', '.join(names)} is not known "
+                f"at compile time and the model's initial point failed ({type(e).__name__}: {e}). "
+                f"{_SHAPE_HINT}") from e
         shapes = [s if all(d is not None for d in s) else tuple(np.shape(ip[v.name])) for v, s in zip(vv, shapes)]
         for v, s in zip(vv, shapes):
             if len(s) != v.ndim:
-                raise NotImplementedError(f"value var {v.name} needs a static shape")
+                raise NotImplementedError(f"value var {v.name} needs a static shape. {_SHAPE_HINT}")
     return [tuple(int(d) for d in s) for s in shapes]
+
+
+_SHAPE_HINT = ("Give it a shape of integers or of dims (pm.Data and mutable dims are frozen "
+               "at compile time), or freeze the model with "
+               "pymc.model.transform.optimization.freeze_dims_and_data.")
+
+
+def frozen(model):
+    """``model`` with pm.Data and mutable dim lengths replaced by their current values.
+
+    Shared variables cannot be inputs of the generated kernel, and freezing gives every shape
+    that depends on them a static size. Data of a new size therefore means a new compile (the
+    library cache is keyed by the generated source, so going back to a size seen before reuses
+    its library). Models without shared variables are returned unchanged.
+    """
+    from pytensor.compile.sharedvalue import SharedVariable
+    if not any(isinstance(v, SharedVariable)
+               for v in list(model.data_vars) + list(model.dim_lengths.values())):
+        return model
+    from pymc.model.transform.optimization import freeze_dims_and_data
+    return freeze_dims_and_data(model)
 
 
 def flat_logp_grad(model):
@@ -136,7 +161,7 @@ def flat_logp_grad(model):
     ----------
     model : pymc.Model
         Model whose value variables have static shapes, or shapes its initial point fixes
-        (see ``value_shapes``).
+        (see ``value_shapes``). pm.Data and mutable dims are frozen first (see ``frozen``).
 
     Returns
     -------
@@ -149,8 +174,13 @@ def flat_logp_grad(model):
     dim : int
         Length of ``q``.
     """
-    vv = model.value_vars
+    names = [v.name for v in model.value_vars]
+    model = frozen(model)
+    # freeze_dims_and_data can reorder value_vars: keep the caller's order for q
+    order = sorted(range(len(names)), key=lambda k: names.index(model.value_vars[k].name))
+    vv = [model.value_vars[k] for k in order]
     shapes = value_shapes(model)
+    shapes = [shapes[k] for k in order]
     sizes = [int(np.prod(s)) if s else 1 for s in shapes]
     dim = int(sum(sizes))
     q = pt.dvector("q", shape=(dim,))
@@ -217,7 +247,9 @@ def compile_model_capi(model, name):
     ----------
     model : pymc.Model
         Model to compile. Free variables need static shapes, and every op of the optimized
-        graph must be supported (see ``missing_ops``).
+        graph must be supported (see ``missing_ops``). pm.Data and mutable dims are frozen at
+        their current values (see ``frozen``): after ``pm.set_data`` with a new size, compile
+        again.
     name : str
         Symbol prefix: the library exports ``<name>_dim``, ``<name>_logp_grad`` and
         ``<name>_run``.
