@@ -29,12 +29,14 @@ def models():
     }
 
 
-def kernel_errors(which, dtype, points=64):
-    """Largest relative logp and gradient error of the device function against the CPU kernel."""
+def kernel_errors(which, dtype, points=64, target="gpu"):
+    """Largest relative logp and gradient error of the device function against the CPU kernel
+    (``target="cpu"``: of its CPU-target build, for testing)."""
     from pytensor_mojo import gpu_chains as gc
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
     m = models()[which]()
-    cm = gc.compile_model_chains(m, f"mck_{which}_{dtype}", dtype)
+    cm = gc.compile_model_chains(m, f"mck_{which}_{dtype}" + ("_cpu" if target == "cpu" else ""), dtype,
+                                 target=target)
     cso, cdata = compile_model_capi(m, f"mckc_{which}")[:2]
     cpu = CapiModel(cso, f"mckc_{which}", cdata)
     Q = np.random.default_rng(0).normal(scale=0.3, size=(points, cm.dim))

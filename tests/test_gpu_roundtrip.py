@@ -1,5 +1,8 @@
 """GPU round trips (issue #63): the per-stage profile of the large-data path, its copy options,
-and the many-chain path's mass-matrix upload. Skipped when no supported GPU."""
+and the many-chain path's mass-matrix upload. Skipped when no supported GPU, except the
+``float64-cpu_target`` cases of the two result checks: the same kernels and copy options built with
+``target="cpu"`` and run on the CPU (tests/conftest.py). They check the generated code (device
+reduction, profiled and plain-memory variants), not copies, timing or the device itself."""
 import pathlib, subprocess, sys
 
 import numpy as np
@@ -20,8 +23,15 @@ def _dtype():
     return "float32" if sys.platform == "darwin" else "float64"
 
 
-def _tol():
-    return 2e-5 if _dtype() == "float32" else 1e-10
+def _tol(dtype=None):
+    return 2e-5 if (dtype or _dtype()) == "float32" else 1e-10
+
+
+TARGETS = [pytest.param("gpu", id="gpu"), pytest.param("cpu", id="float64-cpu_target")]
+
+
+def _target_dtype(target):
+    return _dtype() if target == "gpu" else "float64"
 
 
 OPTIONS = {
@@ -36,15 +46,17 @@ OPTIONS = {
 # poisson: sums only; row_effects: per-row uploads and a stored gradient copied back;
 # groups: scatter-adds (kept on the host reduction); gamma_glm_groups: an array stored on the
 # device and never copied back
+@pytest.mark.parametrize("target", TARGETS, indirect=True)
 @pytest.mark.parametrize("opt", list(OPTIONS))
 @pytest.mark.parametrize("which", ["poisson", "row_effects", "groups", "gamma_glm_groups"])
-def test_copy_options_match_cpu_kernel(gpu, which, opt):
+def test_copy_options_match_cpu_kernel(target, which, opt):
     import generated_check as gcheck
     from pytensor_mojo import gpucodegen as gc
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
     model = gcheck.MODELS[which](6000)
-    name = f"trt_{which}_{opt}_{_dtype()}"
-    so, data, dim, info = gc.compile_model_gpu(model, name, _dtype(), **OPTIONS[opt])
+    dtype = _target_dtype(target)
+    name = f"trt_{which}_{opt}_{dtype}_{target}"
+    so, data, dim, info = gc.compile_model_gpu(model, name, dtype, target=target, **OPTIONS[opt])
     kerns = info["gpu_kernels"]
     if OPTIONS[opt]["device_reduce"]:
         # loops with scatter-adds (the group lookup of groups and of gamma_glm_groups' first
@@ -62,23 +74,26 @@ def test_copy_options_match_cpu_kernel(gpu, which, opt):
             rc1, l1, g1 = cpu(q)
             rc2, l2, g2 = g(q)
             assert rc1 == rc2 == 0
-            assert abs(l2 - l1) / abs(l1) < _tol()
-            assert np.max(np.abs(g2 - g1)) / np.max(np.abs(g1)) < _tol()
+            assert abs(l2 - l1) / abs(l1) < _tol(dtype)
+            assert np.max(np.abs(g2 - g1)) / np.max(np.abs(g1)) < _tol(dtype)
     finally:
         g.close()
 
 
-def test_device_reduction_reports_an_invalid_point(gpu):
+@pytest.mark.parametrize("target", TARGETS, indirect=True)
+def test_device_reduction_reports_an_invalid_point(target):
     """A point the model rejects (a NaN parameter fails the row checks, reduced with all()) is
     still reported when the partial results are added on the device."""
     import generated_check as gcheck
     from pytensor_mojo import gpucodegen as gc
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
     model = gcheck.MODELS["poisson"](6000)
-    so, data, dim, info = gc.compile_model_gpu(model, f"trt_inv_{_dtype()}", _dtype(), device_reduce=True)
+    dtype = _target_dtype(target)
+    name = f"trt_inv_{dtype}_{target}"
+    so, data, dim, info = gc.compile_model_gpu(model, name, dtype, device_reduce=True, target=target)
     assert info["gpu_kernels"][0]["device_reduce"]
     cso, cdata = compile_model_capi(model, "trc_inv")[:2]
-    cpu, g = CapiModel(cso, "trc_inv", cdata), gc.GpuModel(so, f"trt_inv_{_dtype()}", data, dim)
+    cpu, g = CapiModel(cso, "trc_inv", cdata), gc.GpuModel(so, name, data, dim)
     try:
         q = np.full(dim, 0.1)
         assert cpu(q)[0] == g(q)[0] == 0
@@ -130,6 +145,36 @@ def _chain_run(cm, q0, masses, resend):
         cm.step(0.05, 4, it, 3, m, resend=resend)
         out.append(cm.positions().copy())
     return np.array(out)
+
+
+@pytest.mark.parametrize("dtype,tol,target", [
+    pytest.param("float32", 2e-5, "gpu", id="float32-gpu"),
+    pytest.param("float64", 1e-10, "gpu", id="float64-gpu"),
+    pytest.param("float64", 1e-10, "cpu", id="float64-cpu_target")], indirect=["target"])
+def test_device_reduction_folds_more_partial_sums_than_one_block(target, dtype, tol):
+    """200,000 rows give 782 GPU threads: each thread of the reduction adds rows t, t + BLOCK,
+    ... (the fold stride), which the loops of the other tests, with fewer threads than BLOCK,
+    never reach."""
+    import generated_check as gcheck
+    from pytensor_mojo import gpucodegen as gc
+    from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
+    model = gcheck.MODELS["poisson"](200_000)
+    name = f"trt_fold_{dtype}_{target}"
+    so, data, dim, info = gc.compile_model_gpu(model, name, dtype, device_reduce=True, target=target)
+    k = info["gpu_kernels"][0]
+    assert k["device_reduce"] and k["n_threads"] > 2 * gc.BLOCK
+    cso, cdata = compile_model_capi(model, "trc_fold")[:2]
+    cpu, g = CapiModel(cso, "trc_fold", cdata), gc.GpuModel(so, name, data, dim)
+    try:
+        for seed in range(3):
+            q = np.random.default_rng(seed).normal(scale=0.05, size=dim)
+            rc1, l1, g1 = cpu(q)
+            rc2, l2, g2 = g(q)
+            assert rc1 == rc2 == 0
+            assert abs(l2 - l1) / abs(l1) < tol
+            assert np.max(np.abs(g2 - g1)) / np.max(np.abs(g1)) < tol
+    finally:
+        g.close()
 
 
 def test_device_reduction_by_default_only_for_many_partial_sums(gpu):

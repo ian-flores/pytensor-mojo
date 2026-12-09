@@ -18,9 +18,7 @@ Experimental; see issue #56. HMC with a fixed number of leapfrog steps, not NUTS
 from __future__ import annotations
 
 import ctypes
-import os
 import re
-import subprocess
 import sys
 import time
 
@@ -29,11 +27,10 @@ import numpy as np
 from . import gpu_math
 from . import mojo_math as mm
 from . import ndcodegen as nd
-from ._paths import atomic_write_text, build_hint, find_mojo, gpu_build_flags, gpu_source_digest, lib_name, mojo_env
+from . import gpucodegen as gcg
 from .gpucodegen import _rewrite_loads
 
-_TEMPLATE = r'''from max.gpu import thread_idx, block_idx, block_dim
-from max.gpu.host import DeviceContext, DeviceBuffer
+_TEMPLATE = r'''__IMPORTS__
 from std.math import exp, log, log1p, sqrt
 from std.memory.alloc import unsafe_alloc
 __MATH__
@@ -91,101 +88,7 @@ def _std_normal(u: T) -> T:
     return x if q < T(0) else -x
 
 
-def _mc_eval(
-    qb: Pointer[T, MutAnyOrigin],
-    lpb: Pointer[T, MutAnyOrigin],
-    gb: Pointer[T, MutAnyOrigin],
-    db: Pointer[Int32, MutAnyOrigin],
-    wb: Pointer[T, MutAnyOrigin],
-    gdata: Pointer[T, MutAnyOrigin],
-    gidata: Pointer[Int32, MutAnyOrigin],
-    n: Int32,
-):
-    # logp and gradient at every chain's position, kept for the next transition (the gradient
-    # is also left in the work block); clears the divergence counts
-    var c = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if c >= Int(n):
-        return
-    var q = wb.unsafe_offset(c * WS)
-    for k in range(D):
-        q[unsafe_offset=k] = qb[unsafe_offset=c * D + k]
-    var rc = _lg(q, q.unsafe_offset(2 * D), q.unsafe_offset(3 * D), gdata, gidata, q.unsafe_offset(3 * D + 1))
-    lpb[unsafe_offset=c] = q[unsafe_offset=3 * D] if rc == 0 else GNAN
-    for k in range(D):
-        gb[unsafe_offset=c * D + k] = q[unsafe_offset=2 * D + k]
-    db[unsafe_offset=c] = 0
-
-
-def _mc_step(
-    qb: Pointer[T, MutAnyOrigin],
-    lpb: Pointer[T, MutAnyOrigin],
-    gb: Pointer[T, MutAnyOrigin],
-    db: Pointer[Int32, MutAnyOrigin],
-    accb: Pointer[T, MutAnyOrigin],
-    minv: Pointer[T, MutAnyOrigin],
-    wb: Pointer[T, MutAnyOrigin],
-    gdata: Pointer[T, MutAnyOrigin],
-    gidata: Pointer[Int32, MutAnyOrigin],
-    eps0: T,
-    n_leap: Int32,
-    iteration: UInt32,
-    seed: UInt32,
-    count_div: Int32,
-    n: Int32,
-):
-    var c = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if c >= Int(n):
-        return
-    var cu = UInt32(c)
-    var q = wb.unsafe_offset(c * WS)
-    var p = q.unsafe_offset(D)
-    var g = q.unsafe_offset(2 * D)
-    var lpv = q.unsafe_offset(3 * D)
-    var scr = q.unsafe_offset(3 * D + 1)
-    # start from the stored position, logp and gradient: no evaluation needed. A NaN logp marks
-    # a starting point the model rejects.
-    for k in range(D):
-        q[unsafe_offset=k] = qb[unsafe_offset=c * D + k]
-        g[unsafe_offset=k] = gb[unsafe_offset=c * D + k]
-    var lp0 = lpb[unsafe_offset=c]
-    var bad = Bool(lp0 != lp0)
-    # step size jittered per chain and iteration, so no chain sits on a resonant trajectory
-    var eps = eps0 * (T(0.8) + T(0.4) * _uniform(seed, iteration, cu, UInt32(D)))
-    # momentum p ~ N(0, 1 / minv), then the first half step
-    var kin = T(0)
-    for k in range(D):
-        var m = minv[unsafe_offset=k]
-        var pk = _std_normal(_uniform(seed, iteration, cu, UInt32(k))) / sqrt(m)
-        kin += pk * pk * m
-        p[unsafe_offset=k] = pk + g[unsafe_offset=k] * (T(0.5) * eps)
-    var h0 = -lp0 + T(0.5) * kin
-    var lp = lp0
-    for i in range(Int(n_leap)):
-        for k in range(D):
-            q[unsafe_offset=k] = q[unsafe_offset=k] + p[unsafe_offset=k] * minv[unsafe_offset=k] * eps
-        if _lg(q, g, lpv, gdata, gidata, scr) != 0:
-            bad = True
-        lp = lpv[unsafe_offset=0]
-        var step = eps if i + 1 < Int(n_leap) else T(0.5) * eps
-        for k in range(D):
-            p[unsafe_offset=k] = p[unsafe_offset=k] + g[unsafe_offset=k] * step
-    kin = T(0)
-    for k in range(D):
-        kin += p[unsafe_offset=k] * p[unsafe_offset=k] * minv[unsafe_offset=k]
-    var dh = h0 - (-lp + T(0.5) * kin)
-    var a = T(0)
-    if not bad and dh == dh:  # an invalid point or NaN (a divergent trajectory) is rejected
-        a = T(1) if dh >= T(0) else exp(dh)
-    # divergent: the trajectory left the support, or the energy error is not finite or above 1000
-    if count_div != 0 and (bad or not (dh > T(-1000))):
-        db[unsafe_offset=c] = db[unsafe_offset=c] + 1
-    accb[unsafe_offset=c] = a
-    if _uniform(seed, iteration, cu, UInt32(D + 1)) < a:
-        lpb[unsafe_offset=c] = lp
-        for k in range(D):
-            qb[unsafe_offset=c * D + k] = q[unsafe_offset=k]
-            gb[unsafe_offset=c * D + k] = g[unsafe_offset=k]
-
+__KERNELS__
 
 struct _State(Movable):
     var ctx: DeviceContext
@@ -233,9 +136,7 @@ def __NAME___mc_set_state(handle: Int, q: Pointer[T, MutAnyOrigin]) abi("C") -> 
     var n = st[].n
     try:
         st[].qb.enqueue_copy_from(q)
-        st[].ctx.enqueue_function[_mc_eval](
-            st[].qb.unsafe_ptr(), st[].lb.unsafe_ptr(), st[].gb.unsafe_ptr(), st[].db.unsafe_ptr(),
-            st[].wb.unsafe_ptr(), st[].fd.unsafe_ptr(), st[].id.unsafe_ptr(), Int32(n), grid_dim=(n + BLOCK - 1) // BLOCK, block_dim=BLOCK)
+        __LAUNCH_EVAL__
         st[].ctx.synchronize()
         return 0
     except:
@@ -250,10 +151,7 @@ def __NAME___mc_step(handle: Int, eps: T, n_leap: Int32, iteration: UInt32, seed
     try:
         if Int(inv_mass) != 0:  # null: the inverse mass matrix on the device is unchanged
             st[].mb.enqueue_copy_from(inv_mass)
-        st[].ctx.enqueue_function[_mc_step](
-            st[].qb.unsafe_ptr(), st[].lb.unsafe_ptr(), st[].gb.unsafe_ptr(), st[].db.unsafe_ptr(),
-            st[].ab.unsafe_ptr(), st[].mb.unsafe_ptr(), st[].wb.unsafe_ptr(), st[].fd.unsafe_ptr(),
-            st[].id.unsafe_ptr(), eps, n_leap, iteration, seed, count_div, Int32(n), grid_dim=(n + BLOCK - 1) // BLOCK, block_dim=BLOCK)
+        __LAUNCH_STEP__
         return 0
     except:
         return 1
@@ -305,6 +203,90 @@ def __NAME___mc_free(handle: Int) abi("C"):
     var st = Pointer[_State, MutAnyOrigin](unsafe_from_address=handle)
     st.unsafe_deinit_pointee()
     st.unsafe_free()
+'''
+
+
+# The two kernels, one thread per chain: parameters and the body both targets share
+# (gpucodegen.kernel_source).
+_MC_EVAL_PARAMS = [
+    "qb: Pointer[T, MutAnyOrigin]", "lpb: Pointer[T, MutAnyOrigin]", "gb: Pointer[T, MutAnyOrigin]",
+    "db: Pointer[Int32, MutAnyOrigin]", "wb: Pointer[T, MutAnyOrigin]",
+    "gdata: Pointer[T, MutAnyOrigin]", "gidata: Pointer[Int32, MutAnyOrigin]", "n: Int32",
+]
+_MC_EVAL_BODY = r'''    # logp and gradient at every chain's position, kept for the next transition (the gradient
+    # is also left in the work block); clears the divergence counts
+    var c = g_bx * g_bd + g_tx
+    if c >= Int(n):
+        return
+    var q = wb.unsafe_offset(c * WS)
+    for k in range(D):
+        q[unsafe_offset=k] = qb[unsafe_offset=c * D + k]
+    var rc = _lg(q, q.unsafe_offset(2 * D), q.unsafe_offset(3 * D), gdata, gidata, q.unsafe_offset(3 * D + 1))
+    lpb[unsafe_offset=c] = q[unsafe_offset=3 * D] if rc == 0 else GNAN
+    for k in range(D):
+        gb[unsafe_offset=c * D + k] = q[unsafe_offset=2 * D + k]
+    db[unsafe_offset=c] = 0
+'''
+
+_MC_STEP_PARAMS = [
+    "qb: Pointer[T, MutAnyOrigin]", "lpb: Pointer[T, MutAnyOrigin]", "gb: Pointer[T, MutAnyOrigin]",
+    "db: Pointer[Int32, MutAnyOrigin]", "accb: Pointer[T, MutAnyOrigin]",
+    "minv: Pointer[T, MutAnyOrigin]", "wb: Pointer[T, MutAnyOrigin]", "gdata: Pointer[T, MutAnyOrigin]",
+    "gidata: Pointer[Int32, MutAnyOrigin]", "eps0: T", "n_leap: Int32", "iteration: UInt32",
+    "seed: UInt32", "count_div: Int32", "n: Int32",
+]
+_MC_STEP_BODY = r'''    var c = g_bx * g_bd + g_tx
+    if c >= Int(n):
+        return
+    var cu = UInt32(c)
+    var q = wb.unsafe_offset(c * WS)
+    var p = q.unsafe_offset(D)
+    var g = q.unsafe_offset(2 * D)
+    var lpv = q.unsafe_offset(3 * D)
+    var scr = q.unsafe_offset(3 * D + 1)
+    # start from the stored position, logp and gradient: no evaluation needed. A NaN logp marks
+    # a starting point the model rejects.
+    for k in range(D):
+        q[unsafe_offset=k] = qb[unsafe_offset=c * D + k]
+        g[unsafe_offset=k] = gb[unsafe_offset=c * D + k]
+    var lp0 = lpb[unsafe_offset=c]
+    var bad = Bool(lp0 != lp0)
+    # step size jittered per chain and iteration, so no chain sits on a resonant trajectory
+    var eps = eps0 * (T(0.8) + T(0.4) * _uniform(seed, iteration, cu, UInt32(D)))
+    # momentum p ~ N(0, 1 / minv), then the first half step
+    var kin = T(0)
+    for k in range(D):
+        var m = minv[unsafe_offset=k]
+        var pk = _std_normal(_uniform(seed, iteration, cu, UInt32(k))) / sqrt(m)
+        kin += pk * pk * m
+        p[unsafe_offset=k] = pk + g[unsafe_offset=k] * (T(0.5) * eps)
+    var h0 = -lp0 + T(0.5) * kin
+    var lp = lp0
+    for i in range(Int(n_leap)):
+        for k in range(D):
+            q[unsafe_offset=k] = q[unsafe_offset=k] + p[unsafe_offset=k] * minv[unsafe_offset=k] * eps
+        if _lg(q, g, lpv, gdata, gidata, scr) != 0:
+            bad = True
+        lp = lpv[unsafe_offset=0]
+        var step = eps if i + 1 < Int(n_leap) else T(0.5) * eps
+        for k in range(D):
+            p[unsafe_offset=k] = p[unsafe_offset=k] + g[unsafe_offset=k] * step
+    kin = T(0)
+    for k in range(D):
+        kin += p[unsafe_offset=k] * p[unsafe_offset=k] * minv[unsafe_offset=k]
+    var dh = h0 - (-lp + T(0.5) * kin)
+    var a = T(0)
+    if not bad and dh == dh:  # an invalid point or NaN (a divergent trajectory) is rejected
+        a = T(1) if dh >= T(0) else exp(dh)
+    # divergent: the trajectory left the support, or the energy error is not finite or above 1000
+    if count_div != 0 and (bad or not (dh > T(-1000))):
+        db[unsafe_offset=c] = db[unsafe_offset=c] + 1
+    accb[unsafe_offset=c] = a
+    if _uniform(seed, iteration, cu, UInt32(D + 1)) < a:
+        lpb[unsafe_offset=c] = lp
+        for k in range(D):
+            qb[unsafe_offset=c * D + k] = q[unsafe_offset=k]
+            gb[unsafe_offset=c * D + k] = g[unsafe_offset=k]
 '''
 
 
@@ -372,46 +354,54 @@ def _device_body(cg, body, dim, T, gdt):
     return out, arena, fdata, idata
 
 
-def build_chain_library(fgraph, name, dim, dtype="float64"):
+def build_chain_library(fgraph, name, dim, dtype="float64", *, target="gpu"):
     """Compile the many-chain HMC library for a flat logp-and-gradient graph.
 
     Returns ``(so_path, info)`` with the constants (``fdata`` in the device precision, ``idata``
-    int32) that ``<name>_mc_init`` takes.
+    int32) that ``<name>_mc_init`` takes. ``target`` is for testing: ``"cpu"`` builds the same
+    kernels as a loop over the chains on the CPU, with the same C ABI (``gpucodegen.TARGETS``).
     """
     from . import fusion_rewrites
+    gcg.check_target(target)
     fgraph = fusion_rewrites.prepare(fgraph)
     cg = nd.Codegen(fgraph, name, nd.W)
     cg.narrow_steps = False              # _device_body drops W-wide loops and keeps the scalar tails
     T = {"float32": "Float32", "float64": "Float64"}[dtype]
     lines, arena, fdata, idata = _device_body(cg, cg.generate(), dim, T, f"DType.{dtype}")
     ws = 3 * dim + 1 + arena
-    src = (_TEMPLATE.replace("__MATH__", gpu_math.source(dtype)).replace("__BODY__", "\n".join(lines))
+    math = gpu_math.source(dtype)
+    if target == "cpu":
+        check = _TEMPLATE[_TEMPLATE.index("def _lg("):_TEMPLATE.index("__KERNELS__")]
+        gcg.check_sequential("device function", check.replace("__BODY__", "\n".join(lines)))
+        gcg.check_sequential("gpu_math", math)
+    kernels = "\n\n".join(gcg.kernel_source(k, p, b.rstrip("\n").split("\n"), target) for k, p, b in (
+        ("_mc_eval", _MC_EVAL_PARAMS, _MC_EVAL_BODY), ("_mc_step", _MC_STEP_PARAMS, _MC_STEP_BODY)))
+    grid = "(n + BLOCK - 1) // BLOCK"
+    ptrs = "st[].qb.unsafe_ptr(), st[].lb.unsafe_ptr(), st[].gb.unsafe_ptr(), st[].db.unsafe_ptr()"
+    tail = "st[].fd.unsafe_ptr(), st[].id.unsafe_ptr()"
+    launch_eval = gcg.launch(target, "st[].ctx", "_mc_eval", f"{ptrs}, st[].wb.unsafe_ptr(), {tail}, Int32(n)",
+                             grid, "BLOCK")
+    launch_step = gcg.launch(target, "st[].ctx", "_mc_step",
+                             f"{ptrs}, st[].ab.unsafe_ptr(), st[].mb.unsafe_ptr(), st[].wb.unsafe_ptr(), {tail}, "
+                             "eps, n_leap, iteration, seed, count_div, Int32(n)", grid, "BLOCK")
+    src = (_TEMPLATE.replace("__IMPORTS__", gcg.target_imports(target).strip("\n").replace(
+               "DeviceBuffer, HostBuffer", "DeviceBuffer"))
+           .replace("__KERNELS__", kernels).replace("__LAUNCH_EVAL__", launch_eval)
+           .replace("__LAUNCH_STEP__", launch_step)
+           .replace("__MATH__", math).replace("__BODY__", "\n".join(lines))
            .replace("__NAME__", name).replace("__D__", str(dim)).replace("__WS__", str(ws))
            .replace("__NF__", str(max(fdata.size, 1))).replace("__NI__", str(max(idata.size, 1)))
            .replace("__BLOCK__", "64").replace("GDT", f"DType.{dtype}"))
-    digest = gpu_source_digest(src)
-    nd.CACHE.mkdir(parents=True, exist_ok=True)
-    so = nd.CACHE / lib_name(f"{name}_mc_{digest}")
-    srcf = nd.CACHE / f"{name}_mc_{digest}.mojo"
-    if not so.exists():
-        atomic_write_text(srcf, src)
-        mojo = find_mojo()
-        tmp = so.with_name(f"{so.name}.{os.getpid()}.tmp")
-        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(tmp), *gpu_build_flags()],
-                           capture_output=True, text=True, env=mojo_env(mojo))
-        if r.returncode == 0 and tmp.exists():
-            os.replace(tmp, so)
-        if r.returncode != 0 or not so.exists():
-            raise RuntimeError(f"mojo build failed for {srcf}:\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}"
-                               + build_hint(r.stdout + r.stderr))
-    return so, dict(dim=dim, work=ws, fdata=fdata.astype(dtype), idata=idata, dtype=dtype, src_path=srcf)
+    so, srcf = gcg.build_library(src, f"{name}_mc", target)
+    return so, dict(dim=dim, work=ws, fdata=fdata.astype(dtype), idata=idata, dtype=dtype, src_path=srcf,
+                    target=target)
 
 
-def compile_model_chains(model, name, dtype=None):
+def compile_model_chains(model, name, dtype=None, *, target="gpu"):
     """Compile a PyMC model for many-chain HMC on the GPU; returns a ``ChainModel``.
 
     ``dtype`` is the device precision (default: float32 on macOS, where the GPU has no float64,
-    float64 elsewhere).
+    float64 elsewhere). ``target="cpu"`` is for testing (see ``build_chain_library``).
     """
     import pytensor
     from pytensor.compile.mode import Mode
@@ -421,7 +411,7 @@ def compile_model_chains(model, name, dtype=None):
     q, lp, g, dim = flat_logp_grad(model)
     _Capture.sink.clear()
     pytensor.function([q], [lp, g], mode=Mode(_Capture(), QUERY))
-    so, info = build_chain_library(_Capture.sink[-1], name, dim, dtype)
+    so, info = build_chain_library(_Capture.sink[-1], name, dim, dtype, target=target)
     return ChainModel(so, name, info)
 
 

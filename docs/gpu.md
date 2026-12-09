@@ -334,7 +334,11 @@ On the L4, what would make the large-data path faster is a faster kernel, not ch
   within 0.016 sd in both precisions. With thousands of rows the CPU still reaches a usable
   posterior sooner: on the L4, CPU NUTS takes 1.7 s to 2.5 s for 40,000 draws of these three
   models, while the many-chain warmup alone takes 1.2 s to 6.8 s in 32-bit.
-- No GPU runs in continuous integration: the GPU tests are skipped where no GPU is present.
+- No GPU runs in continuous integration: the tests that run kernels on a GPU are skipped where
+  no GPU is present. Two checks there need none: the NVIDIA build of the kernels is compiled,
+  and their logic runs in 64-bit on the CPU, built as a loop over the GPU threads. Neither
+  checks device copies, launches, timing or the GPU's own math; see "Testing the GPU paths" in
+  [CONTRIBUTING.md](https://github.com/ian-flores/pytensor-mojo/blob/main/CONTRIBUTING.md#testing-the-gpu-paths).
 
 Progress and open questions are in
 [issue #56](https://github.com/ian-flores/pytensor-mojo/issues/56).
