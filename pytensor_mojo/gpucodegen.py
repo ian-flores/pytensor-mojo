@@ -37,7 +37,7 @@ import numpy as np
 from . import gpu_math
 from . import mojo_math as mm
 from . import ndcodegen as nd
-from ._paths import atomic_write_text, build_hint, find_mojo, lib_name, mojo_env, source_digest
+from ._paths import atomic_write_text, build_hint, find_mojo, gpu_build_flags, gpu_source_digest, lib_name, mojo_env
 
 CHUNK = 256      # rows per GPU thread: fewer, larger chunks mean less to copy back
 BLOCK = 256
@@ -767,7 +767,7 @@ comptime GNAN = {T}(0.0) / {T}(0.0)
     src += f"\ndef _run_{name}(tab: Pointer[Int64, MutAnyOrigin], shp: Pointer[Int64, MutAnyOrigin]) -> Int32:\n" + body
     src += state[i:]
     src = src.replace("__XBASE__", str(xbase))
-    digest = source_digest(src)
+    digest = gpu_source_digest(src)
     nd.CACHE.mkdir(parents=True, exist_ok=True)
     so = nd.CACHE / lib_name(f"{name}_gpu_{digest}")
     srcf = nd.CACHE / f"{name}_gpu_{digest}.mojo"
@@ -775,7 +775,7 @@ comptime GNAN = {T}(0.0) / {T}(0.0)
         atomic_write_text(srcf, src)
         mojo = find_mojo()
         tmp = so.with_name(f"{so.name}.{os.getpid()}.tmp")
-        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(tmp)],
+        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(tmp), *gpu_build_flags()],
                            capture_output=True, text=True, env=mojo_env(mojo))
         if r.returncode == 0 and tmp.exists():
             os.replace(tmp, so)

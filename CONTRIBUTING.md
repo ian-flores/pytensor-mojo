@@ -33,10 +33,29 @@ runs on the same machine are faster.
 - **Generated docs.** After changing ops, the census or benchmark results, run
   `pixi run docs-assets`. `tests/test_docs_generated.py` fails on stale tables.
 
+## Testing the GPU paths
+
+There are two levels.
+
+**Compile only, on any machine.** `pixi run gpu-compile-check` (`tests/test_gpu_compile.py`,
+also part of `pixi run test` and CI) builds the GPU libraries of the benchmark models for an
+NVIDIA L4 (`sm_89`), in 32-bit and 64-bit, for the large-data and the many-chain paths, and
+checks that the result holds NVIDIA code. No GPU is needed and nothing is run. It catches Mojo
+code that does not compile for NVIDIA, such as a `std.math` function with no 64-bit NVIDIA
+version (`DType.float64 is not supported for cos on NVIDIA GPU`), which a Mac cannot otherwise
+show because Apple GPUs have no 64-bit. It does not catch wrong results, accuracy, speed,
+crashes or hangs on the device, or anything decided at run time. To build any GPU library for
+another architecture, set `PYTENSOR_MOJO_GPU_TARGET` (for example `sm_80`); such a library is
+cached under a different name than the native one and cannot run on the machine that built it.
+
+**Real GPU.** The GPU tests below run the kernels and compare them with the CPU kernels. They
+are the only check of results, accuracy (NVIDIA's math differs from the host's), speed,
+crossover points, races and device limits, and are needed before a release.
+
 ## Running the GPU tests on Google Cloud
 
 The GPU tests (`tests/test_gpu.py`, `tests/test_gpu_codegen.py`, `tests/test_gpu_chains.py`,
-`tests/test_gpu_roundtrip.py`) are skipped where `mojo run gpu/vec_add.mojo` fails, so CI never runs them. On a Mac they run
+`tests/test_gpu_roundtrip.py`; not `tests/test_gpu_compile.py`, which needs no GPU) are skipped where `mojo run gpu/vec_add.mojo` fails, so CI never runs them. On a Mac they run
 in 32-bit on the Apple GPU. For 64-bit, use an NVIDIA GPU; this is how they were run on an L4
 (see [Which GPUs work](https://ian-flores.github.io/pytensor-mojo/gpu/#which-gpus-work)):
 
