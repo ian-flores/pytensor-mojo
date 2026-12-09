@@ -19,8 +19,24 @@ TARGET = "sm_89"
 DTYPES = ["float32", "float64"]
 
 
+@pytest.fixture(scope="session")
+def max_gpu(tmp_path_factory):
+    """Skip where mojo cannot import max.gpu: the `max` package comes with the `gpu` extra, which
+    an install without it (the wheel test job) does not have."""
+    import subprocess
+    d = tmp_path_factory.mktemp("maxprobe")
+    (d / "probe.mojo").write_text("from max.gpu import thread_idx\n")
+    mojo = _paths.find_mojo()
+    r = subprocess.run([mojo, "build", str(d / "probe.mojo"), "--emit", "shared-lib", "-o", str(d / "probe.out"),
+                        "--target-accelerator", TARGET], capture_output=True, text=True, env=_paths.mojo_env(mojo))
+    if r.returncode != 0:
+        if "unable to locate module 'max'" in r.stdout + r.stderr:
+            pytest.skip("mojo has no max.gpu: install the gpu extra (pip install 'pytensor-mojo[gpu]')")
+        pytest.fail(f"max.gpu probe did not build for {TARGET}:\n{(r.stdout + r.stderr)[-2000:]}")
+
+
 @pytest.fixture
-def nvidia(monkeypatch):
+def nvidia(monkeypatch, max_gpu):
     monkeypatch.setenv("PYTENSOR_MOJO_GPU_TARGET", TARGET)
 
 
