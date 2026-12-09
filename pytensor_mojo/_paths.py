@@ -5,7 +5,9 @@ installed wheel (site-packages, no repository next to it). Environment variables
 
 - ``PYTENSOR_MOJO_COMPILER``: the ``mojo`` executable;
 - ``PYTENSOR_MOJO_SAMPLER``: the ``mojo-nuts`` executable;
-- ``PYTENSOR_MOJO_CACHE``: the directory for generated sources and compiled libraries.
+- ``PYTENSOR_MOJO_CACHE``: the directory for generated sources and compiled libraries;
+- ``PYTENSOR_MOJO_GPU_TARGET``: build GPU libraries for this accelerator (for example
+  ``sm_89``) instead of the one on this machine; see `gpu_target`.
 """
 from __future__ import annotations
 
@@ -19,7 +21,7 @@ import subprocess
 import sys
 import sysconfig
 
-__all__ = ["PACKAGE_DIR", "REPO", "LIB_SUFFIX", "lib_name", "host_tag", "source_digest", "in_checkout", "default_cache_dir", "find_mojo", "mojo_env", "build_hint", "atomic_write_text", "find_sampler"]
+__all__ = ["PACKAGE_DIR", "REPO", "LIB_SUFFIX", "lib_name", "host_tag", "source_digest", "gpu_target", "gpu_build_flags", "gpu_source_digest", "in_checkout", "default_cache_dir", "find_mojo", "mojo_env", "build_hint", "atomic_write_text", "find_sampler"]
 
 PACKAGE_DIR = pathlib.Path(__file__).resolve().parent
 REPO = PACKAGE_DIR.parent
@@ -73,6 +75,32 @@ def host_tag() -> str:
 def source_digest(src: str, n: int = 12) -> str:
     """The cache key of generated source: a hash of the text and of `host_tag`."""
     return hashlib.sha256(f"{host_tag()}\0{src}".encode()).hexdigest()[:n]
+
+
+def gpu_target() -> str | None:
+    """The accelerator GPU libraries are built for: ``PYTENSOR_MOJO_GPU_TARGET``, else None
+    (the accelerator ``mojo build`` finds on this machine).
+
+    With a target such as ``sm_89`` (NVIDIA L4) the GPU builders pass ``--target-accelerator``
+    to ``mojo build``, so NVIDIA code can be compiled, and its compile errors seen, on a machine
+    without that GPU (CONTRIBUTING.md, "Testing the GPU paths"). Such a library is for
+    inspection only: it cannot run on this machine's GPU.
+    """
+    return os.environ.get("PYTENSOR_MOJO_GPU_TARGET") or None
+
+
+def gpu_build_flags() -> list[str]:
+    """Extra ``mojo build`` arguments of the GPU builders: none unless `gpu_target` is set."""
+    t = gpu_target()
+    return ["--target-accelerator", t] if t else []
+
+
+def gpu_source_digest(src: str) -> str:
+    """`source_digest` of a GPU library. A library built for `gpu_target` gets a different key
+    than the native one, so neither is ever loaded in place of the other; with no target set
+    it is exactly `source_digest`."""
+    t = gpu_target()
+    return source_digest(src if t is None else f"{src}\0gpu-target={t}")
 
 
 def in_checkout() -> bool:

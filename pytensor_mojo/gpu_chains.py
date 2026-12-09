@@ -29,7 +29,7 @@ import numpy as np
 from . import gpu_math
 from . import mojo_math as mm
 from . import ndcodegen as nd
-from ._paths import atomic_write_text, build_hint, find_mojo, lib_name, mojo_env, source_digest
+from ._paths import atomic_write_text, build_hint, find_mojo, gpu_build_flags, gpu_source_digest, lib_name, mojo_env
 from .gpucodegen import _rewrite_loads
 
 _TEMPLATE = r'''from max.gpu import thread_idx, block_idx, block_dim
@@ -389,7 +389,7 @@ def build_chain_library(fgraph, name, dim, dtype="float64"):
            .replace("__NAME__", name).replace("__D__", str(dim)).replace("__WS__", str(ws))
            .replace("__NF__", str(max(fdata.size, 1))).replace("__NI__", str(max(idata.size, 1)))
            .replace("__BLOCK__", "64").replace("GDT", f"DType.{dtype}"))
-    digest = source_digest(src)
+    digest = gpu_source_digest(src)
     nd.CACHE.mkdir(parents=True, exist_ok=True)
     so = nd.CACHE / lib_name(f"{name}_mc_{digest}")
     srcf = nd.CACHE / f"{name}_mc_{digest}.mojo"
@@ -397,7 +397,7 @@ def build_chain_library(fgraph, name, dim, dtype="float64"):
         atomic_write_text(srcf, src)
         mojo = find_mojo()
         tmp = so.with_name(f"{so.name}.{os.getpid()}.tmp")
-        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(tmp)],
+        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(tmp), *gpu_build_flags()],
                            capture_output=True, text=True, env=mojo_env(mojo))
         if r.returncode == 0 and tmp.exists():
             os.replace(tmp, so)
