@@ -2,7 +2,7 @@
 
 All notable changes. Revisions follow the datasheet numbering used in the documentation.
 
-## Unreleased (rev 0.2-dev)
+## 0.2.0 (unreleased)
 
 ### Added
 
@@ -35,7 +35,7 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   NVIDIA L4 with a million rows and 10,000 draws per chain, float32 is 6x to 20x faster than
   four CPU threads on eight regression and group-effect models; 4,096 chains of eight schools
   give 819,200 draws in 0.03 s after 0.04 s of warmup. Results and limits:
-  `docs/benchmarks.md`, `docs/gpu.md`, `bench/gcp/gpu-l4/`.
+  `docs/benchmarks-full.md`, `docs/gpu.md`, `bench/gcp/gpu-l4/`.
 - Launch benchmarks (`bench/launch_bench.py`, models in `bench/launch_models.py`): whole fits
   with compile time included, first run and later runs, against nutpie and PyMC; and three
   large models (Poisson and varying-intercept regressions with a million rows, a 50-region
@@ -323,6 +323,12 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   scatter-adds whose sizes are unknown at compile time use unfused loops
   (`tests/test_runtime_shapes.py`).
 
+- Benchmark harness for more baselines (`bench/baselines/`, pixi environment `baselines`,
+  #89): Stan programs for the benchmark models, each checked against the PyMC log density up
+  to a constant (`tests/test_baselines_stan.py`), and a runner for pytensor-mojo, nutpie
+  (numba and JAX), PyMC, NumPyro and CmdStan with BLAS threads at one or at the default.
+  No timings from it are published yet.
+
 ### Fixed
 
 - `inc_subtensor(x[idx], v)` with a rank-2 index array of run-time shape scattered only the
@@ -331,6 +337,33 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   function input, as in the gradient of `X @ b` (#86).
 - `X @ b` with an inner dimension unknown at compile time no longer raises
   `runtime K in fused rowdot`; it uses the unfused mat-vec loop (#28).
+- `sample()` raises `NotImplementedError` naming the discrete parameters of a model. Before,
+  such a model failed with a type error from inside the compile.
+- The mass-matrix guard's `updates` count (in `return_raw=True` output and the sampler's
+  summary line) no longer counts one extra update for each chain that fell back to the
+  draw-based estimate.
+
+- The compiled-model cache is keyed by the host CPU as well as the source. `mojo build`
+  compiles for the processor it runs on, so a library built on one machine and loaded on
+  another (a cache directory shared across a cluster, or a restored CI cache) could die with
+  an illegal instruction. A library built for another processor is now never loaded; the
+  model is compiled again.
+- Compiled model libraries are named `lib<name>.so` on Linux, not `lib<name>.dylib`
+  (#66, #33). One helper, `pytensor_mojo._paths.lib_name`, names them for the CPU and GPU
+  code generators, `build.sh`, the tests, benchmarks and GPU scripts; the Rust test uses
+  `std::env::consts::DLL_SUFFIX`. On Linux, `.dylib` files left in a cache by an older
+  version are no longer looked up: each model is rebuilt once and the old files can be
+  deleted.
+- `mojo build` of an executable links on Linux in the pixi environment (#60). pytensor's
+  conda package brings conda's gcc, which Mojo uses, and its glibc 2.28 sysroot lacked
+  symbols Mojo's runtime needs. The Linux platforms now declare glibc 2.34 (Mojo's own
+  minimum) and pin a 2.34 sysroot. Shared libraries, and pip installs, were never affected.
+- Tests: the posterior comparisons with nutpie (`test_linalg_models`, `test_phase4_sampling`,
+  `test_nuts`) no longer fail by chance (#77). Means are held to a limit corrected for the
+  number of values compared, and a miss is retried once with a new seed for both samplers;
+  the failure message names the processor.
+- CI fetches the posteriordb data (37 MB, cached) before the tests, so
+  `tests/test_posteriordb.py` runs on every platform instead of skipping (#66).
 - The flat-tails test runs on every platform again (#64): the seed-dependent, ARM-only
   check of the unguarded collapse is replaced by Rust tests of the estimator and the guard
   on a constructed warmup window, with no sampling. The two flat-tail sampling tests take
@@ -391,6 +424,11 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Changed
 
+- Benchmarks on the x86-64 server show nutpie twice: with BLAS on one thread and with BLAS
+  threads at their default (#90). nutpie's compiled function calls a threaded BLAS (Intel MKL
+  from conda-forge) inside each chain, and with the default thread count it ran about 2.5
+  times slower there. Against nutpie on one BLAS thread pytensor-mojo is about 3.5 times
+  faster on the four regression-type models; the earlier 3.5 to 7.9 was against the default.
 - `Hyp2F1` is more accurate where Cephes and SciPy lose digits (#84). For z < -1 it
   evaluates 15.3.7 and both Pfaff forms with an error estimate for each and keeps the best;
   for c < 0 it tries the series and Pfaff forms before the recurrence on c. Worst relative
@@ -398,6 +436,12 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   non-integer c from 1.7e-10 to 9.5e-14; wide parameters with negative c 6.4e-11 (SciPy 1.4e-4).
   Where b - a is an integer it returned NaN and is now within 1.5e-11. These cases take about
   1.3 times as long. Not fixed: a, b in (-12, 12) near z = 1, up to 5.7e-3, as in SciPy.
+- Documentation site reorganized around using the package: a new guide to `sample()`
+  (`docs/guide/sampling.md`: options, results, predictions, model comparison, saving, the
+  compile cache), the troubleshooting page published, and a short benchmarks page with the
+  full results in `docs/benchmarks-full.md`.
+- The posteriordb data used by the tests and `bench/posteriordb/sweep.py --fetch` is pinned
+  to stan-dev/posteriordb commit 91027f9 (`PINNED_SHA`) instead of the head of `master`.
 - N-d Elemwise loops (media mix models): an axis shorter than the SIMD width is processed 4
   and 2 lanes at a time, not one element at a time; an Elemwise whose only use is a Sum
   over any of its axes is summed in the loop and never stored (before: last axis only); sums
