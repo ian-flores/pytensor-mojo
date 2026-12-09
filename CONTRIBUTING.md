@@ -35,8 +35,8 @@ runs on the same machine are faster.
 
 ## Running the GPU tests on Google Cloud
 
-The GPU tests (`tests/test_gpu.py`, `tests/test_gpu_codegen.py`, `tests/test_gpu_chains.py`)
-are skipped where `mojo run gpu/vec_add.mojo` fails, so CI never runs them. On a Mac they run
+The GPU tests (`tests/test_gpu.py`, `tests/test_gpu_codegen.py`, `tests/test_gpu_chains.py`,
+`tests/test_gpu_roundtrip.py`) are skipped where `mojo run gpu/vec_add.mojo` fails, so CI never runs them. On a Mac they run
 in 32-bit on the Apple GPU. For 64-bit, use an NVIDIA GPU; this is how they were run on an L4
 (see [Which GPUs work](https://ian-flores.github.io/pytensor-mojo/gpu/#which-gpus-work)):
 
@@ -53,15 +53,17 @@ in 32-bit on the Apple GPU. For 64-bit, use an NVIDIA GPU; this is how they were
    pixi run build
    pixi run build-sampler
    pixi run mojo run gpu/vec_add.mojo     # should report "mismatches: 0 of 1048576"
-   pixi run pytest tests/test_gpu.py tests/test_gpu_codegen.py tests/test_gpu_chains.py
+   pixi run pytest tests/test_gpu.py tests/test_gpu_codegen.py tests/test_gpu_chains.py tests/test_gpu_roundtrip.py
    ```
 
-   On Linux the tests run both precisions (76 passed on the L4, in about 11 minutes; ten of
-   those covered the eight-schools prototypes now in `gpu/archive/`, so 66 remain).
+   On Linux the tests run both precisions (92 passed on the L4, in about 20 minutes).
 3. Optional: `pixi run python gpu/math_survey.py --float64 --json out.json` repeats the
    survey of math functions behind the table on the GPU page (results in `bench/gpu-math/`),
    and `pixi run python gpu/chains_check.py --float64` compares the many-chain sampler with
-   CPU NUTS on the five benchmark models. Logs from the L4 runs are in `bench/gcp/gpu-l4/`.
+   CPU NUTS on the five benchmark models. `pixi run python gpu/l4_run.py` runs the tests and
+   every GPU measurement behind the docs (about 5 to 7 hours on an L4) and writes the records to
+   `bench/gcp/gpu-l4/issue56/` and `bench/gpu-roundtrip/`; then run `pixi run docs-assets`.
+   Logs from the L4 runs are in `bench/gcp/gpu-l4/`.
 
 ## Adding an op
 

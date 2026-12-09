@@ -640,34 +640,63 @@ def _us(x):
     return f"{x / 1000:.2f} ms" if x >= 1000 else f"{x:.0f} µs"
 
 
-def gpu5_match_table():
-    head = ("| Model | GPU | Path | Size | Largest \\|z\\| (limit) | Largest mean difference | Largest sd difference "
-            "| R-hat, GPU / CPU | Smallest ESS, GPU / CPU | Divergences, GPU / CPU | Agree |")
-    rows = [head, "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|"]
-    runs = []
-    for label, recs in _gpu5_records("match"):
-        for r in sorted(recs, key=lambda r: (list(GPU5_LABELS).index(r["model"]), r["dtype"])):
+LARGE_MATCH_N = 100_000  # match records at this size or more go to gpu_match_large.md
+
+
+def _match_records():
+    """(machine label, match records): ``--match`` records, plus a record derived from each pair
+    of ``--compare`` GPU and CPU runs that carry posterior summaries (same checks)."""
+    sys.path[:0] = [p for p in (str(ROOT / "gpu"), str(BENCH)) if p not in sys.path]
+    from generated_check import match_from_compare
+    by = {label: list(recs) for label, recs in _gpu5_records("match")}
+    for label, recs in _gpu5_records("compare"):
+        cpu = {(r["model"], r["n"], r["chains"], r["tune"], r["draws"]): r for r in recs if r["impl"] == "cpu"}
+        for r in recs:
+            c = cpu.get((r["model"], r["n"], r["chains"], r["tune"], r["draws"]))
+            if r["impl"] == "gpu" and "sampling_s" in r and c is not None:
+                m = match_from_compare(r, c)
+                if m is not None:
+                    by.setdefault(label, []).append(m)
+    return [(label, by[label]) for _, label in GPU5_RUNS if label in by]
+
+
+def gpu5_match_tables():
+    head = ("| Model | GPU | Path | Size | Chains x (warmup + draws) | Largest \\|z\\| (limit) | Largest mean difference "
+            "| Largest sd difference | R-hat, GPU / CPU | Smallest ESS, GPU / CPU | Divergences, GPU / CPU "
+            "| Seconds, GPU / CPU | Agree |")
+    sep = "|---|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---|"
+    tables = {"gpu_match.md": [head, sep], "gpu_match_large.md": [head, sep]}
+    timing = set()
+    for label, recs in _match_records():
+        for r in sorted(recs, key=lambda r: (list(GPU5_LABELS).index(r["model"]), r["dtype"], r["gpu"]["draws"])):
             g, c = r["gpu"], r["cpu"]
             path = "large data" if r["path"] == "large-data" else "many chains"
-            runs.append(f"{label}, {BITS[r['dtype']]}: GPU {g['chains']:,} chains x {g['draws']:,} draws, "
-                        f"CPU {c['chains']} x {c['draws']:,}" if r["path"] == "many-chain" else
-                        f"{label}, {BITS[r['dtype']]}: {c['chains']} chains, {c['tune']:,} warmup + {c['draws']:,} draws")
-            rows.append(f"| {GPU5_LABELS[r['model']]} | {label}, {BITS[r['dtype']]} | {path} | {_rows_txt(r['n'])} "
-                        f"| {r['max_abs_z']:.1f} ({r['z_limit']:.1f}) | {r['max_mean_diff_sd']:.3f} sd "
-                        f"| {100 * r['max_sd_rel_diff']:.1f}% | {g['max_rhat']:.3f} / {c['max_rhat']:.3f} "
-                        f"| {g['min_ess_bulk']:,.0f} / {c['min_ess_bulk']:,.0f} "
-                        f"| {'' if g.get('divergences') is None else g['divergences']} / {c['divergences']} "
-                        f"| {'yes' if r['passed'] else '**no**'} |")
-    if len(rows) == 2:
-        return ""
-    note = ("\nSize: rows, or groups for the Beta-Binomial. z is the difference of the two posterior means "
+            run = lambda x: f"{x['chains']:,} x ({x['tune']:,} + {x['draws']:,})"  # noqa: E731
+            how = run(c) if run(g) == run(c) else f"GPU {run(g)}, CPU {run(c)}"
+            name = "gpu_match_large.md" if r["n"] >= LARGE_MATCH_N else "gpu_match.md"
+            if r.get("source") == "compare":
+                how += ", timing run"
+                timing.add(name)
+            # many-chain: warmup and draws are timed apart; NUTS times both together
+            g_s = g["sampling_s"] + g.get("warmup_s", 0.0)
+            t = tables[name]
+            t.append(f"| {GPU5_LABELS[r['model']]} | {label}, {BITS[r['dtype']]} | {path} | {_rows_txt(r['n'])} "
+                     f"| {how} | {r['max_abs_z']:.1f} ({r['z_limit']:.1f}) | {r['max_mean_diff_sd']:.3f} sd "
+                     f"| {100 * r['max_sd_rel_diff']:.1f}% | {g['max_rhat']:.3f} / {c['max_rhat']:.3f} "
+                     f"| {g['min_ess_bulk']:,.0f} / {c['min_ess_bulk']:,.0f} "
+                     f"| {'' if g.get('divergences') is None else g['divergences']} / {c['divergences']} "
+                     f"| {_sec(g_s)} / {_sec(c['sampling_s'])} "
+                     f"| {'yes' if r['passed'] else '**no**'} |")
+    note = lambda k: ("\nSize: rows, or groups for the Beta-Binomial. z is the difference of the two posterior means "
             "divided by their combined Monte Carlo standard error, per coordinate; the limit is the Bonferroni "
             "bound for 1 false alarm in 10,000 checks over all coordinates. The mean difference is in CPU "
             "posterior standard deviations. \"Agree\": every |z| under the limit and every sd within 20%. "
             "Many-chain divergences (`n_divergent`): transitions that left the support or had an energy "
-            "error that was not finite or above 1,000. "
-            "Runs: " + "; ".join(dict.fromkeys(runs)) + ".\n")
-    return "\n".join(rows) + "\n" + note
+            "error that was not finite or above 1,000. Seconds: sampling time with warmup, without "
+            "compilation; for many chains the two runs have different numbers of draws."
+            + (" \"Timing run\": the GPU and CPU runs of the sampling-time comparison against nutpie, "
+               "checked from their posterior summaries." if k in timing else "") + "\n")
+    return {k: ("\n".join(v) + "\n" + note(k) if len(v) > 2 else "") for k, v in tables.items()}
 
 
 def _crossover_txt(c):
@@ -810,7 +839,7 @@ def build():
         "gallery_speed.md": gallery_speed(),
         "machines_table.md": machines_table(),
         "gpu_math_table.md": gpu_math_table(),
-        "gpu_match.md": gpu5_match_table(),
+        **gpu5_match_tables(),
         **gpu5_crossover_tables(),
         "gpu_nutpie.md": gpu5_compare_table(),
         "fig-kernel.svg": fig_kernel(models),

@@ -13,7 +13,7 @@ servers.
 | Linux, x86-64 | Google Cloud c4-standard-16 (Intel Xeon 8581C), 16 cores | passes, with one known difference (below) | yes |
 | Linux, ARM64 | Google Cloud c4a-standard-16 (Arm Neoverse-V2), 16 cores | passes | yes |
 | NVIDIA GPU | Google Cloud g2-standard-8 (NVIDIA L4) | GPU tests pass, 32-bit and 64-bit | yes, experimental ([below](#gpus)) |
-| Apple GPU | Apple M1 Pro | GPU tests pass, 32-bit only | no |
+| Apple GPU | Apple M1 Pro | GPU tests pass, 32-bit only | the five GPU benchmark models, 32-bit ([below](#the-five-benchmark-models-on-a-gpu)) |
 
 The known difference on x86-64: one test documents a failure of nutpie's default sampler
 tuning on a particular model and random seed. On x86-64 that seed happens not to trigger
@@ -188,11 +188,87 @@ Experimental. There are two ways to use a GPU, both generated from the PyMC mode
 - **Many chains.** `gpu_chains.sample_chains(model)` runs thousands of HMC chains of a small
   model entirely on the GPU.
 
-### Large data
+The large-data path is meant for a few hundred thousand rows or more. Below that the CPU is
+faster, often much faster.
+
+### The five benchmark models on a GPU
+
+The five models of [the benchmark above](#five-models-measured-carefully), with the same
+priors and data generators. Four of them have a loop over the data that
+`sample(model, device="gpu")` moves to the GPU once it has 2,048 rows or more (groups, for the
+Beta-Binomial, which has one parameter per group; at the 200 groups of the benchmark above it
+stays on the CPU). Eight schools has 8 rows: the large-data path refuses it with
+`NotImplementedError`, and it is sampled with the many-chain path instead. All tables here
+are generated from the records of `gpu/generated_check.py` (`gpu/l4_run.py` runs every step);
+a GPU with no record has no row or column. The NVIDIA L4 is a Google Cloud g2-standard-8 with
+an 8-thread Intel Xeon; nothing else ran on it.
+
+**Where the GPU starts to win.** One log-probability-and-gradient evaluation, GPU against the
+generated CPU kernel:
+
+--8<-- "gpu_crossover.md"
+
+On the L4 the GPU beats four CPU threads from 120,000 to 250,000 rows in 32-bit and from
+440,000 to 1,400,000 rows in 64-bit. The Beta-Binomial, which sends its parameters up and its
+gradient back on every call, does not beat four threads by 3,000,000 groups in either
+precision. The Apple M1 Pro was busy with other programs during these measurements (load
+average below each table), which slows both the CPU and the GPU timings by amounts that were
+not measured: its crossovers are approximate.
+
+**Sampling a million rows, against nutpie on the same machine.** The GPU, pytensor-mojo on
+the CPU and nutpie, same model, data and settings:
+
+--8<-- "gpu_nutpie.md"
+
+In 32-bit the GPU sampled the three regressions 6.8x to 7.8x faster than pytensor-mojo on four
+CPU threads, and 11x to 39x faster than nutpie with one BLAS thread. In 64-bit it was 2.6x to
+2.7x faster than the CPU for the hierarchical and Poisson regressions and slower for the robust
+Student-t regression (411 s against 305 s). On the CPU, pytensor-mojo was 1.6x to 5.0x faster
+than nutpie with one BLAS thread. nutpie is shown at both BLAS settings, as in
+[the five-model benchmark](#five-models-measured-carefully): at the default, MKL starts 4
+threads inside each of the 4 chains on this 8-thread machine, and nutpie took 1.35x to 1.9x
+longer than with one BLAS thread. A run on the Apple M1 Pro
+(`bench/gpu-m1pro/issue56/compare_busy.jsonl`) was taken while unrelated programs kept the load
+average between 11 and 195, so its times are not shown.
+
+**The posteriors match at a million rows.** The GPU run against pytensor-mojo's CPU run of the
+same model and data. The rounding error of 32-bit grows with the number of rows (about 0.07 in
+a logp of -1.9e6 at a million rows of the Poisson regression), so this is the size that tests
+it:
+
+--8<-- "gpu_match_large.md"
+
+Rows marked "timing run" are the runs of the table above: the posterior summaries saved with
+each run are compared the same way as the other rows. The Apple M1 Pro runs had other programs
+running beside them (load average 3.8 at the start, 5.4 to 5.7 during); there the GPU sampled
+the hierarchical regression slower than the M1 Pro's CPU (93 s against 69 s) and the other two
+1.8x and 2.3x faster.
+
+**Detail: time per evaluation.**
+
+--8<-- "gpu_sweep.md"
+
+**Correctness check at the benchmark sizes.** The same comparison at the sizes of the
+five-model benchmark (5,000 to 10,000 rows, 4,096 groups for the Beta-Binomial, 8 schools).
+These sizes are below the crossover, so the GPU is much slower here than the CPU (column
+"Seconds"): on the L4, 9.5 to 19.5 times in 32-bit and 26 to 89 times in 64-bit for the four
+large-data models. The check is that the answers agree, not the speed.
+
+--8<-- "gpu_match.md"
+
+The 64-bit rows with a largest |z| of 0.0 (the Poisson and Student-t regressions here, the
+hierarchical regression at a million rows) are runs whose GPU and CPU posterior summaries are
+identical. The other 64-bit runs differ from the CPU's by amounts within the Monte Carlo error. Eight schools runs on the
+many-chain path (HMC with a fixed number of leapfrog steps, 1,024 chains) and is compared with
+CPU NUTS: on the L4 it had 207 (32-bit) and 194 (64-bit) divergent transitions in 204,800
+draws, about 0.1%, against 32 in 40,000 draws (0.08%) for CPU NUTS.
+
+### Large data: more models
 
 **Sampling a million rows.** Four chains, 1,000 warmup draws and 10,000 kept draws per chain,
-on a Google Cloud g2-standard-8: one NVIDIA L4 against four threads of the same machine's
-Intel Xeon. The GPU kernels are generated from the PyMC model.
+on the same L4: the GPU against four threads of the machine's Intel Xeon. An earlier run, with
+the generator as it was before
+[#63](https://github.com/ian-flores/pytensor-mojo/issues/63).
 
 | Model | CPU, 4 threads | GPU, 32-bit | | GPU, 64-bit | |
 |---|---:|---:|---:|---:|---:|
@@ -210,18 +286,21 @@ A second run with more kinds of model, same machine and settings:
 | Negative binomial regression | 3,101 s | 156 s | 20x | 1,554 s | 2.0x |
 | Varying intercept and slope (30 groups), normal | 640 s | 41 s | 15x | not run | |
 
-In 64-bit the L4 is slow at the exponentials and logarithms these models are made of: the
-logistic regression is no faster than the CPU there.
+In 64-bit the L4 is much slower than in 32-bit: the logistic regression is no faster than the
+CPU there.
 
 **Smaller data gains less.** At 100,000 rows the 32-bit GPU run is 1.1x to 2.9x faster for
 the three group models and 2.8x slower for the Poisson regression (54 s against 19 s). Each
 call to the GPU has a fixed cost, and all four chains share one GPU and take turns on it.
 
-**The posteriors match.** In 64-bit the GPU run takes exactly the same number of steps as the
-CPU run and its posterior means are the same to four decimal places. In 32-bit, means differ
-from the CPU run by at most 0.015 posterior standard deviations and standard deviations by
-at most 3%, which is the size of the Monte Carlo error. Every run has R-hat of at most 1.001, no
-divergences and an effective sample size above 50,000.
+**The posteriors match.** In these runs, in 64-bit the GPU run took exactly the same number of
+steps as the CPU run and its posterior means are the same to four decimal places. In 32-bit,
+means differ from the CPU run by at most 0.015 posterior standard deviations and standard
+deviations by at most 3%, which is the size of the Monte Carlo error. Every run has R-hat of at
+most 1.001, no divergences and an effective sample size above 50,000. That does not hold for every
+model: in the five-model runs above, some 64-bit GPU runs gave the CPU's posterior summaries
+exactly and others differed from them within Monte Carlo error; why they part was not
+investigated.
 
 **One evaluation.** Time for one log-probability and gradient at a million rows, against one
 CPU thread, copies to and from the GPU included:
@@ -253,77 +332,44 @@ CPU threads, and the four chains queue for the one GPU.
 ### Many chains
 
 4,096 chains, 300 warmup transitions and 200 kept draws per chain (819,200 draws), on the same
-L4, in 32-bit. These runs predate the warmup schedule of
-[#98](https://github.com/ian-flores/pytensor-mojo/pull/98) and have not been repeated since. The CPU column is NUTS with 4 chains of 10,000 draws (40,000 draws) on 4 threads
-of that machine, for scale; the two are different samplers.
+L4, in 32-bit, with the warmup schedule of
+[#98](https://github.com/ian-flores/pytensor-mojo/pull/98). "Before" is the same run before
+#98. The CPU columns are NUTS with 4 chains of 10,000 draws (40,000 draws) on 4 threads of that
+machine, for scale; the two are different samplers.
 
-| Model | GPU warmup | GPU sampling | Smallest effective sample size | CPU NUTS | Smallest effective sample size |
-|---|---:|---:|---:|---:|---:|
-| Eight schools | 0.04 s | 0.03 s | 319,000 | 0.37 s | 21,000 |
-| Beta-Binomial, 200 groups | 2.7 s | 0.87 s | 190,000 | 0.93 s | 23,000 |
-| Poisson regression, 10,000 rows | 13.8 s | 0.95 s | 908,000 | 2.1 s | 47,000 |
-| Robust Student-t regression, 5,000 rows | 20.2 s | 0.87 s | 519,000 | 1.7 s | 26,000 |
-| Hierarchical linear regression, 10,000 rows | 45.7 s | 1.8 s | 287,000 | 2.5 s | 72,000 |
+| Model | GPU warmup, before / now | GPU sampling, before / now | Smallest ESS, now | Divergent transitions, now | CPU NUTS | Smallest ESS |
+|---|---:|---:|---:|---:|---:|---:|
+| Eight schools | 0.04 s / 0.04 s | 0.03 s / 0.03 s | 313,000 | 787 | 0.47 s | 21,000 |
+| Beta-Binomial, 200 groups | 2.7 s / 0.94 s | 0.87 s / 0.81 s | 193,000 | 7 | 0.88 s | 23,000 |
+| Poisson regression, 10,000 rows | 13.8 s / 1.2 s | 0.95 s / 0.61 s | 915,000 | 0 | 2.1 s | 47,000 |
+| Robust Student-t regression, 5,000 rows | 20.2 s / 1.6 s | 0.87 s / 0.82 s | 508,000 | 0 | 1.7 s | 26,000 |
+| Hierarchical linear regression, 10,000 rows | 45.7 s / 6.8 s | 1.8 s / 1.3 s | 314,000 | 0 | 2.5 s | 72,000 |
 
-With 65,536 chains, eight schools produces 13.1 million draws in 0.37 s of sampling after
-0.38 s of warmup. In 64-bit the same runs take 2x (eight schools) to 12x (the regressions)
-longer.
+Warmup is now 2.9x to 12x faster on the L4 for the four models with more than eight rows. The
+old warmup set its step size by the narrowest parameter until the first mass-matrix estimate,
+at 30% of warmup, so transitions ran at the cap of 64 leapfrog steps, and each step evaluates
+every row for every chain; warmup now estimates the mass matrix from 5% of warmup and searches
+for the step size after each estimate ([details](gpu.md#limits)). With thousands of rows the
+CPU still reaches a usable posterior sooner: CPU NUTS takes 1.7 s to 2.5 s for 40,000 draws of
+the three regressions, less than the GPU warmup of the hierarchical regression alone. The
+many-chain path is for small models.
 
-In these runs warmup dominates for the three models with thousands of rows: the warmup of the
-time set its step size by the narrowest parameter until the first mass-matrix estimate, at 30%
-of warmup, so transitions ran at the cap of 64 leapfrog steps, and each step evaluates every
-row for every chain. Warmup now estimates the mass matrix from 5% of warmup and searches for
-the step size after each estimate; on the M1 Pro that made warmup 2x to 9x faster for these
-models ([details](gpu.md#limits)). The L4 has not been re-measured. With thousands of rows the
-CPU may still reach a usable posterior sooner; the GPU path is for small models.
+In 64-bit the same runs take 1.5x (eight schools) to 10x (Poisson regression) longer to warm
+up and 2.0x to 10x longer to sample. With 65,536 chains, before #98, eight schools produced
+13.1 million draws in 0.37 s of sampling after 0.38 s of warmup.
 
 **The posteriors match.** Against the CPU NUTS run, posterior means differ by at most 0.015
 posterior standard deviations and standard deviations by at most 2%, for all five models in
 both precisions. R-hat across the GPU chains is at most 1.018 (Beta-Binomial) and 1.011 for
-the others.
+the others. Eight schools (non-centered) had 787 divergent transitions in 32-bit and 795 in
+64-bit, 0.1% of the 819,200 draws; the Beta-Binomial had 7 in 32-bit and none in 64-bit.
 
-### The five benchmark models on a GPU
-
-The five models of [the benchmark above](#five-models-measured-carefully), with the same
-priors and data generators, at sizes where a GPU can help. Four of them have a loop over the
-data that `sample(model, device="gpu")` moves to the GPU once it has 2,048 rows or more (groups,
-for the Beta-Binomial, which has one parameter per group; at the 200 groups of the benchmark
-above it stays on the CPU). Eight schools has 8 rows: the large-data path refuses it with
-`NotImplementedError`, and it is sampled with the many-chain path instead. All tables here
-are generated from the records of `gpu/generated_check.py` (`gpu/l4_run.py` runs every step);
-a GPU with no record has no row or column.
-
-**The posteriors match.** The GPU run against pytensor-mojo's CPU run of the same model and
-data:
-
---8<-- "gpu_match.md"
-
-**Where the GPU starts to win.** One log-probability-and-gradient evaluation, GPU against the
-generated CPU kernel:
-
---8<-- "gpu_crossover.md"
-
-The Apple M1 Pro was busy with other programs during these measurements (load average below
-each table), which slows both the CPU and the GPU timings by amounts that were not measured:
-its crossovers are approximate.
-
---8<-- "gpu_sweep.md"
-
-**Against nutpie on the same machine.** Sampling the same model and data with the GPU,
-with pytensor-mojo on the CPU and with nutpie:
-
---8<-- "gpu_nutpie.md"
-
-No machine has a record of this comparison on the page yet. A run on the Apple M1 Pro
-(`bench/gpu-m1pro/issue56/compare_busy.jsonl`) was taken while unrelated programs kept the load
-average between 11 and 195, so its times are not shown.
-
-**Limits.** Measured on one NVIDIA GPU model (L4), one Apple GPU and synthetic data. In the large-data and
-many-chain tables the CPU columns are pytensor-mojo on the GPU machine's own Xeon; nutpie was
-not run for those. Apple GPUs work in 32-bit only
-and are slower per call, so the large-data path pays off later there (from a few hundred
-thousand rows). The many-chain sampler is HMC with a fixed trajectory length, not NUTS. The
-logs are in `bench/gcp/gpu-l4/`, and progress is tracked in
+**Limits.** Measured on one NVIDIA GPU model (L4), one Apple GPU and synthetic data. In the
+"Large data: more models" and many-chain tables the CPU columns are pytensor-mojo on the GPU
+machine's own Xeon; nutpie was not run for those. Apple GPUs work in 32-bit only and are slower
+per call, so the large-data path pays off later there (from a few hundred thousand rows). The
+many-chain sampler is HMC with a fixed trajectory length, not NUTS. The logs are in
+`bench/gcp/gpu-l4/`, and progress is tracked in
 [issue #56](https://github.com/ian-flores/pytensor-mojo/issues/56).
 
 ## Does it give the same answers as PyMC?
