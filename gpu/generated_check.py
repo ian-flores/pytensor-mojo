@@ -468,9 +468,7 @@ def match(key, n=None, dtype="float32", chains=4, tune=1000, draws=1000, seed=1,
     under the Bonferroni limit for the number of coordinates (``nuts_bench.runners.mean_z_limit``,
     family-wise false-alarm rate ``alpha``) and every sd is within ``sd_rtol`` of the CPU's.
     """
-    from nuts_bench.runners import MEAN_ALPHA, mean_z_limit
     from pytensor_mojo.sample import sample
-    alpha = alpha or MEAN_ALPHA
     mk, _, n0 = FIVE[key]
     n = n or n0
     m = MODELS[mk](n)
@@ -497,17 +495,37 @@ def match(key, n=None, dtype="float32", chains=4, tune=1000, draws=1000, seed=1,
     sg, sc = _summ_tree(g), _summ_tree(c)
     gpu_run.update(_diag(sg), divergences=gdiv)
     cpu_run.update(_diag(sc), divergences=int(np.asarray(c["sample_stats"]["diverging"].values).sum()))
+    return dict(kind="match", key=f"match|{key}|{n}|{dtype}", model=key, n=n, dtype=dtype, path=path,
+                refused=refused, **match_summaries(sg, sc, alpha, sd_rtol), gpu=gpu_run, cpu=cpu_run)
+
+
+def match_summaries(sg, sc, alpha=None, sd_rtol=0.2):
+    """The checks of ``match`` from two posterior summaries (coordinate -> mean, sd, mcse):
+    per coordinate z = (mean_gpu - mean_cpu) / hypot(mcse_gpu, mcse_cpu) against the Bonferroni
+    limit, the mean difference in CPU sds, and the relative sd difference."""
+    from nuts_bench.runners import MEAN_ALPHA, mean_z_limit
+    alpha = alpha or MEAN_ALPHA
     lim = mean_z_limit(len(sc), alpha)
     z = {k: (sg[k]["mean"] - sc[k]["mean"]) / np.hypot(sg[k]["mcse"], sc[k]["mcse"]) for k in sc}
     dsd = {k: abs(sg[k]["mean"] - sc[k]["mean"]) / sc[k]["sd"] for k in sc}
     sdr = {k: abs(sg[k]["sd"] / sc[k]["sd"] - 1) for k in sc}
     worst = max(z, key=lambda k: abs(z[k]))
     bad = [k for k in sc if not (abs(z[k]) < lim and sdr[k] < sd_rtol)]
-    return dict(kind="match", key=f"match|{key}|{n}|{dtype}", model=key, n=n, dtype=dtype, path=path,
-                refused=refused, coords=len(sc), z_limit=round(lim, 3), alpha=alpha,
-                max_abs_z=round(abs(z[worst]), 3), worst_coord=worst,
-                max_mean_diff_sd=round(max(dsd.values()), 4), max_sd_rel_diff=round(max(sdr.values()), 4),
-                passed=not bad, failing=bad[:10], gpu=gpu_run, cpu=cpu_run)
+    return dict(coords=len(sc), z_limit=round(lim, 3), alpha=alpha, max_abs_z=round(abs(z[worst]), 3),
+                worst_coord=worst, max_mean_diff_sd=round(max(dsd.values()), 4),
+                max_sd_rel_diff=round(max(sdr.values()), 4), passed=not bad, failing=bad[:10])
+
+
+def match_from_compare(g, c):
+    """A ``match`` record from two ``--compare`` records of one model and size (``g`` the GPU
+    run, ``c`` the CPU run) that carry posterior summaries; None if either has none."""
+    if not (g.get("summary") and c.get("summary")):
+        return None
+    run = lambda r: {k: r[k] for k in ("chains", "tune", "draws", "sampling_s", "min_ess_bulk",  # noqa: E731
+                                       "max_rhat", "max_mcse_sd", "divergences")}
+    return dict(kind="match", key=f"match|{g['model']}|{g['n']}|{g['dtype']}|compare", model=g["model"], n=g["n"],
+                dtype=g["dtype"], path="large-data", refused=None, source="compare",
+                **match_summaries(g["summary"], c["summary"]), gpu=run(g), cpu=run(c))
 
 
 def _per_call(f, x, min_s):

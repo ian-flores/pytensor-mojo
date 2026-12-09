@@ -11,7 +11,8 @@ accuracy or chains command whose output file exists):
              (gpu/reduce_accuracy.py)       -> bench/gpu-roundtrip/accuracy_nvidia_l4_<dtype>.json
   chains     many-chain HMC against CPU NUTS for the five models (gpu/chains_check.py, the
              warmup of #98)                                     -> chains_<dtype>.jsonl
-  match    posterior of the GPU path against the CPU path, the five benchmark models,
+  match    posterior of the GPU path against the CPU path, the five benchmark models at their
+           benchmark sizes, and HLR, Poisson GLM and robust Student-t at 1,000,000 rows,
            float32 and (NVIDIA only) float64                    -> match.jsonl, match.log
   sweep    one logp-and-gradient evaluation, GPU against 1 and 4 CPU threads, 1e4 to 3e6 rows,
            float32 and (NVIDIA only) float64                    -> sweep.jsonl, sweep.log
@@ -47,9 +48,9 @@ STEPS = ["tests", "roundtrip", "accuracy", "chains", "match", "sweep", "compare"
 # bench/gcp/gpu-l4/ (test suite 11 min; 1M-row NUTS with 10,000 draws: GPU 1-4 min, 4 CPU
 # threads 6-12 min; nutpie at 1M rows about 20 min per model and BLAS setting) and from the
 # Apple runs of the #63 scripts (bench/gpu-roundtrip/), which are dominated by compiling.
-ESTIMATE_MIN = {"tests": 15, "roundtrip": 25, "accuracy": 10, "chains": 15, "match": 60, "sweep": 60,
+ESTIMATE_MIN = {"tests": 15, "roundtrip": 25, "accuracy": 10, "chains": 15, "match": 90, "sweep": 60,
                 "compare": 210}
-ESTIMATE_QUICK_MIN = {"tests": 15, "roundtrip": 2, "accuracy": 1, "chains": 2, "match": 4, "sweep": 3,
+ESTIMATE_QUICK_MIN = {"tests": 15, "roundtrip": 2, "accuracy": 1, "chains": 2, "match": 6, "sweep": 3,
                       "compare": 3}
 
 
@@ -94,6 +95,14 @@ def plan(a):
         for d in dtypes:
             cmds.append(("match", f"posterior match, {d}",
                          py + ["--match", *(["--float64"] if d == "float64" else []), *draws,
+                               "--out", str(out / "match.jsonl"), *note], None))
+        # the same check at a size where the GPU is meant to be used (32-bit rounding error grows
+        # with the rows); the Beta-Binomial is left out, its draws at 1M groups do not fit in memory
+        big = ["--tune", "100", "--draws", "100", "20000"] if a.quick else ["--tune", "1000", "--draws", "2000", "1000000"]
+        for d in dtypes:
+            cmds.append(("match", f"posterior match at {big[-1]} rows, {d}",
+                         py + ["--match", *(["--float64"] if d == "float64" else []), *big,
+                               "--models", "hlr,poisson_glm,robust_studentt",
                                "--out", str(out / "match.jsonl"), *note], None))
     if "sweep" in a.steps:
         sizes = ["--repeats", "2", "--min-s", "0.05", "10000", "50000"] if a.quick else ["--repeats", "5"]
