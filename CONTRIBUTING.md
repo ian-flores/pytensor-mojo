@@ -35,7 +35,7 @@ runs on the same machine are faster.
 
 ## Testing the GPU paths
 
-There are two levels.
+There are three levels. The first two need no GPU and run in CI.
 
 **Compile only, on any machine.** `pixi run gpu-compile-check` (`tests/test_gpu_compile.py`,
 also part of `pixi run test` and CI) builds the GPU libraries of the benchmark models for an
@@ -48,15 +48,43 @@ crashes or hangs on the device, or anything decided at run time. To build any GP
 another architecture, set `PYTENSOR_MOJO_GPU_TARGET` (for example `sm_80`); such a library is
 cached under a different name than the native one and cannot run on the machine that built it.
 
-**Real GPU.** The GPU tests below run the kernels and compare them with the CPU kernels. They
-are the only check of results, accuracy (NVIDIA's math differs from the host's), speed,
-crossover points, races and device limits, and are needed before a release.
+**Kernel logic on the CPU target, on any machine.** The GPU builders take `target="cpu"`
+(`gpucodegen.build_gpu_library` and `compile_model_gpu`, `gpu_chains.build_chain_library` and
+`compile_model_chains`; for testing only, not an option of `sample()`). Every kernel is
+generated once, as a body that takes the block and thread index as arguments, with one wrapper
+per target: on the GPU target the wrapper reads the GPU's indices and is launched on the device;
+on the CPU target a plain loop over every block and thread calls the same body, and the device
+context and buffers are stand-ins on host memory (copies are memcpy, synchronize does nothing).
+The library has the same C functions, so `GpuModel` and `ChainModel` load it unchanged, and it
+needs only `mojo`. The test cases with `float64-cpu_target` in their id
+(`tests/test_gpu_codegen.py`, `tests/test_gpu_chains.py`, `tests/test_gpu_roundtrip.py`), and
+`tests/test_gpu_cpu_target.py`, run this way in 64-bit and compare with the CPU kernels, so the
+64-bit kernel logic (row layout, group lookups and scatter-adds, stored rows, device
+reductions, the HMC transition) is checked on a Mac and in CI. Cases with `gpu` in their id ran
+on a GPU. `PYTENSOR_MOJO_GPU_TARGET` does not apply to the CPU target: it is built for this
+machine's CPU and cached under its own name. A kernel with a barrier, shared memory, atomics or
+warp operations, which a loop over the threads one after another cannot run as the GPU does, is
+refused for the CPU target with `NotImplementedError`; no kernel has one today.
+
+The CPU target does not exercise device buffers, copies between host and device, driver calls,
+launch limits, or asynchrony: a GPU call is asynchronous and the CPU target is synchronous, so a
+buffer freed or reused while the GPU still reads it is invisible there. Nor does it check the
+device's math: the GPU's `exp` and `log` differ from the host's, so 32-bit results on the CPU
+target are not bit-identical to an Apple GPU's for kernels that call them. And it says nothing
+about speed.
+
+**Real GPU.** The GPU tests below run the kernels on the device and compare them with the CPU
+kernels. They are the only check of device results and accuracy (NVIDIA's math differs from
+the host's), speed, crossover points, races, asynchrony and device limits, and are needed
+before a release.
 
 ## Running the GPU tests on Google Cloud
 
 The GPU tests (`tests/test_gpu.py`, `tests/test_gpu_codegen.py`, `tests/test_gpu_chains.py`,
-`tests/test_gpu_roundtrip.py`; not `tests/test_gpu_compile.py`, which needs no GPU) are skipped where `mojo run gpu/vec_add.mojo` fails, so CI never runs them. On a Mac they run
-in 32-bit on the Apple GPU. For 64-bit, use an NVIDIA GPU; this is how they were run on an L4
+`tests/test_gpu_roundtrip.py`; not `tests/test_gpu_compile.py` or `tests/test_gpu_cpu_target.py`,
+nor the `float64-cpu_target` cases, which need no GPU) are skipped where
+`mojo run gpu/vec_add.mojo` fails, so CI never runs them. On a Mac they run in 32-bit on the
+Apple GPU. For 64-bit, use an NVIDIA GPU; this is how they were run on an L4
 (see [Which GPUs work](https://ian-flores.github.io/pytensor-mojo/gpu/#which-gpus-work)):
 
 1. Create a VM with machine type `g2-standard-8` (one NVIDIA L4) and a boot disk from the

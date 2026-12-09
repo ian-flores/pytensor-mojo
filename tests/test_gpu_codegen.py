@@ -1,5 +1,7 @@
 """GPU code generation (pytensor_mojo.gpucodegen): a model's fused data loop as a GPU kernel,
-generated from the PyMC model, against the generated CPU kernel. Skipped when no supported GPU."""
+generated from the PyMC model, against the generated CPU kernel. Skipped when no supported GPU,
+except the ``float64-cpu_target`` cases: the same kernels built with ``target="cpu"`` and run on
+the CPU (tests/conftest.py), which need only ``mojo``."""
 import pathlib, subprocess, sys
 
 import numpy as np
@@ -7,7 +9,10 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
-DTYPES = [("float32", 2e-5), ("float64", 1e-10)]
+# (dtype, tolerance, target): float64 also on the CPU target, where no float64 GPU is needed
+CASES = [pytest.param("float32", 2e-5, "gpu", id="float32-gpu"),
+         pytest.param("float64", 1e-10, "gpu", id="float64-gpu"),
+         pytest.param("float64", 1e-10, "cpu", id="float64-cpu_target")]
 
 
 @pytest.fixture(scope="module")
@@ -22,18 +27,18 @@ def _models():
     return {"poisson": p4.poisson_glm, "robust": p4.robust_regression}
 
 
-@pytest.mark.parametrize("dtype,tol", DTYPES)
+@pytest.mark.parametrize("dtype,tol,target", CASES, indirect=["target"])
 @pytest.mark.parametrize("which", ["poisson", "robust"])
-def test_generated_gpu_kernel_matches_cpu_kernel(gpu, which, dtype, tol):
-    if dtype == "float64" and sys.platform == "darwin":
-        pytest.skip("Apple GPUs have no float64")
+def test_generated_gpu_kernel_matches_cpu_kernel(target, which, dtype, tol):
     from pytensor_mojo import gpucodegen as gc
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
     model = _models()[which]()
-    so, data, dim, info = gc.compile_model_gpu(model, f"tg_{which}_{dtype}", dtype)
+    name = f"tg_{which}_{dtype}_{target}"
+    so, data, dim, info = gc.compile_model_gpu(model, name, dtype, target=target)
     assert len(info["gpu_kernels"]) == 1 and info["gpu_kernels"][0]["rows"] >= 5000
+    assert info["options"]["target"] == target
     cso, cdata = compile_model_capi(model, f"tc_{which}")[:2]
-    cpu, g = CapiModel(cso, f"tc_{which}", cdata), gc.GpuModel(so, f"tg_{which}_{dtype}", data, dim)
+    cpu, g = CapiModel(cso, f"tc_{which}", cdata), gc.GpuModel(so, name, data, dim)
     try:
         for seed in range(6):
             q = np.random.default_rng(seed).normal(scale=0.3, size=dim)
@@ -46,15 +51,13 @@ def test_generated_gpu_kernel_matches_cpu_kernel(gpu, which, dtype, tol):
         g.close()
 
 
-@pytest.mark.parametrize("dtype,tol", DTYPES)
+@pytest.mark.parametrize("dtype,tol,target", CASES, indirect=["target"])
 @pytest.mark.parametrize("which", ["groups", "groups_poisson", "crossed", "groups_noncentered"])
-def test_generated_gpu_kernel_with_group_lookups_matches_cpu_kernel(gpu, which, dtype, tol):
+def test_generated_gpu_kernel_with_group_lookups_matches_cpu_kernel(target, which, dtype, tol):
     """a[idx] and its scatter-add gradient: rows sorted by group, one partial sum per chunk."""
-    if dtype == "float64" and sys.platform == "darwin":
-        pytest.skip("Apple GPUs have no float64")
     sys.path.insert(0, str(ROOT / "gpu"))
     import generated_check as gcheck
-    r = gcheck.run(which, 20000 if which == "crossed" else 6000, dtype)  # 1000 crossed cells need rows
+    r = gcheck.run(which, 20000 if which == "crossed" else 6000, dtype, target)  # 1000 crossed cells need rows
     assert r["lp_err"] < tol and r["grad_err"] < tol
     assert r["gpu_threads"][0] >= (1000 if which == "crossed" else 50)
 
@@ -64,28 +67,28 @@ STORED = ["logistic", "gamma_glm", "beta_binomial", "row_effects", "lookup_2d", 
           "ordered_logistic"]
 
 
-@pytest.mark.parametrize("dtype,tol", DTYPES)
+@pytest.mark.parametrize("dtype,tol,target", CASES, indirect=["target"])
 @pytest.mark.parametrize("which", STORED)
-def test_generated_gpu_kernel_with_stored_arrays_matches_cpu_kernel(gpu, which, dtype, tol):
+def test_generated_gpu_kernel_with_stored_arrays_matches_cpu_kernel(target, which, dtype, tol):
     """Loops that store one value per row (kept on the device for the next loop, copied back
     only when host code reads them), read the parameter vector per row, or look up A[i, j]."""
-    if dtype == "float64" and sys.platform == "darwin":
-        pytest.skip("Apple GPUs have no float64")
     sys.path.insert(0, str(ROOT / "gpu"))
     import generated_check as gcheck
-    r = gcheck.run(which, 6000, dtype)
+    r = gcheck.run(which, 6000, dtype, target)
     assert r["lp_err"] < tol and r["grad_err"] < tol
 
 
-def test_stored_arrays_stay_on_the_device_unless_the_host_reads_them(gpu):
+@pytest.mark.parametrize("target", [pytest.param("gpu", id="gpu"), pytest.param("cpu", id="float64-cpu_target")],
+                         indirect=True)
+def test_stored_arrays_stay_on_the_device_unless_the_host_reads_them(target):
     sys.path.insert(0, str(ROOT / "gpu"))
     import generated_check as gcheck
-    dtype = "float32" if sys.platform == "darwin" else "float64"
-    k = gcheck.compile_both("gamma_glm_groups", 6000, dtype)["info"]["gpu_kernels"]
+    dtype = "float32" if sys.platform == "darwin" and target == "gpu" else "float64"
+    k = gcheck.compile_both("gamma_glm_groups", 6000, dtype, target)["info"]["gpu_kernels"]
     # the first loop sorts rows by group and stores; the second reads them in model order
     assert k[0]["lookups"] == 1 and k[0]["stores"] and not any(k[0]["readback"])
     assert list(k[1]["maps"]) == [0]
-    k = gcheck.compile_both("row_effects_groups", 6000, dtype)["info"]["gpu_kernels"]
+    k = gcheck.compile_both("row_effects_groups", 6000, dtype, target)["info"]["gpu_kernels"]
     # the gradient of the per-row effects is an output: it has to come back
     assert k[0]["uploads"] == 1 and k[0]["readback"] == [True]
 

@@ -37,7 +37,8 @@ import numpy as np
 from . import gpu_math
 from . import mojo_math as mm
 from . import ndcodegen as nd
-from ._paths import atomic_write_text, build_hint, find_mojo, gpu_build_flags, gpu_source_digest, lib_name, mojo_env
+from ._paths import (atomic_write_text, build_hint, find_mojo, gpu_build_flags, gpu_source_digest, lib_name, mojo_env,
+                     source_digest)
 
 CHUNK = 256      # rows per GPU thread: fewer, larger chunks mean less to copy back
 BLOCK = 256
@@ -55,6 +56,174 @@ STAGES = ("pack_params", "h2d_params", "pack_rows", "h2d_rows", "kernel", "devic
 
 class NotGpu(Exception):
     """This loop stays on the CPU; the message says why."""
+
+
+# ---------------------------------------------------------------------- targets
+# Every kernel is emitted once, as ``<kernel>_body`` taking the block index, the block size and
+# the thread index as plain Int arguments (g_bx, g_bd, g_tx), plus one thin wrapper per target:
+#
+# * "gpu" (the default): ``<kernel>`` passes the GPU's intrinsics to the body and is launched
+#   with ``ctx.enqueue_function``;
+# * "cpu": ``<kernel>_cpu`` loops over every block and thread and calls the body in turn. The
+#   source imports CPU_PRELUDE instead of ``max.gpu``: stand-ins for the device context and
+#   buffers on host memory, copies are memcpy, synchronize does nothing.
+#
+# The CPU target is a testing device (CONTRIBUTING.md, "Testing the GPU paths"): it runs the
+# kernel logic in float64 on any machine with only ``mojo``, so kernels can be checked without a
+# float64 GPU. It runs no device code, copies, driver calls or asynchrony.
+TARGETS = ("gpu", "cpu")
+_KERNEL_INDEX = "g_bx: Int, g_bd: Int, g_tx: Int"
+
+# Constructs a sequential loop over the threads of a launch cannot run as the GPU does: threads
+# waiting for each other (barriers), memory shared by the threads of a block, atomics and warp
+# operations, or a body reading the GPU's thread index itself instead of g_bx, g_bd, g_tx.
+_NOT_SEQUENTIAL = re.compile(
+    r"\b(barrier|syncwarp|named_barrier|mbarrier\w*|async_copy\w*|AddressSpace|SHARED|shared|"
+    r"stack_allocation|Atomic|atomic\w*|warp|shuffle\w*|lane_id|block_idx|thread_idx|block_dim|"
+    r"grid_dim|global_idx|cluster\w*)\b")
+
+CPU_PRELUDE = '''
+# ---- CPU target (testing only): host stand-ins for the device context and buffers this code uses.
+# A launch is a loop over blocks and threads (the <kernel>_cpu wrappers), so nothing runs
+# asynchronously: synchronize has nothing to wait for and a copy is a memcpy.
+from std.memory import unsafe_memcpy as _cpu_memcpy
+
+
+struct _CpuBuffer[dt: DType](Movable):
+    # owns n values (at least one) of host memory, released when the buffer is destroyed
+    var p: Pointer[Scalar[Self.dt], MutUntrackedOrigin]
+    var n: Int
+
+    def __init__(out self, n: Int):
+        self.n = n
+        self.p = unsafe_alloc[Scalar[Self.dt]](max(n, 1))
+
+    def __deinit__(deinit self):
+        self.p.unsafe_free()
+
+    def unsafe_ptr(self) -> Pointer[Scalar[Self.dt], MutAnyOrigin]:
+        return Pointer[Scalar[Self.dt], MutAnyOrigin](unsafe_from_address=Int(self.p))
+
+    def enqueue_copy_from(self, src: _CpuBuffer[Self.dt]):
+        _cpu_memcpy(dest=self.unsafe_ptr(), src=src.unsafe_ptr(), count=self.n)
+
+    def enqueue_copy_from(self, src: Pointer[Scalar[Self.dt], _]):
+        _cpu_memcpy(dest=self.unsafe_ptr(), src=Pointer[Scalar[Self.dt], MutAnyOrigin](unsafe_from_address=Int(src)),
+                    count=self.n)
+
+    def enqueue_copy_to(self, dst: _CpuBuffer[Self.dt]):
+        _cpu_memcpy(dest=dst.unsafe_ptr(), src=self.unsafe_ptr(), count=self.n)
+
+    def enqueue_copy_to(self, dst: Pointer[Scalar[Self.dt], _]):
+        _cpu_memcpy(dest=Pointer[Scalar[Self.dt], MutAnyOrigin](unsafe_from_address=Int(dst)), src=self.unsafe_ptr(),
+                    count=self.n)
+
+
+struct _CpuContext(Movable):
+    def __init__(out self):
+        pass
+
+    def enqueue_create_buffer[dt: DType](self, n: Int) -> _CpuBuffer[dt]:
+        return _CpuBuffer[dt](n)
+
+    def enqueue_create_host_buffer[dt: DType](self, n: Int) -> _CpuBuffer[dt]:
+        return _CpuBuffer[dt](n)
+
+    def synchronize(self):
+        pass
+
+
+comptime DeviceContext = _CpuContext
+comptime DeviceBuffer = _CpuBuffer
+comptime HostBuffer = _CpuBuffer
+'''
+
+
+def check_target(target):
+    if target not in TARGETS:
+        raise ValueError(f"target must be one of {TARGETS}, got {target!r}")
+
+
+def check_sequential(what, text):
+    """Refuse code that a sequential loop over the threads of a launch would run differently
+    from the GPU (the CPU target)."""
+    m = _NOT_SEQUENTIAL.search(re.sub(r"#.*", "", text))
+    if m:
+        raise NotImplementedError(
+            f"CPU target: {what} uses {m.group(1)!r}; the CPU target runs the threads of a launch one "
+            "after another, which cannot honour barriers, shared memory, atomics or warp operations")
+
+
+def target_imports(target):
+    """What the generated source imports for the device API: ``max.gpu`` or the CPU stand-ins."""
+    if target == "gpu":
+        return ("from max.gpu import thread_idx, block_idx, block_dim\n"
+                "from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer\n")
+    return CPU_PRELUDE
+
+
+def kernel_source(name, params, body, target):
+    """Kernel ``name`` for ``target``: the shared body and that target's wrapper.
+
+    ``params`` are the kernel's parameters (``"x: Pointer[...]"``); ``body`` its lines, indented
+    by four spaces, which read the launch position only through ``g_bx`` (block index), ``g_bd``
+    (block size) and ``g_tx`` (thread index in the block).
+    """
+    text = "\n".join(body)
+    if target == "cpu":
+        check_sequential(f"kernel {name}", text)
+    args = ", ".join(p.split(":")[0].strip() for p in params)
+    out = ["@always_inline", f"def {name}_body({', '.join(params)}, {_KERNEL_INDEX}):", text, "", ""]
+    if target == "gpu":
+        out += [f"def {name}({', '.join(params)}):",
+                f"    {name}_body({args}, Int(block_idx.x), Int(block_dim.x), Int(thread_idx.x))"]
+    else:
+        out += [f"def {name}_cpu({', '.join(params)}, g_grid: Int, g_block: Int):",
+                "    for g_b in range(g_grid):",
+                "        for g_t in range(g_block):",
+                f"            {name}_body({args}, g_b, g_block, g_t)"]
+    return "\n".join(out) + "\n"
+
+
+def launch(target, ctx, name, args, grid, block):
+    """One launch of kernel ``name`` over ``grid`` blocks of ``block`` threads."""
+    if target == "gpu":
+        return f"{ctx}.enqueue_function[{name}]({args}, grid_dim={grid}, block_dim={block})"
+    return f"{name}_cpu({args}, {grid}, {block})"
+
+
+def library_key(src, target):
+    """Cache stem and ``mojo build`` arguments of a generated library for ``target``.
+
+    The GPU target keys by `gpu_source_digest` and builds with `gpu_build_flags` (so
+    ``PYTENSOR_MOJO_GPU_TARGET`` applies). The CPU target ignores that variable: its source
+    imports no GPU code, there is no accelerator to target, and it is built for this machine's
+    CPU like any CPU library; its file names carry ``cpu`` so it never shares a cache entry with
+    a GPU build of the same model.
+    """
+    if target == "gpu":
+        return gpu_source_digest(src), gpu_build_flags()
+    return "cpu_" + source_digest(src), []
+
+
+def build_library(src, stem, target):
+    """Write and build generated GPU-path source into the cache: ``(so, src_path)``."""
+    digest, flags = library_key(src, target)
+    nd.CACHE.mkdir(parents=True, exist_ok=True)
+    so = nd.CACHE / lib_name(f"{stem}_{digest}")
+    srcf = nd.CACHE / f"{stem}_{digest}.mojo"
+    if not so.exists():
+        atomic_write_text(srcf, src)
+        mojo = find_mojo()
+        tmp = so.with_name(f"{so.name}.{os.getpid()}.tmp")
+        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(tmp), *flags],
+                           capture_output=True, text=True, env=mojo_env(mojo))
+        if r.returncode == 0 and tmp.exists():
+            os.replace(tmp, so)
+        if r.returncode != 0 or not so.exists():
+            raise RuntimeError(f"mojo build failed for {srcf}:\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}"
+                               + build_hint(r.stdout + r.stderr))
+    return so, srcf
 
 
 def _prelude_defs():
@@ -84,9 +253,11 @@ def _rewrite_loads(line):
 
 class GpuCodegen(nd.Codegen):
     def __init__(self, fgraph, name, dtype="float64", chunk=CHUNK, min_rows=MIN_ROWS, *, profile=False,
-                 device_reduce=None, host_buffers=True):
+                 device_reduce=None, host_buffers=True, target="gpu"):
         super().__init__(fgraph, name, nd.W)
+        check_target(target)
         self.profile, self.device_reduce, self.host_buffers = profile, device_reduce, host_buffers
+        self.target = target
         self.narrow_steps = False        # loops are rewritten by pattern: keep the classic shape
         self.T = {"float32": "Float32", "float64": "Float64"}[dtype]
         self.gdt = f"DType.{dtype}"
@@ -383,8 +554,7 @@ class GpuCodegen(nd.Codegen):
             params += [f"gmap{A}: Pointer[Int32, MutAnyOrigin]"] if A in maps else []
         params += [f"gout: Pointer[{T}, MutAnyOrigin]"] if stores else []
         params += [f"gsc: Pointer[{T}, MutAnyOrigin]", f"gres: Pointer[{T}, MutAnyOrigin]", "g_nt: Int32"]
-        k = [f"def _gk{kid}({', '.join(params)}):",
-             "    var g_t = Int(block_idx.x * block_dim.x + thread_idx.x)",
+        k = ["    var g_t = g_bx * g_bd + g_tx",
              "    if g_t >= Int(g_nt):",
              "        return"]
         k += [f"    var {s} = gsc[unsafe_offset={j}]" for j, s in enumerate(scalars)]
@@ -412,18 +582,19 @@ class GpuCodegen(nd.Codegen):
         Q = len(sums) + len(ands)
         want = self.device_reduce if self.device_reduce is not None else nt * P >= DEVICE_REDUCE_MIN
         dred = bool(want and Q and not scatters)
+        src = kernel_source(f"_gk{kid}", params, k, self.target)
         if dred:
-            k += ["", "",
-                  f"def _gr{kid}(gres: Pointer[{T}, MutAnyOrigin], gsum: Pointer[{T}, MutAnyOrigin], g_nt: Int32):",
-                  "    var g_t = Int(thread_idx.x)",
-                  "    var g_c = Int(block_idx.x)",
-                  f"    var g_s = {T}(0)",
-                  "    var g_i = g_t",
-                  "    while g_i < Int(g_nt):",
-                  f"        g_s += gres[unsafe_offset=g_i * {P} + g_c]",
-                  f"        g_i += {BLOCK}",
-                  f"    gsum[unsafe_offset=g_c * {BLOCK} + g_t] = g_s"]
-        self.kernels.append(dict(id=kid, source="\n".join(k) + "\n", slots=slots, n_scalars=max(ns, 1),
+            src += "\n\n" + kernel_source(
+                f"_gr{kid}", [f"gres: Pointer[{T}, MutAnyOrigin]", f"gsum: Pointer[{T}, MutAnyOrigin]", "g_nt: Int32"],
+                ["    var g_t = g_tx",
+                 "    var g_c = g_bx",
+                 f"    var g_s = {T}(0)",
+                 "    var g_i = g_t",
+                 "    while g_i < Int(g_nt):",
+                 f"        g_s += gres[unsafe_offset=g_i * {P} + g_c]",
+                 f"        g_i += {BLOCK}",
+                 f"    gsum[unsafe_offset=g_c * {BLOCK} + g_t] = g_s"], self.target)
+        self.kernels.append(dict(id=kid, source=src, slots=slots, n_scalars=max(ns, 1),
                                  n_threads=nt, n_partials=max(P, 1), rows=n_int, lookups=J, x_perm=x_perm,
                                  uploads=len(ups), stores=list(stores), maps=maps, device_reduce=Q if dred else 0))
         # ---- the host side, in place of the two loops
@@ -468,12 +639,11 @@ class GpuCodegen(nd.Codegen):
             h += [f"    var gkeys{kid} = Pointer[Int64, MutAnyOrigin](unsafe_from_address={g}[].data + 8 * "
                   f"(__XBASE__ + {x_perm + n_int + nt + 1}))"]
         args += [f"{g}[].dsc{kid}.unsafe_ptr()", f"{g}[].dres{kid}.unsafe_ptr()", f"Int32({nt})"]
-        h += [f"    {g}[].ctx.enqueue_function[_gk{kid}]({', '.join(args)}, "
-              f"grid_dim={(nt + BLOCK - 1) // BLOCK}, block_dim={BLOCK})"]
+        h += ["    " + launch(self.target, f"{g}[].ctx", f"_gk{kid}", ", ".join(args), (nt + BLOCK - 1) // BLOCK, BLOCK)]
         h += stage("kernel")
         if dred:
-            h += [f"    {g}[].ctx.enqueue_function[_gr{kid}]({g}[].dres{kid}.unsafe_ptr(), {g}[].dsum{kid}.unsafe_ptr(), "
-                  f"Int32({nt}), grid_dim={Q}, block_dim={BLOCK})"]
+            h += ["    " + launch(self.target, f"{g}[].ctx", f"_gr{kid}",
+                                f"{g}[].dres{kid}.unsafe_ptr(), {g}[].dsum{kid}.unsafe_ptr(), Int32({nt})", Q, BLOCK)]
             h += stage("device_reduce")
             h += [f"    {g}[].dsum{kid}.enqueue_copy_to({g}[].{hb}sum{kid})"]
         else:
@@ -734,6 +904,9 @@ def build_gpu_library(fgraph, name, flat_input_dim, dtype="float64", chunk=CHUNK
     only the totals: ``None`` (default) does so for loops with at least ``DEVICE_REDUCE_MIN``
     partial sums, ``True``/``False`` for every loop or none. ``host_buffers`` (default ``True``)
     stages copies through host buffers of the device context instead of plain host memory.
+    ``target`` (default ``"gpu"``) is for testing: ``"cpu"`` builds the same kernel bodies as a
+    loop over the threads on the CPU, with the same C ABI and options, so that the kernel logic
+    can be checked in float64 on a machine without a float64 GPU (see ``TARGETS``).
     """
     from . import fusion_rewrites
     fgraph = fusion_rewrites.prepare(fgraph)
@@ -748,13 +921,13 @@ def build_gpu_library(fgraph, name, flat_input_dim, dtype="float64", chunk=CHUNK
     consts = [(c, cg.const_order.get(c, "C"), cg.const_dtype[c]) for c in cg.consts]
     xbase = 1 + len(consts) + sum(int(np.asarray(c.data).size) for c, _, _ in consts)
     src = nd.HEADER.replace("{W}", str(nd.W)) + mm.prelude()
-    src += f"""
-from max.gpu import thread_idx, block_idx, block_dim
-from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
-from std.memory import unsafe_memcpy
+    math = gpu_math.source(dtype)
+    if cg.target == "cpu":
+        check_sequential("gpu_math", math)
+    src += "\n" + target_imports(cg.target) + f"""from std.memory import unsafe_memcpy
 from std.time import perf_counter_ns
 from std.math import exp
-{gpu_math.source(dtype)}
+{math}
 comptime GPOS_INF = {T}(1.0) / {T}(0.0)
 comptime GNEG_INF = {T}(-1.0) / {T}(0.0)
 comptime GNAN = {T}(0.0) / {T}(0.0)
@@ -767,24 +940,11 @@ comptime GNAN = {T}(0.0) / {T}(0.0)
     src += f"\ndef _run_{name}(tab: Pointer[Int64, MutAnyOrigin], shp: Pointer[Int64, MutAnyOrigin]) -> Int32:\n" + body
     src += state[i:]
     src = src.replace("__XBASE__", str(xbase))
-    digest = gpu_source_digest(src)
-    nd.CACHE.mkdir(parents=True, exist_ok=True)
-    so = nd.CACHE / lib_name(f"{name}_gpu_{digest}")
-    srcf = nd.CACHE / f"{name}_gpu_{digest}.mojo"
-    if not so.exists():
-        atomic_write_text(srcf, src)
-        mojo = find_mojo()
-        tmp = so.with_name(f"{so.name}.{os.getpid()}.tmp")
-        r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(tmp), *gpu_build_flags()],
-                           capture_output=True, text=True, env=mojo_env(mojo))
-        if r.returncode == 0 and tmp.exists():
-            os.replace(tmp, so)
-        if r.returncode != 0 or not so.exists():
-            raise RuntimeError(f"mojo build failed for {srcf}:\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}"
-                               + build_hint(r.stdout + r.stderr))
+    so, srcf = build_library(src, f"{name}_gpu", cg.target)
     extra = np.concatenate(cg.extra).view(np.float64) if cg.extra else np.zeros(0)
     info = dict(consts=consts, extra=extra, xbase=xbase, source=src, src_path=srcf, kept_on_cpu=cg.kept_on_cpu,
-                options=dict(profile=cg.profile, device_reduce=cg.device_reduce, host_buffers=cg.host_buffers),
+                options=dict(profile=cg.profile, device_reduce=cg.device_reduce, host_buffers=cg.host_buffers,
+                             target=cg.target),
                 gpu_kernels=[{k: v for k, v in kern.items() if k != "source"} for kern in cg.kernels])
     return so, info
 
@@ -795,7 +955,8 @@ def compile_model_gpu(model, name, dtype="float64", chunk=CHUNK, min_rows=MIN_RO
     Same returns as ``ndlinker.compile_model_capi``: ``(so_path, data, dim, info)``. The library
     exports the sampler ABI with ``<name>_gpu_init`` (see ``docs/guide/c-abi.md``), so ``mojo-nuts``
     samples it directly. ``dtype`` is the device precision: Apple GPUs need ``"float32"``.
-    ``opts`` are the options of ``build_gpu_library``.
+    ``opts`` are the options of ``build_gpu_library``, including ``target`` (``"cpu"``: for testing
+    the kernels without a GPU).
     """
     import pytensor
     from pytensor.compile.mode import Mode

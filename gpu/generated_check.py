@@ -313,20 +313,22 @@ def _time(f, q, min_s=0.3):
     return (time.perf_counter() - t0) / reps
 
 
-def compile_both(which, n, dtype):
+def compile_both(which, n, dtype, target="gpu"):
+    """The GPU library (``target="cpu"``: its CPU-target build, for testing) and the CPU kernel."""
     from pytensor_mojo import gpucodegen as gc
     from pytensor_mojo.ndlinker import compile_model_capi
     m = MODELS[which](n)
     tag = f"{which}_{n}"
-    so, data, dim, info = gc.compile_model_gpu(m, f"gg_{tag}_{dtype}", dtype)
+    name = f"gg_{tag}_{dtype}" + ("_cpu" if target == "cpu" else "")
+    so, data, dim, info = gc.compile_model_gpu(m, name, dtype, target=target)
     cso, cdata = compile_model_capi(m, f"gc_{tag}")[:2]
-    return dict(model=m, dim=dim, info=info, gpu=(so, f"gg_{tag}_{dtype}", data), cpu=(cso, f"gc_{tag}", cdata))
+    return dict(model=m, dim=dim, info=info, gpu=(so, name, data), cpu=(cso, f"gc_{tag}", cdata))
 
 
-def run(which, n, dtype="float32"):
+def run(which, n, dtype="float32", target="gpu"):
     from pytensor_mojo import gpucodegen as gc
     from pytensor_mojo.ndlinker import CapiModel
-    b = compile_both(which, n, dtype)
+    b = compile_both(which, n, dtype, target)
     dim = b["dim"]
     g, c = gc.GpuModel(*b["gpu"], dim), CapiModel(*b["cpu"])
     try:

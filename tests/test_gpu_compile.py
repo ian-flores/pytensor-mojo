@@ -6,6 +6,7 @@ does not compile for NVIDIA (a std.math function without a float64 NVIDIA versio
 before a GPU is rented. It says nothing about results, speed or accuracy on the device."""
 import pathlib
 import re
+import subprocess
 import sys
 
 import numpy as np
@@ -106,21 +107,20 @@ def test_builders_pass_the_target_and_key_the_library_by_it(monkeypatch, tmp_pat
     so neither is ever found in the cache in place of the other."""
     import phase4_sampling as p4
     from pytensor_mojo import gpu_chains as gch, gpucodegen as gc, ndcodegen as nd
-    mod = gc if path == "gpucodegen" else gch
-    calls, real_run = [], mod.subprocess.run
+    calls, real_run = [], subprocess.run
 
     class Done:
         returncode, stdout, stderr = 0, "", ""
 
     def fake_run(cmd, **kw):
-        if list(cmd[1:2]) != ["build"]:       # mod.subprocess is the subprocess module itself
+        if list(cmd[1:2]) != ["build"]:
             return real_run(cmd, **kw)
         calls.append(list(cmd))
         pathlib.Path(cmd[cmd.index("-o") + 1]).write_bytes(b"stub")
         return Done()
 
     monkeypatch.setattr(nd, "CACHE", tmp_path)
-    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     fg, dim = _graph(p4.poisson_glm())
 
     def build():
