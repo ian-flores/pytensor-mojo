@@ -45,24 +45,43 @@ negative binomial, gamma, Weibull, robust Student-t and ordered logistic regress
 mixtures; varying intercepts, varying slopes and crossed group effects; a cell mean `A[i, j]`;
 Beta-Binomial and Poisson models with one parameter per row.
 
-**When it pays off.** Each call to the GPU has a fixed cost (about 0.2 ms on an NVIDIA L4,
-0.5 ms on an Apple M1 Pro; see [Where a GPU call spends its time](#where-a-gpu-call-spends-its-time)),
-and the four chains of a NUTS run share the one GPU. Below some number of rows the CPU is
-faster. For four of the five benchmark models, measured
+**When it pays off.** Each call to the GPU has a fixed cost, and the four chains of a NUTS
+run share the one GPU. On an NVIDIA L4 the smallest call measured (a Poisson regression with
+10,000 rows) takes 0.11 ms in 32-bit and 0.32 ms in 64-bit, nearly all of it in the kernel; on
+an Apple M1 Pro it takes 0.37 to 0.47 ms (see
+[Where a GPU call spends its time](#where-a-gpu-call-spends-its-time)). Below some number of
+rows the CPU is faster. For four of the five benchmark models, measured
 ([details](benchmarks-full.md#the-five-benchmark-models-on-a-gpu)):
 
 --8<-- "gpu_crossover.md"
 
+On the L4, one evaluation on the GPU is faster than on four CPU threads from 120,000 to
+250,000 rows in 32-bit and from 440,000 to 1,400,000 rows in 64-bit. The Beta-Binomial does not
+get there by 3,000,000 groups in either precision: at 3,000,000 groups the GPU takes 20.6 ms
+against 18.1 ms on four threads in 32-bit, and 28.0 ms against 26.9 ms in 64-bit.
+
 The Apple M1 Pro numbers were measured on a busy machine (other programs ran at the same
 time; the load averages are on the benchmark page), so its crossovers are approximate.
 
-On an NVIDIA L4, an earlier hand-written Poisson regression kernel became faster than one
-CPU thread at about 50,000 rows in 32-bit and 150,000 in 64-bit
-([issue #56](https://github.com/ian-flores/pytensor-mojo/issues/56)), before the changes
-described in [Where a GPU call spends its time](#where-a-gpu-call-spends-its-time).
+**Below the crossover the GPU is slower, by a lot.** At the sizes of the standard benchmark
+(5,000 to 10,000 rows; 4,096 groups for the Beta-Binomial), sampling on the L4 took 9.5 to 19.5
+times as long as on the same machine's CPU in 32-bit, and 26 to 89 times as long in 64-bit. The
+hierarchical linear regression took 28 s on the GPU against 2.5 s on the CPU; the
+Beta-Binomial took 300 s in 32-bit and 1,138 s in 64-bit against 26 to 27 s. At a million rows
+it is the other way round: in 32-bit the GPU sampled the three regressions in 39 to 80 s
+against 305 to 547 s on four CPU threads (6.8x to 7.8x faster), and 11x to 39x faster than
+nutpie with one BLAS thread ([table](benchmarks-full.md#the-five-benchmark-models-on-a-gpu)).
+In 64-bit the robust Student-t regression was still slower on the GPU than on the CPU at a
+million rows (411 s against 305 s). At a million rows the GPU posteriors match the CPU's,
+on the L4 in both precisions and on the M1 Pro in 32-bit: the largest |z| is 2.2, against
+limits of 4.3 to 4.6.
 
 A model with one parameter per row (the Beta-Binomial here) gains least, because its
-parameters and gradient cross between CPU and GPU on every evaluation.
+parameters and gradient cross between CPU and GPU on every evaluation. On the L4 most of that
+cost is on the CPU side: for a Poisson model with one random effect per row
+(`row_effects` below), at a million rows in 32-bit, packing the per-row values for the copy
+takes 1.2 ms and unpacking the gradient 1.1 ms, against 0.34 ms and 0.31 ms for the copies
+themselves and 0.23 ms for the kernel.
 
 ## Many chains
 
@@ -168,26 +187,27 @@ tests on such a machine are in
 many-chain transition, stage by stage
 ([#63](https://github.com/ian-flores/pytensor-mojo/issues/63)). For the stages it builds the
 library a second time with `profile=True`, which waits for the GPU after every stage. Results
-are in `bench/gpu-roundtrip/`. The numbers below are the fastest of 200 calls on an Apple M1 Pro
-in 32-bit, with other GPU work running on the machine; differences under about 20% mean little.
-NVIDIA: not yet measured.
+are in `bench/gpu-roundtrip/`. The numbers below are the fastest of 200 calls: on an Apple M1
+Pro in 32-bit, with other GPU work running on the machine, where differences under about 20%
+mean little; and on an NVIDIA L4 (Google Cloud g2-standard-8, no other work) in 32-bit and
+64-bit.
 
 Large data, time per call in ms. `poisson` is a Poisson regression with 6 parameters (sums
 only come back); `row_effects` has one parameter per row, so the parameters go up and the
 gradient comes back on every call. "Before" is the generator as it was before #63.
 
-| Model | Rows | Before | Now |
-|---|---:|---:|---:|
-| poisson | 10,000 | 0.66 to 0.80 | 0.37 to 0.47 |
-| poisson | 100,000 | 0.99 to 1.00 | 0.54 to 0.69 |
-| poisson | 1,000,000 | 1.79 to 1.89 | 0.73 to 0.99 |
-| row_effects | 10,000 | 1.35 | 0.71 |
-| row_effects | 100,000 | 3.64 | 2.99 |
-| row_effects | 1,000,000 | 23.2 | 20.9 |
+| Model | Rows | M1 Pro, before | M1 Pro, now | L4 32-bit, before | L4 32-bit, now | L4 64-bit, before | L4 64-bit, now |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| poisson | 10,000 | 0.66 to 0.80 | 0.37 to 0.47 | 0.11 | 0.11 | 0.32 | 0.32 |
+| poisson | 100,000 | 0.99 to 1.00 | 0.54 to 0.69 | 0.32 | 0.32 | 0.82 | 0.81 |
+| poisson | 1,000,000 | 1.79 to 1.89 | 0.73 to 0.99 | 0.36 | 0.32 | 0.91 | 0.84 |
+| row_effects | 10,000 | 1.35 | 0.71 | 0.15 | 0.14 | 0.33 | 0.30 |
+| row_effects | 100,000 | 3.64 | 2.99 | 0.73 | 0.67 | 1.46 | 1.20 |
+| row_effects | 1,000,000 | 23.2 | 20.9 | 5.46 | 5.04 | 7.96 | 6.91 |
 
-For `poisson` the ranges are the fastest call in each of two runs at different times; the
-machine was shared, and the read-back speed below varied by more than a factor of two within
-one run.
+For `poisson` on the M1 Pro the ranges are the fastest call in each of two runs at different
+times; the machine was shared, and the read-back speed below varied by more than a factor of
+two within one run.
 
 Stages on the Apple GPU:
 
@@ -202,6 +222,20 @@ Stages on the Apple GPU:
   0.9 ms; the per-row gradient of `row_effects` at a million rows (4 MB) takes 7.5 to 19 ms.
 - Adding the partial sums on the CPU, packing parameters and the ctypes call are each under
   0.01 ms.
+
+Stages on the L4:
+
+- Waiting for the GPU with nothing to do takes 0.001 ms.
+- Copying the parameters up, copying the partial sums back and the ctypes call take about
+  0.008 ms each. Everything outside the kernel adds up to 0.014 to 0.022 ms per `poisson`
+  call.
+- The kernel is almost the whole call. For the Poisson model in 32-bit it takes 0.10 ms at
+  10,000 rows and 0.30 ms at both 100,000 and 1,000,000 rows; in 64-bit 0.30, 0.79 and 0.82 ms.
+  Why the kernel time hardly grows from 100,000 to 1,000,000 rows has not been investigated.
+- Per-row arrays (`row_effects` at a million rows, 4 MB each way in 32-bit): the copies take
+  0.34 ms up and 0.31 ms back, but packing them on the CPU takes 1.2 ms, unpacking 1.1 ms,
+  copying out of the host buffer 0.39 ms and the CPU part of the model 1.6 ms. The kernel takes
+  0.23 ms.
 
 What changed:
 
@@ -228,14 +262,42 @@ What changed:
 - Staging the many-chain read-backs (positions, acceptance) through host buffers was slower
   (the CPU reads that memory value by value at about 70 ns each) and was dropped.
 
-Many chains, eight schools, 8 leapfrog steps per transition: with 4,096 chains a transition
-takes 0.55 to 0.8 ms to run and 0.28 to 0.4 ms to bring back the acceptance rates; with 65,536
-chains, 2.8 to 3.0 ms and 1.4 to 1.5 ms, and copying back the positions (2.6 MB) takes 11 to
-12 ms.
+Many chains, eight schools, 8 leapfrog steps per transition: on the M1 Pro, with 4,096
+chains a transition takes 0.55 to 0.8 ms to run and 0.28 to 0.4 ms to bring back the
+acceptance rates; with 65,536 chains, 2.8 to 3.0 ms and 1.4 to 1.5 ms, and copying back the
+positions (2.6 MB) takes 11 to 12 ms. On the L4 in 32-bit: 0.12 ms and 0.018 ms with 4,096
+chains; 1.78 ms and 0.09 ms with 65,536 chains, and 0.63 ms for the positions. In 64-bit: 0.23
+ms and 0.022 ms; 2.1 to 2.2 ms and 0.17 ms, and 1.09 ms for the positions (5.2 MB).
 
-To repeat the measurement on NVIDIA:
-`python gpu/roundtrip_stages.py --json bench/gpu-roundtrip/nvidia_l4_float32.json`, and with
-`--float64` for 64-bit; `gpu/reduce_accuracy.py` repeats the accuracy check.
+**The same three changes on the L4.** Fastest call of 200, ms, 32-bit / 64-bit:
+
+| Change | Model, size | Without | With |
+|---|---|---:|---:|
+| Sums folded on the GPU (host buffers on) | poisson, 1,000,000 rows | 0.333 / 0.880 | 0.319 / 0.843 |
+| Sums folded on the GPU (host buffers on) | poisson, 100,000 rows | 0.317 / 0.812 | 0.319 / 0.816 |
+| Sums folded on the GPU, forced (host buffers on) | poisson, 10,000 rows | 0.112 / 0.314 | 0.113 / 0.322 |
+| Host buffers | poisson, 1,000,000 rows | 0.355 / 0.909 | 0.333 / 0.880 |
+| Host buffers | row_effects, 100,000 rows | 0.734 / 1.459 | 0.669 / 1.196 |
+| Host buffers | row_effects, 1,000,000 rows | 5.46 / 7.96 | 5.11 / 7.00 |
+| Mass matrix copied only when it changes (one transition) | eight schools, 4,096 chains | 0.121 / 0.230 | 0.119 / 0.228 |
+
+- Folding the sums on the GPU saves 0.014 ms (32-bit) and 0.037 ms (64-bit) at a million rows,
+  about 4% of the call. At 100,000 rows, where `DEVICE_REDUCE_MIN = 2048` first switches it on
+  for this model (3,128 partial sums), it makes no measurable difference; forced on at 10,000
+  rows it costs up to 0.008 ms. The threshold is right on the L4 too, in the sense that the
+  fold never costs anything measurable where it is used. With and without the fold, the median
+  32-bit logp errors differ by at most 11% at 100,000 to 3,000,000 rows; the largest errors
+  differ most for the logistic regression at 3,000,000 rows (0.055 with the fold, 0.032
+  without, on a logp of -1.8e6), and the 64-bit errors agree to two digits (`accuracy_nvidia_l4_*.json`).
+- Host buffers are never slower in these runs. They save 1% to 6% of a call for `poisson` and
+  5% to 18% for `row_effects`, much less than the 40% to 45% on the M1 Pro, because a copy on
+  the L4 costs about 0.008 ms rather than 0.15 ms. Keeping them on by default is right on the
+  L4 too.
+- Copying the inverse mass matrix only when it changes saves about 0.002 ms per transition on
+  the L4 (nothing measurable with 65,536 chains), against 0.13 to 0.25 ms on the M1 Pro. It
+  costs nothing, so it stays.
+
+On the L4, what would make the large-data path faster is a faster kernel, not cheaper copies.
 
 ## Limits
 
@@ -243,17 +305,21 @@ To repeat the measurement on NVIDIA:
 - 32-bit runs add rounding error to every evaluation: about 1e-7 relative in the
   log-probability and 1e-6 in the gradient. On the models measured the posterior is the same
   within Monte Carlo error; a model with a very sharp posterior may need 64-bit.
-- 64-bit on the L4 is slow at `exp` and `log`: a logistic regression with a million rows
-  samples no faster than on four CPU threads.
+- 64-bit on the L4 is several times slower than 32-bit: one evaluation at a million rows takes
+  1.7x (Beta-Binomial) to 11x (robust Student-t regression) as long. At a million rows the
+  robust Student-t regression samples slower in 64-bit on the GPU than on four CPU threads
+  (411 s against 305 s), and in an earlier run a logistic regression was no faster (487 s
+  against 434 s).
 - With `device="gpu"` each long loop is a separate launch. A model with several long loops
   pays the fixed cost several times per evaluation. See
   [Where a GPU call spends its time](#where-a-gpu-call-spends-its-time).
 - Copying an array back from an Apple GPU is slow, whatever the copy method: about 2 to 4.6 ns
   per byte in our runs. A model with one parameter per row sends its gradient back on every
   evaluation: 7.5 to 19 ms of a 21 to 22 ms call at a million rows.
-- Many-chain warmup is slow for models with thousands of rows. On the L4, measured before the
-  warmup change described here, it took 14 s to 46 s for the benchmark models with 5,000 to
-  10,000 rows. Measured on the M1 Pro for the Poisson regression, 94% of warmup was leapfrog steps (9,001
+- Many-chain warmup was slow for models with thousands of rows. On the L4, before the warmup
+  change described here, it took 14 s to 46 s for the benchmark models with 5,000 to 10,000
+  rows; after it, 1.2 s to 6.8 s in 32-bit and 12 s to 30 s in 64-bit (4,096 chains, 300
+  warmup transitions). Measured on the M1 Pro for the Poisson regression, 94% of warmup was leapfrog steps (9,001
   steps at 1.8 ms each, of 17.5 s): until the first mass-matrix estimate, at 30% of warmup, the
   step size was set by the narrowest parameter, so transitions ran at the 64-step cap. Host
   adaptation and mass-matrix copies took under 0.1%, and compilation (6 s) is not counted in
@@ -264,8 +330,10 @@ To repeat the measurement on NVIDIA:
   after; Beta-Binomial 7.7 s before, 3.4 s after. For the hierarchical regression the old
   warmup also ended with a poor mass matrix (31 leapfrog steps per draw, R-hat 1.07 across
   chains), so its sampling went from 93 s to 6.5 s too. Posterior means still agree with CPU
-  NUTS within 0.016 posterior sd for all five models (0.015 before). The L4 has not been
-  re-measured. With thousands of rows the CPU may still reach a usable posterior sooner.
+  NUTS within 0.016 posterior sd for all five models (0.015 before); on the L4 after the change,
+  within 0.016 sd in both precisions. With thousands of rows the CPU still reaches a usable
+  posterior sooner: on the L4, CPU NUTS takes 1.7 s to 2.5 s for 40,000 draws of these three
+  models, while the many-chain warmup alone takes 1.2 s to 6.8 s in 32-bit.
 - No GPU runs in continuous integration: the GPU tests are skipped where no GPU is present.
 
 Progress and open questions are in

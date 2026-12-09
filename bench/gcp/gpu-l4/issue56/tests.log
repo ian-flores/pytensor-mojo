@@ -1,0 +1,13 @@
+
+# 2026-12-08T19:24:44 GPU test files
+# .pixi/envs/default/bin/python -m pytest -q tests/test_gpu.py tests/test_gpu_codegen.py tests/test_gpu_chains.py tests/test_gpu_roundtrip.py
+........................................................................ [ 78%]
+....................                                                     [100%]
+=============================== warnings summary ===============================
+tests/test_gpu_chains.py::test_sample_chains_returns_a_datatree_on_request
+  .pixi/envs/default/lib/python3.12/site-packages/arviz_base/base.py:131: UserWarning: Found chain dimension to be longer than draw dimension, check dimensions are correctly named.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+92 passed, 1 warning in 1209.28s (0:20:09)
+# exit 0 after 1212 s

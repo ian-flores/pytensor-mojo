@@ -41,6 +41,16 @@ as nutpie's or faster on the models measured.
 - 25 of 28 [posteriordb](https://github.com/stan-dev/posteriordb) models match the published
   reference draws.
 
+## On a GPU
+
+Experimental ([GPU page](gpu.md)). With a million rows, sampling three regression models on
+an NVIDIA L4 in 32-bit took 39 to 80 s, against 305 to 547 s for pytensor-mojo on four CPU
+threads and 768 to 1,511 s for nutpie with one BLAS thread, with the same posterior. Smaller
+data does not pay: one evaluation on the GPU beats four CPU threads only from 120,000 to
+250,000 rows in 32-bit (440,000 to 1,400,000 in 64-bit), and at the 5,000 to 10,000 rows of the
+benchmark above sampling on the GPU takes 9.5 to 89 times as long as on the CPU. Tables:
+[GPUs](benchmarks-full.md#gpus).
+
 ## Full results
 
 [Benchmarks: full results](benchmarks-full.md) has every table: the same models on Linux
