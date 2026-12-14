@@ -1,0 +1,16 @@
+# Only what `pip wheel` needs from the checkout: pyproject.toml, README.md, LICENSE,
+# _build_backend/, pytensor_mojo/ and sampler/.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!_build_backend/*.py
+!pytensor_mojo/
+!sampler/Cargo.toml
+!sampler/Cargo.lock
+!sampler/src/
+!sampler/tests/
+**/__pycache__
+**/__mojocache__
+**/*.so
+**/*.dylib

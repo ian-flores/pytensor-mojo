@@ -1,6 +1,10 @@
 [build-system]
 requires = ["maturin>=1.9,<2"]
-build-backend = "maturin"
+# maturin, behind a platform check: building from the sdist on a machine the Mojo compiler
+# does not support (Intel macOS, Windows, musl, glibc < 2.34) stops at once with a clear
+# message instead of compiling the sampler first. See _build_backend/pytensor_mojo_build.py.
+build-backend = "pytensor_mojo_build"
+backend-path = ["_build_backend"]
 
 [project]
 name = "pytensor-mojo"
@@ -50,6 +54,8 @@ python-source = "."
 module-name = "pytensor_mojo"
 profile = "release"
 strip = true
+# the build backend must be in the sdist, which is built with it
+include = [{ path = "_build_backend/*.py", format = "sdist" }]
 exclude = [
     "pytensor_mojo/__mojocache__/**",
     "pytensor_mojo/**/__pycache__/**",

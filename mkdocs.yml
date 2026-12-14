@@ -92,7 +92,9 @@ validation:
 
 nav:
   - Home: index.md
-  - Get started: getting-started.md
+  - Get started:
+    - Install and first model: getting-started.md
+    - Supported platforms and Docker: platforms.md
   - User guide:
     - Sampling a model: guide/sampling.md
     - Will my model run?: reference/supported.md

@@ -91,6 +91,8 @@ That installs the package, the ready-built `mojo-nuts` sampler, the Mojo compile
 It needs Python 3.12 to 3.14 on macOS with Apple Silicon or on Linux (x86-64 or ARM64, glibc 2.34+),
 and a C compiler for Mojo to link with (`xcode-select --install` on macOS, `gcc` on Linux).
 No pixi, conda or Rust.
+On an Intel Mac, Windows or older Linux, run it in Docker: see
+[Supported platforms and Docker](https://ian-flores.github.io/pytensor-mojo/platforms/).
 
 To work on pytensor-mojo itself, use a checkout with [pixi](https://pixi.sh) and Rust:
 

@@ -14,6 +14,18 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   another `mojo` on `PATH`. A failed build caused by a missing C compiler says how to
   install one. New `gpu` extra for `sample(device="gpu")`.
 
+- An sdist on PyPI next to the wheels, for machines no wheel fits. Building it checks the
+  platform first (`_build_backend/`, a thin wrapper around maturin): on an Intel Mac,
+  Windows, musl Linux or glibc older than 2.34, `pip install pytensor-mojo` now stops at once
+  with a message that names the supported platforms, what it detected, and the Docker route,
+  instead of "no matching distribution found". An x86-64 Python under Rosetta on an Apple
+  silicon Mac is told to use an arm64 Python. CI builds the sdist, installs and samples
+  from it on Linux, checks the message on Debian 11 (glibc 2.31), and publishes it from a
+  `v*` tag with the wheels.
+- A `Dockerfile` (Debian 12, Python 3.13) for the platforms the Mojo compiler does not
+  support: `docker build -t pytensor-mojo .` installs the PyPI release, `--target local`
+  the checkout. New docs page "Supported platforms and Docker" (`docs/platforms.md`).
+
 - Python 3.13 and 3.14 are supported as well as 3.12 (#73).
 
 - CI: the test suite runs on macOS arm64, Linux x86-64 and Linux arm64 for every pull
