@@ -269,3 +269,12 @@ def test_pinned_checkout_has_the_pilot_notebooks():
     for nb in NB.PILOT:
         j = json.loads((harness.EXAMPLES / nb.path).read_text())
         assert any(c["cell_type"] == "code" for c in j["cells"]), nb.id
+
+
+def test_timing_repeats_calls_and_hands_back_original_shape(tmp_path):
+    recs, err, _ = run(notebook(SETUP, MODEL, AFTER), tmp_path, backends=["pymc"],
+                       timing_reps=2, as_written_only=True)
+    assert err is None, err
+    calls = [r for r in recs if r["type"] == "call"]
+    assert [(r["call"], r["rep"], r["kwargs"]["random_seed"]) for r in calls] == [(0, 0, 100), (0, 1, 101)]
+    assert all(r["setting"] == "notebook" and r["sample_s"] > 0 for r in calls)

@@ -11,7 +11,7 @@ Writes into docs/_generated/:
   accuracy_sf_spec.md   Bessel I, trigamma, polygamma, gamma, exp2, erfinv, erfcinv accuracy (200k points each)
   accuracy_bjk_spec.md  Bessel J0, J1, Jv, Kve accuracy (100k points each)
   accuracy_inc_spec.md  incomplete gamma P, Q and beta I_x accuracy (40k points each)
-  accuracy_oh_spec.md   Owen's T and 2F1 accuracy (20k points each)
+  accuracy_oh_spec.md   Owen's T and 2F1 accuracy (20k and 28,947 points)
   supported_ops.md      tensor and scalar op tables, read from ndcodegen's dispatch and op table
                         (and the extension ops in ndcodegen_ext)
   posteriordb_*.md      posteriordb coverage and missing-op ranking, from bench/posteriordb_results.json
@@ -19,6 +19,8 @@ Writes into docs/_generated/:
   fig-speedup.svg       Figure: sampling speedup vs nutpie, per model (min..max whiskers)
   fig-seconds.svg       Figure: sampling time in seconds, nutpie and pytensor-mojo side by side
   speed_table.md        the same as a table
+  baselines_pilot.md   six-sampler eight-schools pilot
+  launch_single.md      median one-thread sampling wall time for 4,000 draws
   gallery_speed.md      speed against PyMC and nutpie over the gallery correctness run
   machines_table.md     the five-model benchmark on each machine (bench/gcp/{x86,arm} for Linux)
   gpu_math_table.md     math functions inside GPU kernels, per GPU and precision (bench/gpu-math)
@@ -204,7 +206,8 @@ def accuracy_oh_spec():
     lines = ["| Parameter | Conditions | n | Median rel. error | Max rel. error | SciPy max rel. error |",
              "|---|---|---:|---:|---:|---:|"]
     for r in rows:
-        lines.append(f"| {r['func']} error | {r['set']} | {r['n']:,} | {r['median_rel']:.1e} | "
+        conditions = r["set"].replace("|", r"\|")
+        lines.append(f"| {r['func']} error | {conditions} | {r['n']:,} | {r['median_rel']:.1e} | "
                      f"{r['max_rel']:.1e} | {r['scipy_max_rel']:.1e} |")
     return "\n".join(lines) + "\n"
 
@@ -313,8 +316,8 @@ def _impl_of(fn, arity):
             return f"own per-lane implementation, {nm} (`mojo_incomplete`)"
     for k, nm in (("vowens_t", "Patefield-Tandy (SciPy / Boost owens_t): series T1-T4, Gauss rule T5 or T6 "
                                "by a table on (h, a)"),
-                  ("vhyp2f1", "Cephes hyp2f1 (SciPy's real routine): series, recurrence in a, Pfaff / "
-                              "Euler and AMS 15.3.6 / 15.3.7 transformations; inf for z > 1 as SciPy")):
+                  ("vhyp2f1", "Cephes hyp2f1 with compensated direct and Pfaff series, recurrences "
+                              "and Euler and AMS 15.3.6 / 15.3.7 transformations")):
         if k + "[" in e:
             return f"own per-lane implementation, {nm} (`mojo_owens_hyp`)"
     if "vpolygamma" in e:
@@ -807,11 +810,13 @@ def launch_tables():
     bench/launch/ and the Linux x86-64 server's from bench/gcp/launch-x86/."""
     sys.path[:0] = [p for p in (str(ROOT), str(BENCH)) if p not in sys.path]
     import launch_bench as lb
-    out = {}
+    from baselines import run as baseline
+    out = {"baselines_pilot.md": baseline.table(baseline.load(BENCH / "baselines" / "m1_pilot.jsonl")) + "\n"}
     for suffix, base in (("", BENCH / "launch"), ("_x86", BENCH / "gcp" / "launch-x86")):
         e2e, large = lb.load(base / "end_to_end.jsonl"), lb.load(base / "large.jsonl")
         out[f"launch_end_to_end{suffix}.md"] = lb.end_to_end_table(e2e) + "\n"
         out[f"launch_large{suffix}.md"] = lb.large_table(large, gaps=lb.gaps(large, base / "summaries")) + "\n"
+    out["launch_single.md"] = lb.single_table(lb.load(BENCH / "launch" / "single_small_m1_pilot.jsonl")) + "\n"
     return out
 
 

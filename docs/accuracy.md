@@ -213,13 +213,12 @@ cancels). SciPy's error on the same points is shown for comparison.
 
 ## Owen's T and the Gauss hypergeometric function
 
-Added for issue #21: `Owens_t` (T(h, a), the skew-normal CDF term) and `Hyp2F1`
-(2F1(a, b; c; z)). Both kernels (`mojo_owens_hyp`, per lane) are ports of the routines SciPy
-uses for real arguments, so they agree with `scipy.special`, including where SciPy returns
-inf or NaN. The exception is 2F1 for z < -1 and for negative c, where this kernel is more
-accurate than SciPy (#84, below). 20k points per function (`pixi run python
-bench/owens_hyp_accuracy.py`; raw data in `bench/owens_hyp_accuracy.json`) against `Decimal`
-references in `bench/hiprec_ref.py`, which agree with mpmath to 1e-17 or better on spot checks:
+The CPU kernels for `Owens_t` and `Hyp2F1` use Patefield–Tandy and Cephes as their
+starting points. The table compares 20,000 Owen's T values and 28,947 values of
+2F1(a, b; c; z) to Decimal references in `bench/hiprec_ref.py`. Run
+`pixi run python bench/owens_hyp_accuracy.py` to regenerate
+`bench/owens_hyp_accuracy.json`. The reference calculations agree with mpmath to
+1e-17 or better on spot checks.
 
 - **T(h, a) reference**: tanh-sinh quadrature at 45 digits of
   exp(-h^2/2) / (2 pi) [int_0^min(a, 1) exp(-h^2 x^2 / 2) / (1 + x^2) dx + int_(1/a)^1
@@ -231,19 +230,22 @@ references in `bench/hiprec_ref.py`, which agree with mpmath to 1e-17 or better 
 - **Owen's T** (`vowens_t`): Patefield and Tandy's algorithm (SciPy's `owens_t`, from
   Boost): T1-T4 series, the 13-point Gauss rule T5 or the closed form T6, chosen by a table on
   (h, a) after reducing to 0 <= a <= 1. erf and erfc are the vectorized kernels above.
-- **2F1** (`vhyp2f1`): Cephes `hyp2f1` (SciPy's real-argument routine): the power series,
-  with the two-term recurrence in a when |a| >> |c|; Pfaff and Euler transformations for
-  z < -1/2 and c - a - b <= -1; AMS 15.3.6 for z > 0.9, and its digamma form 15.3.10-12
-  when c - a - b is an integer; 15.3.7 (1/z) for z < -2; a recurrence on c to make
-  c - a - b > 0; polynomials for non-positive integer a or b. Two departures from Cephes
-  (#84): for z < -1 the kernel evaluates 15.3.7 and both Pfaff forms with an error estimate
-  for each and keeps the best, so it avoids 15.3.7 where b - a is at or near an integer; for
-  c < 0 it tries the series and Pfaff forms before the recurrence on c. These cases cost
-  about 1.3 times as long as before.
-- **Gradients**: dT/dh and dT/da are PyTensor's closed forms (exp and erf). d2F1/dz is
-  (a b / c) 2F1(a + 1, b + 1; c + 1; z); d/da, d/db and d/dc are PyTensor's `Grad2F1Loop`, a
-  `ScalarLoop` emitted as a per-lane while loop like the incomplete gamma / beta gradients. It
-  needed no new code once `Hyp2F1` existed.
+- **2F1** (`vhyp2f1`) uses a compensated series where ordinary transformations
+  can lose digits ([#84](https://github.com/ian-flores/pytensor-mojo/issues/84)).
+  For positive z with opposite signs of a and b or negative c, this is the defining
+  series. For negative z it uses Pfaff's transformation with the smaller of a and b
+  as the first parameter. This avoids the nearly cancelling gamma ratios when
+  b − a is close to an integer. Each term and running sum retains a second float64
+  for the rounding error, including the errors in c − b and z / (z − 1).
+  For z < −2 the shorter 1/z series can return first when its error estimate is small.
+- **Fallbacks.** The compensated route covers parameters of magnitude up to 24
+  and z ≥ −250. It falls back after 100,000 terms or when the largest term exceeds
+  the sum in magnitude by more than 1e15. The other routes include the Cephes
+  recurrences in a and c, Euler and Pfaff transformations, and expansions around
+  z = 1. Long sums near 1 can cost substantially more than the short series.
+- **Gradients.** PyTensor supplies closed forms for the Owen's T derivatives and
+  d2F1/dz = (a b / c) 2F1(a + 1, b + 1; c + 1; z). The three parameter derivatives use
+  a separate series. See [parameter gradient cancellation](#parameter-gradient-cancellation).
 
 <div class="ds-spec" markdown>
 
@@ -252,33 +254,55 @@ references in `bench/hiprec_ref.py`, which agree with mpmath to 1e-17 or better 
 </div>
 
 <div class="ds-conditions" markdown>
-- **Same accuracy as SciPy for z > -1 and c > 0; better for z < -1 and for negative c.**
-  The maximum errors come from the algorithms: where 15.3.6 subtracts two large terms, or the
-  function is near one of its zeros, both SciPy and this kernel lose digits (up to about
-  1e-10 relative on these sets; Cephes documents a peak of 1.2e-11). For z < -1 and for
-  negative c the kernel picks its formula by error estimate (#84), and its worst error per
-  set is 1e-13 to 6e-11 where SciPy's is 5e-12 to 1e-4; where b - a is an integer SciPy returns a
-  wrong value or NaN, and this kernel is within 1.5e-11. These figures are from macOS arm64
-  only. The median error is 2e-16 to 1e-15 throughout.
-  Owen's T is 2.5e-13 at worst (where T is small next to its terms: |h| above 5, or a near
-  0.8 for h near 3.4).
-- **Wide parameters.** With a and b drawn from (-12, 12), c from (0, 12) and |z| < 1, the
-  worst error is 5.7e-3, about the same as SciPy's 4.9e-3: near z = 1, with c - a - b near an
-  integer and large |a| and |b|, 15.3.6 cancels and no better formula is implemented (#84,
-  still open). With a, b and c from (-12, 12) and z from the whole real line (4,001 points in
-  `tests/test_owens_hyp.py`), SciPy is off by up to 6.8e-8 at 87 points; at those points
-  this kernel is within 2.8e-13 of the true value.
-- **Domain**: real z <= 1 (and any z for polynomials). Like SciPy, 2F1 is inf for z > 1 (the
-  real-valued function is not defined there), at the poles c = 0, -1, -2, ... unless the
-  series ends first, and at z = 1 when c - a - b <= 0; z = -inf is NaN.
-- **Gradient limits**: PyTensor's 2F1 parameter gradient is NaN wherever its series does not
-  converge (|z| >= 1, c a pole), and 0 at z = 0. Its loop stops at an increment of 1e-14, so
-  near z = -1 or z = 1 it is about 1e-9 accurate (both backends; checked against mpmath).
-  At some points with negative c it returns a wrong value in both backends (PyTensor 3.3.8:
-  at a = 3.87, b = 3.11, c = -7.72, z = -0.878 it gives d/da = -2849 where the true value is
-  -2.88); other negative-c points checked are right. d2F1/dz does not use that loop and is
-  within 3e-13 of the reference for z in (-50, -1).
+- **Negative z.** On Apple Silicon, the maximum relative error over the 3,000 points
+  in (−50, −1) with a and b in (−5, 5) fell from 5.4e-12 to 5.2e-15. The 2,000 points with
+  integer or nearly integer b − a reached 9.6e-16. For the 2,000 wide-parameter points
+  in the same z range the maximum was 1.5e-14.
+- **Wide parameters.** For a and b in (−12, 12), c in (0, 12) and |z| < 1 the
+  maximum fell from 5.7e-3 to 1.1e-14. For c in (−12, 0) it fell from 6.4e-11 to
+  2.5e-16. These are maxima on the stated sets. Relative error can still be large
+  near a zero or pole or when the series falls back.
+- **Domain.** The real implementation returns infinity for z > 1 outside polynomial
+  cases, at poles c = 0, −1, −2, … unless the series ends first, and at z = 1 when
+  c − a − b ≤ 0 outside polynomial cases. It returns NaN for z = −∞.
 </div>
+
+### Parameter gradient cancellation
+
+**Check parameter gradients separately when z is negative and a + b − c is large.**
+PyTensor's `Grad2F1Loop` accumulates the derivatives of the original power series
+in float64. The ratio of consecutive terms is
+`z (a+k) (b+k) / ((c+k) (k+1))`. When z is close to −1 the terms can grow very
+large before they decay and alternate in sign. The derivative with respect to a
+multiplies each term by the running sum of `1/(a+j)` for j < k. Even a tiny
+rounding error in one term can exceed the final derivative. The loop's stopping
+test checks the size of the latest increment, so it cannot detect digits lost earlier.
+
+At (a, b, c, z) = (3.87, 3.11, −7.72, −0.878) the absolute d/da terms sum to 6.35e18
+times the magnitude of the answer. The 50-digit reference gives −2.8844.
+PyTensor 3.3.8 returned −2849.4 and Mojo returned −3254.0 on macOS arm64.
+The z derivative avoids this loop and is tested separately.
+
+[Issue #94](https://github.com/ian-flores/pytensor-mojo/issues/94) is reproducible with
+`pixi run python bench/hyp2f1_grad.py`. The script checks five (a, b) pairs against
+four values of c and ten values of z. A point counts if any parameter derivative
+differs from a high-precision central difference by more than
+`1e-6 × max(1, abs(reference))`. Both backends failed at the same 46 of 200 points.
+
+| (a, b) | c = 1.3 | c = −0.5 | c = −3.3 | c = −7.72 |
+|---|---:|---:|---:|---:|
+| (0.7, 1.2) | 0 | 0 | 0 | 3 |
+| (1.5, 2.5) | 0 | 0 | 2 | 4 |
+| (3.87, 3.11) | 0 | 2 | 4 | 5 |
+| (8, 7) | 5 | 5 | 6 | 6 |
+| (−2.2, 5.5) | 0 | 0 | 1 | 3 |
+
+Each count covers the first that many z values in the ordered grid
+−0.97, −0.9, −0.878, −0.8, −0.7, −0.5, −0.3, 0.4, 0.8, 0.9.
+The grid gives examples rather than a safe boundary. We keep PyTensor's behavior
+and document the risk. A NaN guard based on negative c would reject 109 accurate
+points and miss five failures at positive c. For models that reach this region,
+compare parameter derivatives with a high-precision reference before sampling.
 
 ## All special functions
 
@@ -310,7 +334,7 @@ references in `bench/hiprec_ref.py`, which agree with mpmath to 1e-17 or better 
 | gamma, exp2 (libm) | 4 ulp, 1 ulp | Measured max 3.39 ulp (gamma at negative x) and 0.51 ulp |
 | erfinv, erfcinv (vectorized) | 3 ulp | Measured max 2.45 ulp |
 | P, Q, I_x (incomplete gamma, beta) | 5e-15 to 4e-13 relative, per set | Set limits about 2x the 40k-point maxima; the 3e-13 and 4e-13 limits are for sets reaching results near 1e-250 (error ~ abs(ln result) eps) |
-| Owen's T, 2F1 | 1e-15 to 5e-10 relative, per set, and at most max(3x SciPy's error on the same points, 1e-13); for 2F1 with z < -1 the SciPy comparison starts at 1e-11. 2F1 with z < -1 or negative c: 3e-13 to 2e-10 per set, and at most 300 to 3e4 times (condition number x eps). 2F1 on wide random parameters: 95% of points within 1e-11 of SciPy; where the two differ by more, error against the true value at most max(3x SciPy's, 1e-11) | Same algorithms as SciPy except for z < -1 and negative c (#84); the loose limits are for sets where SciPy is as far off (cancellation in the transformations, results near zeros). For z < -1 SciPy's own worst error moves between 3e-13 and 2e-12 from platform to platform, and ours between 1e-12 and 3e-12 (#76) |
+| Owen's T, 2F1 | Per-set limits of 1e-15 to 2e-12 relative, including 1e-13 for the three 2F1 sets with z in (−50, −1). Also at most max(3× SciPy's error, 1e-13). | The wide random test checks points where the implementations disagree against 50-digit references. |
 
 ## Notes
 

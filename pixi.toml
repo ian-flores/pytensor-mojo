@@ -46,6 +46,7 @@ bench-phase2 = { cmd = "python bench/phase2_nuts.py --reps 5", depends-on = ["bu
 bench-phase3 = { cmd = "python bench/phase2_nuts.py --reps 5 --out bench/phase3_results.json", depends-on = ["build", "build-sampler"] }
 bench-phase4 = { cmd = "python bench/phase4_sampling.py --reps 5", depends-on = ["build", "build-sampler"] }
 bench-end-to-end = { cmd = "python bench/launch_bench.py end-to-end", depends-on = ["build", "build-sampler"] }
+bench-single = { cmd = "python bench/launch_bench.py single-thread", depends-on = ["build-sampler"] }
 bench-large = { cmd = "python bench/launch_bench.py large", depends-on = ["build", "build-sampler"] }
 accuracy = "python bench/phase4_accuracy.py"
 census-phase4 = "python bench/phase4_census.py"
@@ -66,9 +67,7 @@ docs-build = { cmd = "mkdocs build --strict", env = { NO_MKDOCS_2_WARNING = "1" 
 docs-serve = { cmd = "mkdocs serve --strict --dev-addr 127.0.0.1:{{ port }}", args = [{ arg = "port", default = "8000" }], env = { NO_MKDOCS_2_WARNING = "1" } }
 
 # PyMC example gallery harness (bench/gallery). Kept out of the default env: the notebooks
-# need packages the backend does not. macOS only: some of them have no Linux ARM64 build.
-[feature.gallery]
-platforms = ["osx-arm64"]
+# need packages the backend does not.
 
 [feature.gallery.dependencies]
 jupytext = "==1.19.7"
@@ -100,9 +99,18 @@ pyproj = "==3.8.0"
 pyreadr = "==0.5.9"
 rasterio = "==1.5.2"
 requests = "==2.34.2"
+
+# The topological posterior predictive checks notebook needs ripser. Conda
+# has no linux-aarch64 build of this version.
+[feature.gallery.target.osx-arm64.dependencies]
+ripser = "==0.6.15"
+
+[feature.gallery.target.linux-64.dependencies]
 ripser = "==0.6.15"
 
 [feature.gallery.tasks]
+test-discrete = { cmd = "pytest tests/test_discrete.py", depends-on = ["build-sampler"] }
+gallery-timing = { cmd = "python bench/gallery/timing.py", depends-on = ["build-sampler"] }
 gallery-fetch = "python bench/gallery/harness.py --fetch"
 gallery-pilot = { cmd = "python bench/gallery/harness.py --pilot", depends-on = ["build", "build-sampler"] }
 gallery-table = "python bench/gallery/harness.py --table-only"

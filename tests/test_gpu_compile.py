@@ -170,6 +170,22 @@ def test_many_chain_path_builds_for_nvidia(nvidia, which, dtype):
     _assert_nvidia_library(so)
 
 
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_batched_chain_path_builds_for_nvidia(nvidia, dtype):
+    import pymc as pm
+
+    from pytensor_mojo import gpu_chains as gc
+    with pm.Model() as model:
+        y = pm.Data("y", np.arange(8.0))
+        g = pm.Data("group", np.arange(8) % 2)
+        beta = pm.Normal("beta", np.float64(0), np.float64(1), shape=2)
+        pm.Normal("obs", beta[g], np.float64(1), observed=y)
+    fg, dim, data = gc._chain_graph(model, {"y": np.arange(16.0).reshape(2, 8),
+                                            "group": np.arange(16).reshape(2, 8) % 2})
+    so, _ = gc.build_chain_library(fg, f"tnvc_batch_{dtype}", dim, dtype, data=data)
+    _assert_nvidia_library(so, kernels=2)
+
+
 @pytest.mark.parametrize("path", ["gpucodegen", "gpu_chains"])
 def test_float64_cos_builds_for_nvidia_through_device_math(nvidia, path):
     """cos in a data loop goes through gpu_math's own g_cos, which NVIDIA compiles in float64."""

@@ -183,6 +183,21 @@ def logistic_groups(n, seed=0, K=3, G=40):
     return m
 
 
+def centered_groups(n, seed=13, G=40):
+    """Center by a global mean so the sorted lookup and unsorted likelihood
+    must run in separate loops even when PyTensor fuses the Gamma GLM."""
+    import pymc as pm
+    r = np.random.default_rng(seed)
+    idx = r.integers(0, G, size=n)
+    x = r.normal(size=n)
+    with pm.Model() as m:
+        a = pm.Normal("a", f64(0), f64(1), shape=G)
+        b = pm.Normal("b", f64(0), f64(1))
+        rate = pm.math.exp(a[idx] + b * x)
+        pm.Normal("y", rate - rate.mean(), f64(1), observed=r.normal(size=n))
+    return m
+
+
 def row_effects_groups(n, seed=0, G=40):
     """One random effect per row on top of a group intercept: per-row parameters in sorted rows."""
     import pymc as pm
@@ -285,6 +300,7 @@ MODELS = {
     "eight_schools": eight_schools,
     "logistic": logistic,
     "gamma_glm": gamma_glm,
+    "centered_groups": centered_groups,
     "gamma_glm_groups": lambda n, seed=0: gamma_glm(n, seed, G=40),
     "beta_binomial": beta_binomial,
     "row_effects": row_effects,

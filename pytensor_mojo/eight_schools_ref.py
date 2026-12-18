@@ -14,8 +14,8 @@ def build_model(float64_params=True):
     """Eight schools, non-centered.
 
     float64_params=True passes the scale constants as np.float64. With plain
-    Python literals (5.0) PyTensor autocasts them to float32/int8, so log(5)
-    is evaluated in float32 and logp is off by ~3e-8 (see README FINDINGS).
+    Python literals (5.0), PyMC 6.4 with PyTensor 3.3 computes log(5) in
+    float32. PyMC 6.5 with PyTensor 3.4 preserves float64.
     """
     c = np.float64 if float64_params else (lambda v: v)
     with pm.Model() as model:

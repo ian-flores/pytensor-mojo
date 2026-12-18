@@ -6,6 +6,16 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Added
 
+- Experimental CPU sampling for models with continuous and finite discrete variables
+  via `sample(model, discrete="gibbs")`. The guide also covers summing out labels
+  with pymc-extras and recovering them from posterior draws (#107).
+- `gpu_chains.sample_chains(..., datasets=...)` fits equal-shaped datasets together
+  with separate warmup estimates for each dataset (#105).
+- Single-thread wall times for 4,000 draws (#106), repeatable gallery and large-model
+  timing, resumable comparisons with Stan and NumPyro, and a SIMD width and unroll
+  sweep with disassembly. See `docs/reproduce.md` for the commands and the distinction
+  between pilot results and idle-machine comparisons.
+
 - One-command install: `pip install pytensor-mojo`. The package now depends on
   `mojo-compiler` from PyPI (Mojo 1.2 has wheels there), so pixi, conda and the Modular
   channel are no longer needed, and `./build_wheels.sh` (`pixi run wheels`) builds wheels
@@ -391,13 +401,12 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
 
 ### Changed
 
-- `Hyp2F1` is more accurate where Cephes and SciPy lose digits (#84). For z < -1 it
-  evaluates 15.3.7 and both Pfaff forms with an error estimate for each and keeps the best;
-  for c < 0 it tries the series and Pfaff forms before the recurrence on c. Worst relative
-  error, 20k-point sets on macOS arm64: z in (-50, -1) from 5.4e-11 to 5.4e-12; negative
-  non-integer c from 1.7e-10 to 9.5e-14; wide parameters with negative c 6.4e-11 (SciPy 1.4e-4).
-  Where b - a is an integer it returned NaN and is now within 1.5e-11. These cases take about
-  1.3 times as long. Not fixed: a, b in (-12, 12) near z = 1, up to 5.7e-3, as in SciPy.
+- Compensated series improve real `Hyp2F1` values (#84). In the wide positive-c
+  sample the maximum relative error fell from 5.7e-3 to 1.08e-14. The parameter
+  gradient still follows PyTensor. `docs/accuracy.md` maps the separate gradient
+  cancellation problem (#94).
+- Generated code reads integer intermediates using the materialized buffer type.
+  The release regression tests cover PyMC 6.5 and PyTensor 3.4 graph changes.
 - N-d Elemwise loops (media mix models): an axis shorter than the SIMD width is processed 4
   and 2 lanes at a time, not one element at a time; an Elemwise whose only use is a Sum
   over any of its axes is summed in the loop and never stored (before: last axis only); sums

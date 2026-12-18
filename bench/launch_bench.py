@@ -3,6 +3,7 @@
 USAGE
   python bench/launch_bench.py end-to-end [--reps 3] [--models a,b] [--impls mojo,nutpie,pymc]
   python bench/launch_bench.py large      [--models geo_mmm,poisson_glm] [--impls mojo,nutpie]
+  python bench/launch_bench.py single-thread [--reps 5] [--size small]
   python bench/launch_bench.py tables
   python bench/launch_bench.py worker --impl mojo --model poisson_glm --size small
 
@@ -15,8 +16,12 @@ large
     Models people wait for: a region-level media mix model and regressions with a million
     rows. 4 chains, 1000 warmup + 10,000 draws, compile time included, with effective sample
     size, R-hat and Monte Carlo error, and a check that the samplers agree on the posterior.
+single-thread
+    One chain, 1000 warmup + 4000 draws. Time from the compiled model to an ArviZ
+    DataTree on both sides. Measure cold compilation separately. Each worker starts
+    with BLAS and OpenMP limited to one thread.
 tables
-    Print both tables from the recorded results (bench/launch/*.jsonl).
+    Print tables from the recorded results (bench/launch/*.jsonl).
 
 Runs are sequential: nothing here runs two fits at once.
 """
@@ -54,6 +59,29 @@ def _fit(impl, model, tune, draws, chains, seed):
     raise ValueError(f"unknown impl {impl!r}")
 
 
+def _single_fit(impl, model, seed):
+    """Use the same wall-clock boundaries for both backends, including trace conversion."""
+    from nuts_bench.runners import compile_nutpie, run_mojo, run_nutpie
+    from pytensor_mojo.ndlinker import compile_model_capi
+    from pytensor_mojo.sample import raw_to_datatree
+
+    kw = {"tune": 1000, "draws": 4000, "chains": 1, "cores": 1, "seed": seed}
+    if impl == "mojo":
+        start = time.perf_counter()
+        lib, data, _, _ = compile_model_capi(model, "single")
+        compile_s = time.perf_counter() - start
+        start = time.perf_counter()
+        raw = run_mojo(lib, "single", data=data, **kw)
+        idata = raw_to_datatree(model, raw, tuning_steps=kw["tune"])
+        wall_s = time.perf_counter() - start
+    elif impl == "nutpie":
+        cm, compile_s = compile_nutpie(model)
+        idata, wall_s = run_nutpie(cm, **kw)
+    else:
+        raise ValueError("single-thread supports mojo and nutpie")
+    return idata, compile_s, wall_s
+
+
 def _summary(idata, model):
     """Per scalar of every free variable: name, mean, sd, mcse, bulk ESS, R-hat."""
     from nuts_bench.runners import summarize
@@ -76,8 +104,15 @@ def worker(a):
     model = launch_models.build(a.model, a.size)
     build_model_s = time.perf_counter() - t
     t = time.perf_counter()
-    idata, sample_s = _fit(a.impl, model, a.tune, a.draws, a.chains, a.seed)
-    fit_s = time.perf_counter() - t
+    if a.single:
+        if (a.chains, a.tune, a.draws) != (1, 1000, 4000):
+            raise ValueError("single-thread needs 1 chain, 1000 tune and 4000 draws")
+        idata, compile_s, sample_s = _single_fit(a.impl, model, a.seed)
+        fit_s = compile_s + sample_s
+    else:
+        idata, sample_s = _fit(a.impl, model, a.tune, a.draws, a.chains, a.seed)
+        fit_s = time.perf_counter() - t
+        compile_s = None if sample_s is None else fit_s - sample_s
     names, s = _summary(idata, model)
     if a.summary:
         np.savez(a.summary, names=np.array(names), **s)
@@ -85,8 +120,8 @@ def worker(a):
     rec = dict(impl=a.impl, model=a.model, size=a.size, tune=a.tune, draws=a.draws, chains=a.chains, seed=a.seed,
                dim=int(sum(np.size(v) for v in model.initial_point().values())),
                import_s=import_s, build_model_s=build_model_s, fit_s=fit_s, sample_s=sample_s,
-               compile_s=None if sample_s is None else fit_s - sample_s,
-               min_ess=float(s["ess_bulk"].min()), max_rhat=float(s["rhat"].max()),
+               compile_s=compile_s,
+               min_ess=float(s["ess_bulk"].min()), max_rhat=float(s["rhat"].max()) if a.chains > 1 else None,
                max_mcse_sd=float((s["mcse"] / s["sd"]).max()),
                divergences=int(np.asarray(stats["diverging"].values).sum()) if "diverging" in stats else None)
     print(json.dumps(rec))
@@ -106,18 +141,26 @@ def cache_env(cache_dir, base=None):
 
 
 def run_worker(impl, model, size, *, tune=1000, draws=1000, chains=4, seed=1, cache_dir=None, summary_path=None,
-               timeout=None):
+               timeout=None, single=False, blas_threads=None):
     """Fit in a new Python process; returns the worker's record plus ``process_s``, the wall
     time of the whole process (interpreter start, imports, building the model, the fit and
     the summary statistics)."""
     cmd = [sys.executable, str(pathlib.Path(__file__).resolve()), "worker", "--impl", impl, "--model", model,
            "--size", size, "--tune", str(tune), "--draws", str(draws), "--chains", str(chains), "--seed", str(seed)]
+    if single:
+        cmd.append("--single")
+        blas_threads = 1
     if summary_path is not None:
         cmd += ["--summary", str(summary_path)]
     env = None
     if cache_dir is not None:
         pathlib.Path(cache_dir).mkdir(parents=True, exist_ok=True)
         env = cache_env(cache_dir)
+    if blas_threads is not None:
+        from baselines.run import blas_env
+        env = blas_env(os.environ if env is None else env, str(blas_threads))
+        env["NUMBA_NUM_THREADS"] = str(blas_threads)
+        env["RAYON_NUM_THREADS"] = str(blas_threads)
     t = time.perf_counter()
     r = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=ROOT, timeout=timeout)
     process_s = time.perf_counter() - t
@@ -125,6 +168,8 @@ def run_worker(impl, model, size, *, tune=1000, draws=1000, chains=4, seed=1, ca
         raise RuntimeError(f"{impl} {model}:{size} failed\n{r.stderr[-3000:]}")
     rec = json.loads(r.stdout.strip().splitlines()[-1])
     rec["process_s"] = process_s
+    if blas_threads is not None:
+        rec["blas_threads"] = blas_threads
     return rec
 
 
@@ -165,20 +210,49 @@ def end_to_end(a):
     print(end_to_end_table(load(out)))
 
 
+def _checkpoints(out, chains, tune, draws, size, reps):
+    """Resume a file by sampler and seed without double counting earlier fits."""
+    sys.path.insert(0, str(ROOT))
+    from nuts_bench.runners import cpu_name
+    if reps <= 0:
+        raise ValueError("--reps must be positive")
+    if not out.exists():
+        return set()
+    cpu = cpu_name()
+    seen = set()
+    for r in load(out):
+        key = (r["model"], r["impl"], r["seed"])
+        settings = (r["chains"], r["tune"], r["draws"], r["size"], r.get("blas_threads"), r.get("cpu"))
+        if settings != (chains, tune, draws, size, 1, cpu):
+            raise ValueError(f"incompatible records in {out}, use a new --out")
+        if key in seen:
+            raise ValueError(f"duplicate {key} in {out}")
+        seen.add(key)
+    return seen
+
+
 def large(a):
-    out = pathlib.Path(a.out or OUT / "large.jsonl")
-    sums = out.parent / "summaries"
+    if a.chains < 2:
+        raise ValueError("large requires at least two chains to report R-hat")
+    sys.path.insert(0, str(ROOT))
+    from nuts_bench.runners import cpu_name
+    out = pathlib.Path(a.out or OUT / "large_blas1.jsonl")
+    done = _checkpoints(out, a.chains, a.tune, a.draws, a.size, a.reps)
+    sums = out.parent / (out.stem + "_summaries")
     sums.mkdir(parents=True, exist_ok=True)
     for model in a.models.split(","):
-        for impl in a.impls.split(","):
-            with tempfile.TemporaryDirectory() as d:
-                sp = sums / f"{model}_{a.size}_{impl}.npz"
-                rec = run_worker(impl, model, a.size, tune=a.tune, draws=a.draws, chains=a.chains, seed=a.seed,
-                                 cache_dir=d, summary_path=sp)
-            rec.update(cache="cold", **_machine())
-            _append(out, rec)
-            print(f"{model} {impl}: fit {rec['fit_s']:.1f}s, min ESS {rec['min_ess']:.0f}, "
-                  f"max R-hat {rec['max_rhat']:.4f}, divergences {rec['divergences']}", flush=True)
+        for rep in range(a.reps):
+            for impl in a.impls.split(","):
+                if (model, impl, a.seed + rep) in done:
+                    continue
+                with tempfile.TemporaryDirectory() as d:
+                    sp = sums / f"{model}_{a.size}_{impl}_{a.seed + rep}.npz"
+                    rec = run_worker(impl, model, a.size, tune=a.tune, draws=a.draws, chains=a.chains,
+                                     seed=a.seed + rep, cache_dir=d, summary_path=sp, blas_threads=1)
+                rec.update(cache="cold", rep=rep, cpu=cpu_name(), **_machine())
+                _append(out, rec)
+                print(f"{model} {impl} rep {rep}: fit {rec['fit_s']:.1f}s, min ESS {rec['min_ess']:.0f}, "
+                      f"max R-hat {rec['max_rhat']:.4f}, divergences {rec['divergences']}", flush=True)
     recs = load(out)
     print(large_table(recs, gaps=gaps(recs, sums)))
 
@@ -187,10 +261,69 @@ def gaps(recs, sums):
     """model -> posterior_gap(pytensor-mojo, nutpie), where both summaries were saved."""
     res = {}
     for model, size in _groups(recs):
-        p = [sums / f"{model}_{size}_{impl}.npz" for impl in ("mojo", "nutpie")]
-        if all(q.exists() for q in p):
-            res[model] = posterior_gap(np.load(p[0]), np.load(p[1]))
+        rows = [r for r in recs if (r["model"], r["size"]) == (model, size)]
+        seeds = [{r["seed"] for r in rows if r["impl"] == impl and "rep" in r}
+                 for impl in ("mojo", "nutpie")]
+        suffixes = [f"_{seed}" for seed in seeds[0] & seeds[1]]
+        if all(any(r["impl"] == impl and "rep" not in r for r in rows) for impl in ("mojo", "nutpie")):
+            suffixes.append("")
+        for suffix in suffixes:
+            paths = [sums / f"{model}_{size}_{impl}{suffix}.npz" for impl in ("mojo", "nutpie")]
+            if all(q.exists() for q in paths):
+                with np.load(paths[0]) as left, np.load(paths[1]) as right:
+                    res[model] = max(res.get(model, 0), posterior_gap(left, right))
     return res
+
+
+def single_thread(a):
+    sys.path.insert(0, str(ROOT))
+    from nuts_bench.runners import cpu_name
+    out = pathlib.Path(a.out or OUT / f"single_{a.size}.jsonl")
+    done = _checkpoints(out, 1, 1000, 4000, a.size, a.reps)
+    if a.models is None:
+        a.models = "geo_mmm,poisson_glm,hier_regression" + ("" if a.size == "large" else ",eight_schools")
+    if a.size == "large" and "eight_schools" in a.models.split(","):
+        raise ValueError("eight_schools has no large size. Set --models geo_mmm,poisson_glm,hier_regression")
+    for model in a.models.split(","):
+        for rep in range(a.reps):
+            for impl in ("mojo", "nutpie"):
+                if (model, impl, a.seed + rep) in done:
+                    continue
+                with tempfile.TemporaryDirectory() as d:
+                    rec = run_worker(impl, model, a.size, tune=1000, draws=4000, chains=1,
+                                     seed=a.seed + rep, cache_dir=d, single=True)
+                rec.update(cache="cold", rep=rep, cpu=cpu_name(), **_machine())
+                _append(out, rec)
+                print(f"{model} {impl} rep {rep}: compile {rec['compile_s']:.2f}s, "
+                      f"wall {rec['sample_s']:.3f}s, load {rec['load_1min']}", flush=True)
+    print(single_table(load(out)))
+
+
+def single_table(recs):
+    if not recs:
+        return ""
+    if len({(r["cpu"], r["system"]) for r in recs}) != 1:
+        raise ValueError("use a separate file per machine")
+    for r in recs:
+        if (r["chains"], r["tune"], r["draws"], r["blas_threads"]) != (1, 1000, 4000, 1):
+            raise ValueError("incompatible single-thread record")
+    lines = ["| Model | Sampler | Runs | Cold compile (s) | Min. bulk ESS/s | 4,000 draws (s) | Divergences |",
+             "|---|---|---:|---:|---:|---:|---:|"]
+    for model, size in _groups(recs):
+        for impl in ("mojo", "nutpie"):
+            rows = [r for r in recs if (r["model"], r["size"], r["impl"]) == (model, size, impl)]
+            if not rows:
+                continue
+            sec = [r["sample_s"] for r in rows]
+            rate = np.median([r["min_ess"] / r["sample_s"] for r in rows])
+            comp = np.median([r["compile_s"] for r in rows])
+            div = sum(r["divergences"] for r in rows)
+            lines.append(f"| {label(model, size)} | {IMPLS[impl]} | {len(rows)} | {comp:.3f} | {_rate(rate)} | "
+                         f"{np.median(sec):.3f} ({min(sec):.3f}–{max(sec):.3f}) | {div} |")
+    load = [r["load_1min"] for r in recs]
+    lines += ["", (f"{recs[0]['cpu']} ({recs[0]['system']}). One-minute load average ranged "
+                   f"from {min(load):.1f} to {max(load):.1f}.")]
+    return "\n".join(lines)
 
 
 def load(path):
@@ -258,24 +391,34 @@ def _rate(x):
 
 def large_table(recs, gaps=None):
     """Total time (compile included) and sampling quality for the large models."""
-    out = ["| Model | Sampler | Total time | Min. ESS | ESS per second | Max. R-hat | Max. MCSE/SD | Divergences | "
-           "vs nutpie |", "|---|---|---|---|---|---|---|---|---|"]
+    out = [("| Model | Sampler | Total time | Min. ESS | ESS per second | Max. R-hat | Max. MCSE/SD | Divergences | "
+           "Runs | Time range | vs nutpie |"), "|---|---|---|---|---|---|---|---|---|---|---|"]
     for model, size in _groups(recs):
         runs = {}
         for r in recs:
             if (r["model"], r["size"]) == (model, size):
                 runs.setdefault(r["impl"], []).append(r)
-        # a fit run more than once: median time, diagnostics of the latest run
-        by = {impl: dict(rs[-1], fit_s=float(np.median([r["fit_s"] for r in rs]))) for impl, rs in runs.items()}
+        settings = {(r["chains"], r["tune"], r["draws"], r.get("blas_threads"),
+                     r.get("machine"), r.get("system")) for rows in runs.values() for r in rows}
+        if len(settings) != 1:
+            raise ValueError(f"incompatible machine or fit settings for {model}")
+        by = {impl: float(np.median([r["fit_s"] for r in rows])) for impl, rows in runs.items()}
         first = True
         for impl in IMPLS:
             if impl not in by:
                 continue
-            r = by[impl]
-            vs = "" if impl == "nutpie" or "nutpie" not in by else _versus(by["nutpie"]["fit_s"], r["fit_s"])
-            out.append(f"| {label(model, size) if first else ''} | {IMPLS[impl]} | {duration(r['fit_s'])} | "
-                       f"{r['min_ess']:,.0f} | {_rate(r['min_ess'] / r['fit_s'])} | {r['max_rhat']:.3f} | "
-                       f"{r['max_mcse_sd']:.3f} | {r['divergences']} | {vs} |".replace("|  |", "| |"))
+            rows = runs[impl]
+            times = [r["fit_s"] for r in rows]
+            span = f"{duration(min(times))}–{duration(max(times))}" if len(times) > 1 else "—"
+            ess = min(r["min_ess"] for r in rows)
+            rate = np.median([r["min_ess"] / r["fit_s"] for r in rows])
+            rhat = max(r["max_rhat"] for r in rows)
+            error = max(r["max_mcse_sd"] for r in rows)
+            div = max(r["divergences"] for r in rows)
+            vs = "" if impl == "nutpie" or "nutpie" not in by else _versus(by["nutpie"], by[impl])
+            out.append(f"| {label(model, size) if first else ''} | {IMPLS[impl]} | {duration(by[impl])} | "
+                       f"{ess:,.0f} | {_rate(rate)} | {rhat:.3f} | {error:.3f} | {div} | "
+                       f"{len(rows)} | {span} | {vs} |".replace("|  |", "| |"))
             first = False
     for model, size in _groups(recs):
         if model in (gaps or {}):
@@ -288,6 +431,12 @@ def tables(a):
     e, l = OUT / "end_to_end.jsonl", OUT / "large.jsonl"
     if e.exists():
         print(end_to_end_table(load(e)), "\n")
+    for path in sorted(OUT.glob("single_*.jsonl")):
+        print(single_table(load(path)), "\n")
+    fresh = OUT / "large_blas1.jsonl"
+    if fresh.exists():
+        rows = load(fresh)
+        print(large_table(rows, gaps=gaps(rows, OUT / "large_blas1_summaries")))
     if l.exists():
         recs = load(l)
         print(large_table(recs, gaps=gaps(recs, OUT / "summaries")))
@@ -313,7 +462,15 @@ def main():
     p = sub.add_parser("large")
     common(p, 10_000, "geo_mmm,poisson_glm,hier_regression", "mojo,nutpie", "large")
     p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--reps", type=int, default=5)
     p.set_defaults(fn=large)
+    p = sub.add_parser("single-thread")
+    p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--reps", type=int, default=5)
+    p.add_argument("--out")
+    p.add_argument("--size", choices=["tiny", "small", "large"], default="small")
+    p.add_argument("--models", default=None)
+    p.set_defaults(fn=single_thread)
     p = sub.add_parser("tables")
     p.set_defaults(fn=tables)
     p = sub.add_parser("worker")
@@ -324,6 +481,7 @@ def main():
     p.add_argument("--chains", type=int, default=4)
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--summary", default=None)
+    p.add_argument("--single", action="store_true")
     p.set_defaults(fn=worker)
     a = ap.parse_args()
     a.fn(a)

@@ -1,0 +1,201 @@
+# Reproducing the benchmarks
+
+Run these commands from the repository root in Bash with Pixi, a C/C++ toolchain
+and Rust installed. Use the same source revision and patch on each host. Leave
+each host idle apart from the experiment, keep it on AC power, and run one
+section at a time. Save the output directory with the raw records. Use a fresh
+directory for a new experiment and reuse it only to resume the same experiment.
+
+| Machine | Experiments |
+|---|---|
+| Apple M1 Pro | All CPU protocols, gallery including PMF, GPU datasets in float32 |
+| Linux x86-64 with AVX-512 | All CPU protocols and gallery |
+| Linux x86-64 with AVX2 only | SIMD sweep |
+| Linux ARM64 with Neoverse V2 | SIMD sweep and disassembly, five-model comparison, gallery and posteriordb |
+| NVIDIA L4 on Linux | GPU datasets in float32 and float64 |
+
+Linux needs glibc 2.34 or newer. For NVIDIA use a compatible driver as described
+in the [GPU guide](gpu.md#which-gpus-work). These commands run on the current host.
+They do not provision machines.
+
+```bash
+set -euo pipefail
+OUT="$PWD/.cache/measurements/$(uname -s)-$(uname -m)-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$OUT"
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+pixi install --locked
+pixi run --locked build
+pixi run --locked build-sampler
+if [ -e .git ]; then
+  git rev-parse HEAD > "$OUT/revision.txt"
+  git status --short >> "$OUT/revision.txt"
+else
+  echo "Source archive" > "$OUT/revision.txt"
+fi
+pixi run --locked python -c 'import hashlib, pathlib
+for name in ("pixi.lock", "pytensor_mojo/ndcodegen.py", "sampler/src/lib.rs"):
+    print(name, hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest())' >> "$OUT/revision.txt"
+pixi run --locked mojo --version >> "$OUT/revision.txt"
+if command -v lscpu >/dev/null; then lscpu > "$OUT/cpu.txt"; fi
+echo "$OUT"
+```
+
+## CPU width and unrolling
+
+Use GNU binutils on Linux or the Xcode command-line tools on macOS. Seven
+configurations per model include the existing 8-lane loop as a control. Unroll
+1 means one explicit vector operation per loop iteration. The compiler may
+unroll further. Each candidate must agree with the control on logp and gradient
+at two points before timing. Rust times the evaluations in shuffled rounds.
+
+```bash
+pixi run --locked python bench/simd_sweep.py \
+  --models hlr poisson studentt --widths 4 8 16 --unroll 2 4 \
+  --reps 7 --evals 20000 --out "$OUT/simd.json" --asm-dir "$OUT/asm" \
+  | tee "$OUT/simd.md"
+```
+
+For [#85](https://github.com/ian-flores/pytensor-mojo/issues/85), confirm
+`avx2` without `avx512f` on one CPU and `avx512f` on the other. Compare
+medians and ranges by model before changing defaults. For
+[#65](https://github.com/ian-flores/pytensor-mojo/issues/65), compare
+`asm/sweep_poisson_8_1.asm` with the other widths and the Mac control.
+Look in the hot loop for vector instructions (NEON v registers or SVE z
+registers), stack spills and scalar math calls. Check that a suspect instruction
+sequence changes with a measured speed difference. A slow aggregate timing
+alone cannot establish the cause.
+
+## Five or eight models
+
+The five-model run includes PyMC on all three CPU platforms. The eight-model
+comparison adds the large models, nutpie with JAX, NumPyro and Stan on the M1 Pro
+and on Linux x86-64. The Stan check compares log densities up to an additive
+constant at ten points per model. Keep the two protocols in separate files.
+
+```bash
+pixi install --locked -e baselines
+FIVE=hier_regression,poisson_glm,robust_studentt,beta_binomial,eight_schools
+EIGHT="$FIVE,poisson_glm_large,hier_regression_large,geo_mmm_large"
+baseline() { pixi run --locked -e baselines python bench/baselines/run.py "$@"; }
+baseline run --resume --model "$FIVE" --sampler mojo,nutpie,pymc \
+  --chains 4 --tune 1000 --draws 1000 --reps 5 --blas-threads 1 --out "$OUT/five.jsonl"
+baseline tables --out "$OUT/five.jsonl" > "$OUT/five.md"
+```
+
+```bash
+pixi run --locked -e baselines python bench/baselines/check_stan.py \
+  --models "$EIGHT" --points 10 --json "$OUT/stan-check.json"
+baseline run --resume --model "$EIGHT" --sampler mojo,nutpie,nutpie-jax,pymc,numpyro,stan \
+  --chains 4 --tune 1000 --draws 10000 --reps 5 --blas-threads 1 --out "$OUT/eight.jsonl"
+baseline tables --out "$OUT/eight.jsonl" > "$OUT/eight.md"
+```
+
+Expect 75 and 240 records respectively. A failed fit is reported and can be
+retried with the same command. Check posterior agreement, R-hat, divergences,
+effective sample size and process cleanup before interpreting times. XLA
+compilation counts toward NumPyro sampling time. Use total time for a cold fit
+including imports. See [the six-sampler pilot](benchmarks-full.md#six-samplers-on-eight-schools).
+
+## Single-thread and large fits
+
+The one-thread comparison starts with the media mix model and covers all four
+small builders. The large run compares full fits including compilation, with
+four chains per fit and one BLAS thread per chain. Keep the adjacent
+`large_summaries` directory for the paired posterior checks. Both commands
+skip completed sampler and seed pairs when repeated.
+
+```bash
+pixi run --locked python bench/launch_bench.py single-thread --reps 5 \
+  --out "$OUT/single.jsonl" | tee "$OUT/single.log"
+pixi run --locked python bench/launch_bench.py large --reps 5 \
+  --chains 4 --tune 1000 --draws 10000 --out "$OUT/large.jsonl" | tee "$OUT/large.log"
+```
+
+The final tables in these logs should have five runs per row. Expect 40 and
+30 records. To measure one-thread times on the three large builders as well,
+add `--size large` to the single-thread command and choose a new output path.
+
+## Gallery and posteriordb
+
+The gallery executes third-party notebooks from pinned checkouts. Use an
+isolated environment without private credentials. The gallery environment is
+locked for all three platforms. On Linux ARM64 the pinned `ripser` package
+is unavailable, so the topological posterior predictive checks notebook can
+fail at import. Keep exclusions visible.
+
+```bash
+pixi install --locked -e gallery
+pixi run --locked -e gallery gallery-fetch
+pixi run --locked -e gallery python bench/gallery/timing.py \
+  --out "$OUT/gallery.jsonl" --budget 7200 --reps 5
+pixi run --locked -e gallery python bench/gallery/timing.py \
+  --out "$OUT/gallery.jsonl" --table-only
+```
+
+Each tier-A call runs on PyMC, nutpie, pytensor-mojo and NumPyro with the
+notebook's draw settings and again with four chains, 1,000 tuning steps and
+1,000 draws. Repetition seeds start at 100. The notebook receives its first
+trace. Setup time is the time outside reported sampling, which can include
+conversion and a cache hit. Timed calls share one notebook process. The
+adjacent Markdown file lists incomplete comparisons and failed checks.
+The JSONL contains load averages and individual diagnostics.
+
+Rerunning skips completed notebook attempts including timeouts. To retry a
+slow notebook use a separate path and three repetitions at the original
+settings. Allow a separate overnight run for probabilistic matrix factorization.
+
+```bash
+pixi run --locked -e gallery python bench/gallery/timing.py \
+  --notebooks probabilistic_matrix_factorization --as-written-only \
+  --budget 43200 --reps 3 --out "$OUT/pmf.jsonl"
+pixi run --locked python bench/posteriordb/sweep.py --fetch
+pixi run --locked python bench/posteriordb/sweep.py --reps 5 --out "$OUT/posteriordb.json"
+```
+
+Review all 28 reference comparisons and load averages in the JSON. An explicit
+`--out` keeps the new coverage and ranking tables beside their records and
+preserves the previous published sweep.
+
+## Equal-sized GPU datasets
+
+Run float32 on the M1 Pro and L4. Repeat with float64 only on the L4.
+Each measurement compares a single batch of HMC chains to separate CPU NUTS
+fits. Check every dataset's posterior, warmup and divergences as well as the
+medians. Keep the driver and device details with the L4 records.
+
+```bash
+pixi run --locked python gpu/datasets_check.py --counts 1 8 32 128 \
+  --rows 32 --dtype float32 --reps 5 > "$OUT/datasets-f32.jsonl"
+# NVIDIA L4 only
+nvidia-smi > "$OUT/nvidia.txt"
+pixi run --locked python gpu/datasets_check.py --counts 1 8 32 128 \
+  --rows 32 --dtype float64 --reps 5 > "$OUT/datasets-f64.jsonl"
+```
+
+## Local checks under load
+
+The gallery pilot in `bench/gallery/timing_m1_pilot.jsonl` ran both calls of
+`GLM-robust` twice at each setting. All 32 fits passed the checks with zero
+divergences. The three-repeat posteriordb pilot in `bench/posteriordb/pilot_m1.json`
+matched the eight-schools reference posterior. These check the procedure only.
+To reproduce the small runs after fetching the pinned data, use separate paths.
+
+```bash
+pixi run --locked -e gallery python bench/gallery/timing.py --notebooks GLM-robust \
+  --offline --budget 900 --reps 2 --out "$OUT/gallery-pilot.jsonl"
+pixi run --locked python bench/posteriordb/sweep.py \
+  --models eight_schools-eight_schools_noncentered --reps 3 --out "$OUT/pilot.json"
+```
+
+## Reviewing results
+
+Check for throttling, competing workloads, missing records and mismatches
+before adding new measurements to the published tables. Preserve each
+machine's raw records under a separate name in `bench/`. Regenerate and
+check the site after updating the table inputs in `docs/gen/build_assets.py`.
+
+```bash
+pixi run --locked docs-assets
+pixi run --locked python docs/gen/build_assets.py --check
+pixi run --locked -e docs docs-build
+```

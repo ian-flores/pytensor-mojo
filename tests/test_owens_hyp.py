@@ -1,10 +1,7 @@
 """Owen's T and the Gauss hypergeometric function 2F1 (issue #21).
 
 * accuracy subsets of bench/owens_hyp_accuracy.py against the Decimal references in
-  bench/hiprec_ref.py. Both kernels are ports of SciPy's routines (Patefield-Tandy for T,
-  Cephes hyp2f1), so the limits are a little above SciPy's own maximum error on each set,
-  except for z < -1 and negative c, where #84 made 2F1 choose among formulas by their error
-  estimates: there the limits are tighter, also in units of the condition number of 2F1;
+  bench/hiprec_ref.py, including the compensated direct and Pfaff series for 2F1 (#84);
 * points where Cephes / SciPy lose digits (#84), and d 2F1 / dz for z < -1;
 * agreement with scipy.special on wide random arguments, including where SciPy returns inf
   (z > 1, poles in c) or NaN, and special values;
@@ -14,7 +11,9 @@
   term uses owens_t, and a censored Student-t whose CDF is written with hyp2f1 (checked
   against PyMC's own pm.Censored(StudentT), which uses betainc).
 """
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pymc as pm
 import pytensor
@@ -25,10 +24,11 @@ from pytensor.compile.mode import Mode
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
-import owens_hyp_accuracy as acc  # noqa: E402
-from pytensor_mojo.ndcodegen import missing_ops  # noqa: E402
-from pytensor_mojo.ndlinker import MOJO_ND, CapiModel, compile_model_capi  # noqa: E402
-from pymc.blocking import DictToArrayBijection, RaveledVars  # noqa: E402
+import owens_hyp_accuracy as acc
+from pymc.blocking import DictToArrayBijection, RaveledVars
+
+from pytensor_mojo.ndcodegen import missing_ops
+from pytensor_mojo.ndlinker import MOJO_ND, CapiModel, compile_model_capi
 
 PY = Mode(linker="py", optimizer="fast_compile")
 
@@ -36,37 +36,20 @@ PY = Mode(linker="py", optimizer="fast_compile")
 REL = {
     "owens_t": {"h in (-5, 5), a in (-1, 1)": 1e-12, "h in (-5, 5), |a|": 1e-13, "tails": 1e-12,
                 "small h": 1e-15},
-    # full-set maxima (bench/owens_hyp_accuracy.json, 7 Dec 2026, macOS arm64) in the comments
-    "hyp2f1": {"|z| < 0.5": 5e-13, "z in (0.5, 0.9)": 5e-11, "z in (0.9, 0.99), a, b": 5e-10,
-               "z in (0.9, 0.99), integer": 3e-12, "z in (-1, -0.5)": 3e-12,
-               "z in (-50, -1), a, b": 2e-11,               # 5.4e-12 (SciPy 6.4e-11)
-               "polynomials": 1e-12,
-               "negative non-integer c": 3e-13,             # 9.5e-14 (SciPy 1.7e-10)
-               # issue #84 sets
-               "z in (-50, -1), b - a": 5e-11,              # 1.5e-11 (SciPy inf: one NaN)
-               "z in (-1000, -50)": 2e-12,                  # 4.2e-13 (SciPy 4.5e-12)
-               "wide: a, b, c in (-12, 12), z in (-50": 3e-11,   # 8.5e-12 (SciPy 1.7e-9)
-               "wide: a, b in (-12, 12), c in (-12, 0)": 2e-10,  # 6.4e-11 (SciPy 1.4e-4)
-               # not fixed (#84): z near 1 with c - a - b near an integer and large |a|, |b|,
-               # where 15.3.6 cancels as SciPy's does
-               "wide: a, b in (-12, 12), c in (0, 12)": 2e-2},  # 5.7e-3 (SciPy 4.9e-3)
+    # z in (-50, -1) includes the wide parameters and near-integer differences (#84).
+    "hyp2f1": {"|z| < 0.5": 5e-13, "z in (0.5, 0.9)": 3e-13, "z in (0.9, 0.99), a, b": 3e-13,
+               "z in (0.9, 0.99), integer": 3e-13, "z in (-1, -0.5)": 3e-13,
+               "z in (-50, -1), a, b": 1e-13, "polynomials": 1e-12,
+               "negative non-integer c": 3e-13,
+               "z in (-50, -1), b - a": 1e-13, "z in (-1000, -50)": 2e-12,
+               "wide: a, b, c in (-12, 12), z in (-50": 1e-13,
+               "wide: a, b in (-12, 12), c in (-12, 0)": 3e-13,
+               "wide: a, b in (-12, 12), c in (0, 12)": 3e-13},
 }
 
-# For z < -1, 15.3.7 adds two terms that can nearly cancel, each scaled by a ratio of gamma
-# functions, so one or two ulp in gamma or pow become about 1e-12 in the result, and SciPy's
-# own worst error moves from platform to platform (#76: on these 225 points 2.1e-12 on macOS
-# arm64, 2.2e-12 on Linux arm64, 3.4e-13 on Linux x86-64). Since #84 ours takes 15.3.7 only
-# when its error estimate is small. Below this floor SciPy's error is not compared.
-SCIPY_FLOOR = {"z in (-50, -1)": 1e-11}
-
 # Largest error in units of cond * eps (cond: condition number of 2F1 at the point, see
-# bench/hiprec_ref.hyp2f1_cond) among the points above 1e-13, full-set values in the comments.
-# Cephes / SciPy reach 2e5 to 1e18 on the same sets.
-COND_EPS = {"z in (-50, -1), a, b": 3e3,                    # 823
-            "z in (-50, -1), b - a": 1.5e4,                 # 4.3e3
-            "z in (-1000, -50)": 300,                       # 28
-            "wide: a, b, c in (-12, 12), z in (-50": 5e3,   # 1.3e3
-            "wide: a, b in (-12, 12), c in (-12, 0)": 3e4}  # 1.0e4
+# bench/hiprec_ref.hyp2f1_cond) among the points above 1e-13.
+COND_EPS = {"z in (-1000, -50)": 300, "wide: a, b in (-12, 12)": 300}
 
 
 @pytest.mark.parametrize("name", list(REL))
@@ -75,30 +58,29 @@ def test_accuracy_subset(name):
     for r in rows:
         lim = next(v for k, v in REL[name].items() if r["set"].startswith(k))
         assert r["max_rel"] <= lim, r
-        # same algorithms as SciPy: never much worse than SciPy on the same points, beyond a
-        # floor below which the comparison is noise (see SCIPY_FLOOR)
-        floor = next((v for k, v in SCIPY_FLOOR.items() if r["set"].startswith(k)), 1e-13)
-        assert r["max_rel"] <= max(3 * r["scipy_max_rel"], floor), r
+        assert r["max_rel"] <= max(3 * r["scipy_max_rel"], 1e-13), r
         lim = next((v for k, v in COND_EPS.items() if r["set"].startswith(k)), None)
         if lim is not None:
             assert r["max_rel_per_cond_eps"] <= lim, r
 
 
-# (a, b, c, z, limit): points where Cephes / SciPy lose digits (#84), against the Decimal
-# reference. SciPy's error (= this kernel's before #84), ours after, and cond:
+# (a, b, c, z, limit). Include the old maxima, a near-zero and two cases
+# where SciPy reports inf at a regular point (c - b within 1e-15 of -1).
 _HYP_POINTS = [
     (4.092766636370227, 1.0942014454431581, 8.95765620860131, -2.115403799942854, 1e-14),
-    # 15.3.7 with b - a 1.4e-3 from an integer: SciPy 1.5e-8, ours 2.3e-16, cond 0.7
-    (-1.0581647371853165, -4.338146107650066, 8.950009664118227, -21.096515831687583, 1e-11),
-    # near a zero of 2F1 (cond 1.5e4, so cond * eps = 3.4e-12): SciPy 3.7e-10, ours 3.4e-12
-    (-4.7330938846870545, -6.7330938846870545, 9.905218166454125, -19.83896967235247, 1e-10),
-    # integer b - a: SciPy 6.5 (relative), Cephes port NaN, ours 2.1e-11, cond 170
-    (-4.5909446915596845, -4.590944693841459, 8.112429882463358, -12.37009352993278, 1e-10),
-    # b - a = -2.3e-9: SciPy 4.1e-6, ours 2.2e-11, cond 45
+    (-1.0581647371853165, -4.338146107650066, 8.950009664118227, -21.096515831687583, 1e-13),
+    (-4.7330938846870545, -6.7330938846870545, 9.905218166454125, -19.83896967235247, 1e-13),
+    (-4.5909446915596845, -4.590944693841459, 8.112429882463358, -12.37009352993278, 1e-13),
     (10.960290706955853, 11.398144322619764, -9.982222604360459, -0.004973808131697233, 1e-14),
-    # c < 0, Euler + recurrence in a: SciPy 2.6e-5, ours 2.1e-16, cond 0.06
-    (9.117454818095325, -6.336939671748178, -11.226972032128973, -0.7394768502809332, 1e-12),
-    # c < 0, z < 0: SciPy 5.7e-7, ours 2.9e-14, cond 8e3
+    (9.117454818095325, -6.336939671748178, -11.226972032128973, -0.7394768502809332, 1e-13),
+    (-11.225819202380038, 11.628720601553415, 4.457107341299782, 0.9867135050770353, 1e-13),
+    (-8.700884464470581, -9.260226523317726, -9.549209045287423, 0.7305516664468752, 1e-13),
+    (4.885576163186869, 4.198150712325753, 2.9905236926111227, -45.83917955316512, 1e-13),
+    (4.808924731218738, 8.346724457862624, 7.346724457862623, -10.42605248811671, 1e-13),
+    (2.699114420276736, 8.552175055095706, 7.552175055095707, -39.2093388334429, 1e-13),
+    # Slow convergence near 1 and d within 2e-9 of an integer.
+    (-1.829434117029363, 6.998738519560512, 7.169304403951492, 0.9992302374551283, 1e-13),
+    (-7.164330373296502, 2.611948247112252, -4.5523821261748445, 0.9988347874930034, 1e-13),
 ]
 
 
@@ -111,9 +93,22 @@ def test_hyp2f1_points_fixed_in_84():
     assert np.all(rel <= lim), rel
 
 
+def test_hyp2f1_near_integer_d():
+    """Near 1, the two terms in 15.3.6 can cancel for d = c - a - b close to an integer."""
+    import hiprec_ref as hp
+    points = [(a, b, a + b + d + offset, z)
+              for a, b, d in [(-11.25, 11.625, 4), (10.25, -9.75, -4), (-8.75, -9.5, 8)]
+              for offset in (0, -1e-10, 1e-10) for z in (0.95, 0.99)]
+    ref = np.array([float(hp.hyp2f1_D(*p)) for p in points])
+    a, b, c, z = np.array(points).T
+    f = _hyp()
+    np.testing.assert_allclose(f(a, b, c, z), ref, rtol=1e-13, atol=0)
+    np.testing.assert_allclose(f(b, a, c, z), ref, rtol=1e-13, atol=0)
+
+
 def test_hyp2f1_dz_below_minus_one():
     """d2F1/dz = (a b / c) 2F1(a + 1, b + 1; c + 1; z) at z in (-50, -1) against the Decimal
-    reference: before #84 up to 2.2e-12 on these points (4.9e-11 on others), now 6.5e-14."""
+    reference. Before #84 the error was up to 2.2e-12 on these points."""
     import hiprec_ref as hp
     A, B, C, Z = pt.dvectors("a", "b", "c", "z")
     g = np.random.default_rng(84)
@@ -167,8 +162,8 @@ def test_hyp2f1_special_values():
 
 
 def test_hyp2f1_matches_scipy_wide():
-    """Wide random parameters over the whole real line of z: same values (to the error the
-    shared algorithm amplifies) and the same inf / NaN pattern as SciPy."""
+    """Check the domain against SciPy and resolve discrepancies with the Decimal series."""
+    import hiprec_ref as hp
     rng = np.random.default_rng(8)
     n = 4001
     a, b = rng.uniform(-12, 12, (2, n))
@@ -183,19 +178,20 @@ def test_hyp2f1_matches_scipy_wide():
     with np.errstate(all="ignore"):
         got, ref = _hyp()(a, b, c, z), sp.hyp2f1(a, b, c, z)
     assert (np.isnan(got) == np.isnan(ref)).all()
+    # SciPy may report a pole from a transformed parameter c - b near -1.
+    # These inputs are ordinary real points with finite results. Check each
+    # against the independent reference and keep the domain test everywhere else.
+    for i in np.flatnonzero(np.isposinf(ref) & (z < -1) & (c > 0) & (np.abs(c - b + 1) < 1e-14)):
+        ref[i] = float(hp.hyp2f1_D(a[i], b[i], c[i], z[i]))
+        np.testing.assert_allclose(got[i], ref[i], rtol=1e-13, atol=0)
     assert (np.isposinf(got) == np.isposinf(ref)).all() and (np.isneginf(got) == np.isneginf(ref)).all()
     fin = np.isfinite(ref)
     rel = np.abs(got[fin] - ref[fin]) / np.maximum(np.abs(ref[fin]), 1e-300)
-    # cancellation in the transformations (15.3.6, 15.3.7, the recurrences) amplifies ulp-level
-    # differences of gamma / psi / pow between the two builds; most points agree closely. The
-    # share within 1e-11 was 0.9853 to 1.000 across platforms before #84 (6 Dec 2026, #76);
-    # since #84 changed z < -1 and negative c, it is 0.9703 on macOS arm64: the other 87 points
-    # are all ones where SciPy is the one that is off (up to 6.8e-8; ours at most 2.8e-13).
+    # The compensated series changes the last few bits even where both methods are accurate.
     assert np.median(rel) < 1e-15, np.median(rel)
     assert np.mean(rel < 1e-11) > 0.95, np.sort(rel)[-10:]
     # Where the two disagree, neither is the reference: compare both with the true value
     # (50-digit series, bench/hiprec_ref.py). We must not be the one that is far off.
-    import hiprec_ref as hp
     af, bf, cf, zf, gf, rf = (v[fin] for v in (a, b, c, z, got, ref))
     table = []
     for i in np.flatnonzero((rel > 1e-11) & (zf < 1)):
@@ -203,9 +199,7 @@ def test_hyp2f1_matches_scipy_wide():
         scale = max(abs(true), 1e-300)
         table.append((abs(gf[i] - true) / scale, abs(rf[i] - true) / scale,
                       (af[i], bf[i], cf[i], zf[i]), gf[i], rf[i], true))
-    # Before #84 ours was as far off as SciPy here (up to 6.8e-8 for both). Now at every point
-    # where the two differ ours is the closer one, at most 2.8e-13 from the true value (macOS
-    # arm64); the limit leaves room for platform differences in gamma and pow.
+    # Allow for platform differences in gamma and pow in the fallback formulas.
     bad = sorted((row for row in table if row[0] > max(3 * row[1], 1e-11)), key=lambda row: -row[0])
     report = "\n".join(f"ours {o:.2e} scipy {q:.2e} at a, b, c, z = {tuple(map(float, pt))}: "
                        f"ours {float(g)!r} scipy {float(r)!r} true {t!r}" for o, q, pt, g, r, t in bad)
@@ -258,6 +252,22 @@ def test_hyp2f1_gradients_vs_python_backend(kind):
     rtol = {"near 1": 1e-9, "negative z": 1e-8}.get(kind, 1e-11)
     for g, r in zip(got, ref):
         np.testing.assert_allclose(g, r, rtol=rtol, atol=1e-300)
+
+
+def test_hyp2f1_gradient_cancellation():
+    """Diagnose the ill-conditioned series in #94 without pinning an incorrect derivative."""
+    from hyp2f1_grad import absolute_sums, reference
+
+    point = (3.87, 3.11, -7.72, -0.878)
+    ref = reference(point)
+    np.testing.assert_allclose(ref, [-2.884415811364158, -3.492689040084792, 22.012163518646254], rtol=1e-14)
+    assert np.all(absolute_sums(point) / np.abs(ref) > 1e18)
+    # Negative c alone does not warrant a NaN guard. Both controls are accurate.
+    controls = [(0.7, 1.2, -0.5, -0.3), (1.5, 2.5, -3.3, 0.4)]
+    inputs = pt.dvectors("a", "b", "c", "z")
+    grads = pytensor.grad(pt.hyp2f1(*inputs).sum(), inputs[:3])
+    got = pytensor.function(inputs, grads, mode=MOJO_ND)(*np.array(controls).T)
+    np.testing.assert_allclose(np.array(got).T, [reference(p) for p in controls], rtol=1e-12)
 
 
 def test_missing_ops_none_for_owens_t_and_hyp2f1_gradients():
@@ -328,7 +338,7 @@ def _points(model, n=16, seed=42):
                                           ("p21_studentt_cens_hyp", lambda: censored_student_t(True))])
 def test_model_matches_pymc(name, builder):
     model = builder()
-    so, data, dim, _ = compile_model_capi(model, name)
+    so, data, _, _ = compile_model_capi(model, name)
     cm = CapiModel(so, name, data)
     lpf, dlf = model.compile_logp(), model.compile_dlogp()
     for x, p in _points(model):
@@ -346,9 +356,10 @@ def test_model_matches_pymc(name, builder):
 def test_hyp2f1_student_t_cdf_matches_pymc_censored():
     """The hyp2f1 form of the Student-t CDF gives PyMC's pm.Censored(StudentT) logp (betainc)."""
     mh, mp = censored_student_t(True), censored_student_t(False)
-    so, data, dim, _ = compile_model_capi(mh, "p21_studentt_cens_hyp")
+    so, data, _, _ = compile_model_capi(mh, "p21_studentt_cens_hyp")
     cm = CapiModel(so, "p21_studentt_cens_hyp", data)
     lpf = mp.compile_logp()
     for x, p in _points(mh):
         rc, lp, _ = cm(x)
+        assert rc == 0
         np.testing.assert_allclose(lp, lpf(p), rtol=1e-10)

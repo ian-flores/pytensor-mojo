@@ -19,6 +19,8 @@ use nuts_rs::{
 };
 use nuts_storable::HasDims;
 
+mod gibbs;
+pub use gibbs::run_gibbs;
 mod guard;
 pub use guard::{DEFAULT_GUARD_RATIO, GuardStats, GuardedMath, SharedGuardStats};
 use rand::{Rng, RngExt};
@@ -282,7 +284,7 @@ where
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Default)]
 pub struct ChainOut {
     /// Post-warmup draws, row-major (draws, dim), unconstrained space.
     pub draws: Vec<f64>,

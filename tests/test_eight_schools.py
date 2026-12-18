@@ -87,12 +87,15 @@ def test_grad_matches_finite_differences():
 
 
 def test_pymc_literal_params_float32_offset_documented():
-    """With Python-literal scale params PyMC logp has a constant float32 rounding offset."""
+    """The offset is determined by the precision PyMC gives literal scales."""
     m = build_model(float64_params=False)
     f = m.compile_logp()
     offs = np.array([f(point_to_dict(q)) - mojo_eval(q)[0] for q in POINTS])
     f32 = lambda v: float(np.log(np.float32(v))) - float(np.log(v))  # noqa: E731
     # mu: -log(5); tau: +log(2) - log(5); everything else is float64.
     expected = -f32(5.0) + f32(2.0) - f32(5.0)
-    np.testing.assert_allclose(offs, expected, rtol=0, atol=1e-11)
-    assert abs(expected) > 1e-8
+    # PyMC 6.5 with PyTensor 3.4 preserves float64 here. Inspect the graph so the
+    # test also checks mixed installations without relying on version comparisons.
+    scales = [m[name].owner.inputs[-1].dtype for name in ("mu", "tau")]
+    assert scales in (["float32"] * 2, ["float64"] * 2)
+    np.testing.assert_allclose(offs, expected if scales[0] == "float32" else 0, rtol=0, atol=1e-11)
