@@ -44,11 +44,11 @@ OPTIONS = {
 
 
 # poisson: sums only; row_effects: per-row uploads and a stored gradient copied back;
-# groups: scatter-adds (kept on the host reduction); gamma_glm_groups: an array stored on the
+# groups: scatter-adds (kept on the host reduction); centered_groups: arrays stored on the
 # device and never copied back
 @pytest.mark.parametrize("target", TARGETS, indirect=True)
 @pytest.mark.parametrize("opt", list(OPTIONS))
-@pytest.mark.parametrize("which", ["poisson", "row_effects", "groups", "gamma_glm_groups"])
+@pytest.mark.parametrize("which", ["poisson", "row_effects", "groups", "gamma_glm_groups", "centered_groups"])
 def test_copy_options_match_cpu_kernel(target, which, opt):
     import generated_check as gcheck
     from pytensor_mojo import gpucodegen as gc
@@ -59,9 +59,12 @@ def test_copy_options_match_cpu_kernel(target, which, opt):
     so, data, dim, info = gc.compile_model_gpu(model, name, dtype, target=target, **OPTIONS[opt])
     kerns = info["gpu_kernels"]
     if OPTIONS[opt]["device_reduce"]:
-        # loops with scatter-adds (the group lookup of groups and of gamma_glm_groups' first
-        # loop) keep the host reduction; the others reduce on the device
-        expect = {"groups": [False], "gamma_glm_groups": [False, True]}.get(which, [True] * len(kerns))
+        # Scatter-adds keep the host reduction. PyTensor 3.4 can fuse the
+        # second Gamma loop into the first. Centering requires all three loops.
+        expect = {"groups": [False], "centered_groups": [True, True, False]}.get(which, [True] * len(kerns))
+        if which == "gamma_glm_groups":
+            assert len(kerns) in (1, 2) and kerns[0]["lookups"] == 1
+            expect = [False] if len(kerns) == 1 else [False, True]
         assert [bool(k["device_reduce"]) for k in kerns] == expect, kerns
     else:
         assert not any(k["device_reduce"] for k in kerns)

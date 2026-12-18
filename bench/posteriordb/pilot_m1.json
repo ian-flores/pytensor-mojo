@@ -1,0 +1,91 @@
+{
+ "meta": {
+  "cpu": "Apple M1 Pro",
+  "platform": "darwin",
+  "data_revision": "91027f9cdd13b7e76283fec3f2898f59d4b83ec4",
+  "chains": 4,
+  "tune": 1000,
+  "draws": 1000,
+  "seed": 1,
+  "z_tol": 4.5,
+  "rhat_tol": 1.05,
+  "rtol": 1e-10,
+  "n_points": 20,
+  "reps": 3,
+  "timing": "sampler only, median of reps: mojo-nuts sample_seconds vs nutpie.sample(return_raw_trace=True) wall time",
+  "sampled": true
+ },
+ "results": [
+  {
+   "posterior": "eight_schools-eight_schools_noncentered",
+   "family": "hierarchical",
+   "notes": [
+    "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant)."
+   ],
+   "symbol": "pdb_eightschoolsnoncentered",
+   "dim": 10,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": true,
+   "build_s": 6.453824124997482,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 2.6398244258238026e-16,
+    "max_rel_err_grad": 1.1088672282907733e-14,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "kernel_us": {
+    "mojo": 0.0922084795,
+    "numba": 1.1458312498871237
+   },
+   "mojo": {
+    "sampler_s": 0.040320333,
+    "sampler_s_runs": [
+     0.040320333,
+     0.038800625,
+     0.061794833
+    ],
+    "wall_s": 0.4359424579888582,
+    "divergences": 1,
+    "n_params": 10,
+    "missing_params": [],
+    "max_z": 2.0617865996215183,
+    "worst_param": "theta[7]",
+    "max_rhat": 1.0023058351985803,
+    "min_ess_bulk": 2020.3940247325716,
+    "means_match": true,
+    "match": true
+   },
+   "nutpie": {
+    "sampler_s": 0.04694091691635549,
+    "sampler_s_runs": [
+     0.05712370900437236,
+     0.04694091691635549,
+     0.043630125001072884
+    ],
+    "wall_s": 0.1497188750654459,
+    "compile_s": 2.8070046668872237,
+    "divergences": 8,
+    "n_params": 10,
+    "missing_params": [],
+    "max_z": 2.0616107615515307,
+    "worst_param": "theta[3]",
+    "max_rhat": 1.0031420189537295,
+    "min_ess_bulk": 2128.25398771801,
+    "means_match": true,
+    "match": true
+   },
+   "speedup": 1.1641996338759277,
+   "sweep_s": 16.7761115829926,
+   "load_before": 72.5166015625,
+   "load_after": 69.19287109375
+  }
+ ]
+}

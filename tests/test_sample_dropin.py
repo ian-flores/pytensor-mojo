@@ -265,3 +265,15 @@ def test_pymc_has_no_nuts_sampler_hook():
     with _small_model("hk"):
         with pytest.raises(ValueError, match="Sampler mojo not found"):
             pm.sample(nuts_sampler="mojo", draws=10, tune=10, chains=1, progressbar=False)
+
+
+@needs_sampler
+def test_chains_none_uses_available_cores(monkeypatch):
+    """An unspecified core count needs the host CPU count to resolve chains=None."""
+    import os
+
+    monkeypatch.setattr(os, "cpu_count", lambda: 3)
+    with pm.Model() as model:
+        pm.Normal("x")
+    fit = sample(model, chains=None, draws=10, tune=50, random_seed=13, compute_convergence_checks=False)
+    assert fit.posterior["x"].shape == (3, 10)

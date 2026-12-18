@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -361,10 +362,13 @@ def summary(results):
     return s
 
 
-def write_tables(results):
-    GEN.mkdir(parents=True, exist_ok=True)
-    (GEN / "posteriordb_coverage.md").write_text(coverage_table(results))
-    (GEN / "posteriordb_ranking.md").write_text(ranking(results))
+def write_tables(results, out=OUT_JSON):
+    # A one-model pilot or a different machine must not replace the published sweep.
+    path = pathlib.Path(out).resolve()
+    prefix = GEN / "posteriordb" if path == OUT_JSON.resolve() else path.with_suffix("")
+    prefix.parent.mkdir(parents=True, exist_ok=True)
+    prefix.with_name(prefix.name + "_coverage.md").write_text(coverage_table(results))
+    prefix.with_name(prefix.name + "_ranking.md").write_text(ranking(results))
 
 
 def main():
@@ -382,6 +386,9 @@ def main():
     if a.fetch:
         fetch(ROOT / ".cache" / "posteriordb")
         return
+    if a.reps < 1:
+        ap.error("--reps must be positive")
+    pathlib.Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     if a.tables_only:
         doc = json.loads(pathlib.Path(a.out).read_text())
         results = doc["results"]
@@ -393,7 +400,7 @@ def main():
                 r["matches_reference"] = r["mojo"]["match"]
         doc["meta"]["rhat_tol"] = RHAT_TOL
         pathlib.Path(a.out).write_text(json.dumps(doc, indent=1))
-        write_tables(results)
+        write_tables(results, a.out)
         print(summary(results))
         return
     names = [n for n in (a.models.split(",") if a.models else M.MODELS)]
@@ -402,6 +409,7 @@ def main():
         raise SystemExit(f"posteriordb data not found for {missing}; run with --fetch first")
     results = []
     for n in names:
+        load = os.getloadavg()[0]
         t = time.perf_counter()
         try:
             r = run_one(n, do_sample=not a.no_sample, seed=a.seed, reps=a.reps)
@@ -410,6 +418,7 @@ def main():
             r = dict(posterior=n, family=M.MODELS[n].family, dim=0, missing_tensor=[], missing_scalar=[],
                      compiles=False, matches_pymc=False, error=f"{type(e).__name__}: {e}"[:400])
         r["sweep_s"] = time.perf_counter() - t
+        r.update(load_before=load, load_after=os.getloadavg()[0])
         results.append(r)
         print(f"{n}: {status_of(r)} {r.get('missing_tensor', [])} {r.get('missing_scalar', [])} "
               f"{r.get('compile_error', '')} speedup={r.get('speedup', '-')} ({r['sweep_s']:.1f}s)", flush=True)
@@ -418,14 +427,16 @@ def main():
         new = {r["posterior"]: r for r in results}
         doc["results"] = [new.pop(r["posterior"], r) for r in doc["results"]] + list(new.values())
         pathlib.Path(a.out).write_text(json.dumps(doc, indent=1))
-        write_tables(doc["results"])
+        write_tables(doc["results"], a.out)
         print(summary(doc["results"]))
         return
-    meta = dict(chains=4, tune=1000, draws=1000, seed=a.seed, z_tol=Z_TOL, rhat_tol=RHAT_TOL, rtol=RTOL, n_points=20,
+    from nuts_bench.runners import cpu_name
+    meta = dict(cpu=cpu_name(), platform=sys.platform, data_revision=PINNED_SHA,
+                chains=4, tune=1000, draws=1000, seed=a.seed, z_tol=Z_TOL, rhat_tol=RHAT_TOL, rtol=RTOL, n_points=20,
                 reps=a.reps, timing="sampler only, median of reps: mojo-nuts sample_seconds vs nutpie.sample(return_raw_trace=True) wall time",
                 sampled=not a.no_sample)
     pathlib.Path(a.out).write_text(json.dumps(dict(meta=meta, results=results), indent=1))
-    write_tables(results)
+    write_tables(results, a.out)
     print(summary(results))
 
 

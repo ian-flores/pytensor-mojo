@@ -84,10 +84,12 @@ def test_stored_arrays_stay_on_the_device_unless_the_host_reads_them(target):
     sys.path.insert(0, str(ROOT / "gpu"))
     import generated_check as gcheck
     dtype = "float32" if sys.platform == "darwin" and target == "gpu" else "float64"
-    k = gcheck.compile_both("gamma_glm_groups", 6000, dtype, target)["info"]["gpu_kernels"]
+    k = gcheck.compile_both("centered_groups", 6000, dtype, target)["info"]["gpu_kernels"]
     # the first loop sorts rows by group and stores; the second reads them in model order
     assert k[0]["lookups"] == 1 and k[0]["stores"] and not any(k[0]["readback"])
     assert list(k[1]["maps"]) == [0]
+    assert k[1]["stores"] and not any(k[1]["readback"])
+    assert list(k[2]["maps"]) == [1]
     k = gcheck.compile_both("row_effects_groups", 6000, dtype, target)["info"]["gpu_kernels"]
     # the gradient of the per-row effects is an output: it has to come back
     assert k[0]["uploads"] == 1 and k[0]["readback"] == [True]

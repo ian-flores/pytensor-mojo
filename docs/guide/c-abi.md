@@ -36,6 +36,26 @@ cm = CapiModel(so_path, "m", data)
 status, logp, grad = cm(x)
 ```
 
+## Mixed CPU models
+
+`pytensor_mojo.discrete.compile_mixed` adds a prefix of int64 slots to the ordinary data
+buffer. These hold a count `n`, then `n` initial values, `n` lower bounds and `n` support
+sizes. Use the returned layout's `set_start` to initialize the prefix. Each chain owns its
+own copy. The driver calls `int32_t m_gibbs_check(const double *data, size_t length)`
+with the length in double slots to verify the buffer layout and the support sizes before
+allocating the score buffer. The ordinary logp and gradient entry point reads the discrete values there and
+takes only the continuous coordinates in `x`. The extra entry point is
+
+```c
+int32_t m_gibbs(double *data, const double *x, size_t slot, double *scores);
+```
+
+For the zero-based discrete coordinate `slot`, provide room for its support size in
+`scores`. The function temporarily modifies that coordinate, restoring it before returning.
+It writes unnormalized conditional log probabilities, starting at the lower bound. The
+driver samples one of those values and stores it back into the prefix. See
+[Finite discrete latent variables](discrete.md).
+
 ## Libraries that evaluate on a GPU
 
 A model library may keep its data on a GPU. It then also exports:

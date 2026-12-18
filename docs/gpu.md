@@ -5,7 +5,7 @@ the GPU code from the PyMC model; neither needs hand-written kernels.
 
 | | Large data | Many chains |
 |---|---|---|
-| **Use it when** | one evaluation of the model is expensive: 100,000 rows or more | the model is small and you want thousands of chains |
+| **Use it when** | one evaluation of the model is expensive: 100,000 rows or more | the model is small and you want many chains or many datasets |
 | **Call** | `sample(model, device="gpu")` | `gpu_chains.sample_chains(model, chains=4096)` |
 | **What runs on the GPU** | the model's long loops over the data | the whole model and the sampler's transitions, one GPU thread per chain |
 | **Sampler** | NUTS (`mojo-nuts`), on the CPU | HMC with a fixed number of steps, on the GPU |
@@ -143,6 +143,75 @@ and gradient of five benchmark models and an LKJ model agree with the 64-bit CPU
 0.06 posterior sd (in 32-bit on Apple, 64-bit on NVIDIA). Out of scope: 64-bit on Apple, NUTS on the GPU, divergence diagnostics,
 models with sharp posteriors that need 64-bit, and the hand-written eight-schools
 prototypes, which the generator replaces.
+
+### Fitting many datasets together
+
+For a simulation study, put the inputs that vary across fits in `pm.Data`. Pass a dictionary
+of stacked arrays to `sample_chains`, keyed by their names. Here each dataset has 32 observations.
+
+```python
+import numpy as np
+import pymc as pm
+from pytensor_mojo import gpu_chains
+
+rng = np.random.default_rng(42)
+means = np.linspace(-2, 2, 64)
+ys = rng.normal(means[:, None], 1, size=(64, 32))
+with pm.Model() as model:
+    y = pm.Data("y", ys[0])
+    mu = pm.Normal("mu", np.float64(0), np.float64(2))
+    pm.Normal("response", mu, np.float64(1), observed=y)
+
+samples, info = gpu_chains.sample_chains(
+    model, datasets={"y": ys}, chains=64, tune=300, draws=200
+)
+samples.shape                         # (64 datasets, 64 chains, 200 draws, 1 parameter)
+posterior_means = samples[..., 0].mean(axis=(1, 2))
+info["step_size"], info["inv_mass"], info["n_divergent"]  # one entry per dataset
+```
+
+Each array needs the same leading dataset count and the exact trailing shape of its
+`pm.Data`. For different sizes, group the datasets by shape and make a separate call
+for each size. Padding would add observations to the likelihood. Omitted inputs keep
+their current values, and sampling leaves the original model unchanged. Direct integer
+group indices must be nonnegative and in range. Data-dependent shapes and computed
+dataset indices are unsupported.
+
+The model is compiled once. One kernel launch advances **all** datasets by one HMC
+transition. Each contiguous group of `chains` threads reads its own data, step size, leapfrog
+count and diagonal inverse mass. Each group adapts from its own acceptance rates and
+positions during warmup. Use at least two chains per group, preferably dozens or more
+for a useful variance estimate. All groups start around the model's initial point unless
+you pass `start` with shape `(datasets, dim)`. Draws are unconstrained. Batched fits do
+not support `return_inferencedata=True`. Check acceptance and divergences separately
+for each dataset. Timings in `info` cover the whole batch.
+
+For testing without a GPU, `target="cpu"` runs the same kernels sequentially. The tests
+compare each regression in a batch with an independent CPU NUTS fit. To time a batch
+against separate CPU fits, run `pixi run python gpu/datasets_check.py` after
+`pixi run build-sampler`. The script reports warmup plus sampling and the largest
+posterior discrepancies across datasets. Each sampler retains 4,096 draws per fit by
+default, with 32 short GPU HMC chains or four longer CPU NUTS chains.
+
+An M1 Pro pilot used normal means, 32 observations per dataset, 300 warmup transitions
+and three repetitions. These medians include warmup and sampling. They exclude model
+compilation, CPU process startup and output serialization.
+
+| Datasets | One GPU batch, float32 (s) | Separate CPU fits, float64 (s) |
+| ---: | ---: | ---: |
+| 1 | 1.020 | 0.021 |
+| 8 | 1.678 | 0.179 |
+| 32 | 1.391 | 0.709 |
+| 128 | 1.415 | 2.917 |
+
+The machine was busy, with one-minute load averages of 55 to 63 before timing.
+Treat this as a check on the experiment. A reliable crossover estimate needs idle
+hardware and a comparison of effective sample sizes. The worst mean difference
+across these fits was 0.088 CPU posterior standard deviations. Neither sampler reported
+divergences. The raw records are in `gpu/datasets_m1_pilot.jsonl`. To reproduce the
+settings, run the script with `--counts 1 8 32 --reps 3` and then
+`--counts 128 --reps 3`. Both precisions compile for an NVIDIA L4. Timing on
+the L4 remains open.
 
 ## Math functions on the GPU
 

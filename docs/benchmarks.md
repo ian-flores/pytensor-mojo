@@ -51,6 +51,13 @@ data does not pay: one evaluation on the GPU beats four CPU threads only from 12
 benchmark above sampling on the GPU takes 9.5 to 89 times as long as on the CPU. Tables:
 [GPUs](benchmarks-full.md#gpus).
 
+## Repeating the comparisons
+
+The [one-thread pilot](benchmarks-full.md#one-thread-4000-draws) measures wall time
+for 4,000 draws. The [six-sampler pilot](benchmarks-full.md#six-samplers-on-eight-schools)
+includes NumPyro and Stan. Both ran on a busy laptop. See the
+[reproduction instructions](reproduce.md) for the idle-machine protocols.
+
 ## Full results
 
 [Benchmarks: full results](benchmarks-full.md) has every table: the same models on Linux

@@ -91,6 +91,8 @@ That installs the package, the ready-built `mojo-nuts` sampler, the Mojo compile
 It needs Python 3.12 to 3.14 on macOS with Apple Silicon or on Linux (x86-64 or ARM64, glibc 2.34+),
 and a C compiler for Mojo to link with (`xcode-select --install` on macOS, `gcc` on Linux).
 No pixi, conda or Rust.
+On an Intel Mac, Windows or older Linux, run it in Docker: see
+[Supported platforms and Docker](https://ian-flores.github.io/pytensor-mojo/platforms/).
 
 To work on pytensor-mojo itself, use a checkout with [pixi](https://pixi.sh) and Rust:
 
@@ -126,8 +128,8 @@ PYTHONPATH=. pixi run python example.py  # repository checkout, not installed
 ```
 
 The first call compiles the model in about a second, and later calls are served from a
-cache. Pass parameters as `np.float64(...)` rather than Python floats, because PyTensor
-otherwise stores them as float32 constants (see [Upstream issues](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/upstream-issues.md)).
+cache. Pass parameters as `np.float64(...)` rather than Python floats, because PyMC 6.4 with
+PyTensor 3.3 can store literals as float32 constants (see [Upstream issues](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/upstream-issues.md)).
 
 ## Correctness
 
@@ -167,6 +169,10 @@ otherwise stores them as float32 constants (see [Upstream issues](https://github
   from `pm.sample`, the options, predictions, model comparison, saving results
 - [Will my model run?](https://ian-flores.github.io/pytensor-mojo/reference/supported/) and
   [troubleshooting](https://ian-flores.github.io/pytensor-mojo/guide/troubleshooting/)
+- [Finite discrete variables](docs/guide/discrete.md) with marginalization or
+  `sample(model, discrete="gibbs")` on the CPU
+- [Fitting several datasets together](docs/gpu.md#fitting-many-datasets-together)
+  with the experimental many-chain GPU sampler
 - [Sampling on a GPU](https://ian-flores.github.io/pytensor-mojo/gpu/): experimental, and
   which GPUs work
 - [Benchmarks](https://ian-flores.github.io/pytensor-mojo/benchmarks/)

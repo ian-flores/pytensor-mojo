@@ -1,13 +1,14 @@
 """Stan and NumPyro baselines (issue #89): one fit per process, one JSON line per fit.
 
 USAGE
-  python bench/baselines/run.py run --model hier_regression --sampler stan [--chains 4]
+  python bench/baselines/run.py run [--resume] --model hier_regression --sampler stan [--chains 4]
         [--tune 1000] [--draws 10000] [--seed 1] [--reps 5] [--blas-threads 1|default|1,default] [--out FILE]
   python bench/baselines/run.py tables [--out FILE]
 
 run
     For each repetition, start a new Python process that builds the model, compiles it and
     samples it, and append one JSON line to ``--out`` (default bench/baselines/results.jsonl).
+    With ``--resume``, skip completed seeds for matching workloads on this machine.
     Every process gets empty compile caches (PyTensor's C modules, Numba, Mojo libraries,
     the Stan executable), so compile time is a first-run time. Repetition i uses seed
     ``--seed + i``. ``--model`` and ``--sampler`` take comma-separated lists.
@@ -207,6 +208,9 @@ def blas_info():
         from threadpoolctl import threadpool_info
         found = [{k: d.get(k) for k in ("user_api", "internal_api", "num_threads", "version", "filepath")}
                  for d in threadpool_info()]
+        for lib in found:
+            if lib["filepath"]:
+                lib["filepath"] = pathlib.Path(lib["filepath"]).name
         if found:                       # threadpoolctl does not see Apple's Accelerate
             return found
     except ImportError:
@@ -270,10 +274,33 @@ def wait_group_exit(pgid, wait_s=30.0):
     return n
 
 
+def completed(recs, a, host):
+    """Do not count partial runs, other datasets or a different host as repetitions."""
+    done = set()
+    for r in recs:
+        if any(host[k] != r["machine"][k] for k in ("cpu", "cores_logical", "os", "python")):
+            raise ValueError("different host or Python version, use a new --out file")
+        if (r["chains"], r["tune"], r["draws"]) != (a.chains, a.tune, a.draws):
+            raise ValueError("different chain or draw settings, use a new --out file")
+        if r["model"] in a.model.split(",") and (r.get("size") or {}) != json.loads(a.size or "{}"):
+            raise ValueError("different dataset size, use a new --out file")
+        key = (r["model"], r["sampler"], _blas(r), r["seed"])
+        if key in done:
+            raise ValueError(f"duplicate fit in results: {key}")
+        done.add(key)
+    return done
+
+
 def run(a):
     out = pathlib.Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     failed = []
+    if a.reps < 1:
+        sys.exit("--reps must be positive")
+    done = set()
+    if out.exists() and a.resume:
+        sys.path.insert(0, str(ROOT))
+        done = completed(load(out), a, machine())
     settings = a.blas_threads.split(",")
     if not set(settings) <= {"1", "default"}:
         sys.exit(f"--blas-threads takes 1, default or both (got {a.blas_threads!r})")
@@ -281,6 +308,8 @@ def run(a):
         for rep in range(a.reps):
             for sampler, blas in [(s, b) for s in a.sampler.split(",") for b in settings]:
                 seed = a.seed + rep
+                if (model, sampler, blas, seed) in done:
+                    continue
                 cmd = [sys.executable, str(pathlib.Path(__file__).resolve()), "worker", "--model", model,
                        "--sampler", sampler, "--chains", str(a.chains), "--tune", str(a.tune), "--draws",
                        str(a.draws), "--seed", str(seed)]
@@ -373,7 +402,7 @@ def agreement(recs, ref="mojo"):
                 or [q for q in recs if q["model"] == model and q["sampler"] == ref]
             if not refs:
                 continue
-            base = next((q for q in refs if q.get("rep") == r.get("rep")), refs[0])
+            base = next((q for q in refs if q.get("seed") == r.get("seed")), refs[0])
             if set(base["params"]) != set(r["params"]):
                 res.setdefault((model, r["sampler"], _blas(r)), []).append("different parameter names")
                 continue
@@ -386,6 +415,11 @@ def agreement(recs, ref="mojo"):
 
 
 def table(recs):
+    for model in {r["model"] for r in recs}:
+        protocols = {(r["machine"]["cpu"], r["machine"].get("os"), r["chains"], r["tune"], r["draws"],
+                      json.dumps(r.get("size"), sort_keys=True)) for r in recs if r["model"] == model}
+        if len(protocols) > 1:
+            raise ValueError(f"mixed hosts or workloads for {model}, use separate result files")
     agree = agreement(recs)
     show = len({_blas(r) for r in recs}) > 1
     out = ["| Model | Sampler | Runs | Compile (s) | Sampling (s) | Total (s) | Min. bulk ESS | Min. tail ESS | "
@@ -444,6 +478,7 @@ def main():
         p.set_defaults(fn=fn)
         if name == "run":
             p.add_argument("--reps", type=int, default=1)
+            p.add_argument("--resume", action="store_true", help="skip fits already present in --out")
             p.add_argument("--out", default=str(OUT))
             p.add_argument("--timeout", type=float, default=None, help="seconds per fit")
             p.add_argument("--blas-threads", default="1",

@@ -1,8 +1,8 @@
 """Owen's T function and the Gauss hypergeometric function 2F1 for generated Mojo code (#21).
 
 Per-lane scalar kernels (like ``vgammainc``), spliced into the prelude by ``mojo_math.prelude()``.
-Both are ports of the routines SciPy uses for real arguments, so values, edge cases and the
-parts of the domain where SciPy returns inf or NaN agree with ``scipy.special``:
+Both are based on SciPy's real-argument routines, with extra precision for 2F1
+where cancellation can yield inaccurate or non-finite results in SciPy.
 
 * ``vowens_t[w](h, a)`` = T(h, a): Patefield and Tandy's algorithm (J. Stat. Softw. 5(5),
   2000) as in SciPy's ``xsf::cephes::owens_t`` (from Boost): one of the series T1..T4, the
@@ -15,11 +15,10 @@ parts of the domain where SciPy returns inf or NaN agree with ``scipy.special``:
   digamma expansion 15.3.10-12 when c - a - b is an integer); a recurrence on c to make
   c - a - b > 0; polynomial cases for non-positive integer a or b. z > 1 (outside the
   polynomial cases) and the poles at non-positive integer c give inf, as SciPy.
-  Two changes from Cephes (#84), where its fixed choice of formula cancels: for z < -1 the
-  1/z transformation 15.3.7 and both Pfaff forms are tried cheapest first, each with an
-  error estimate, and the first good one (else the best) is kept (``_hy_neg``); for c < 0
-  and |z| < 1 the plain series and, for z < 0, both Pfaff forms are tried before Cephes'
-  route, and kept when their estimate is below 1e-12 (``_hy_cneg``).
+  Changes from Cephes (#84): when the transformations would lose digits, evaluate a
+  compensated series in z or z / (z - 1) before rounding the transformed parameters.
+  For z < -1 and negative c the fallbacks (``_hy_neg``, ``_hy_cneg``) choose among the
+  ordinary series, 1/z transformation and Pfaff forms by estimated relative error.
 """
 from __future__ import annotations
 
@@ -521,6 +520,69 @@ def _hy_pser(a: Float64, b: Float64, c: Float64, x: Float64) -> Tuple[Float64, F
     return (s, err)
 
 
+def _hy_series_dd(a: Float64, b: Float64, c: Float64, x: Float64,
+                  blo: Float64, xlo: Float64) -> Float64:
+    # Slow path for cancellation (#84). Work with pairs of doubles: Knuth TwoSum
+    # for each shift and addition, FMA for the rounding of each product and division.
+    # Even the rounding of c - b and x / (x - 1) in Pfaff matters near zeros.
+    var u = 1.0
+    var ulo = 0.0
+    var s = 1.0
+    var slo = 0.0
+    var k = 0.0
+    var peak = 1.0
+    # Only truncate once the ratio is below q and will stay there. Past
+    # the last sign change, q*(c+k)*(k+1) - x*(a+k)*(b+k) is an upward
+    # quadratic. Wait until its vertex has passed, even for near-polynomials.
+    var q = 0.5 * (1.0 + x)
+    var start = max(0.0, max(-a, max(-b, -c)))
+    start = max(start, (x * (a + b) - q * (c + 1.0)) / (1.0 - x))
+    # Near x = 0.999 the series can need about 40,000 terms. The ordinary
+    # 10,000-term cutoff would send it back to a cancelling transformation.
+    comptime max_terms = 100000.0
+    if start >= max_terms:
+        return NAN
+    while k < max_terms:
+        var ak = _two_sum[1](a, k)
+        var bk = _two_sum[1](b, k)
+        var ck = _two_sum[1](c, k)
+        var ab = ak[0] * bk[0]
+        var abl = ak[0].fma(bk[0], -ab) + ak[0] * (bk[1] + blo) + ak[1] * bk[0]
+        var num = ab * x
+        var numl = ab.fma(x, -num) + abl * x + ab * xlo
+        k += 1.0
+        var den = ck[0] * k
+        var denl = ck[0].fma(k, -den) + ck[1] * k
+        var r = num / den
+        var rl = ((-r).fma(den, num) + numl - r * denl) / den
+        var t = u * r
+        var term = _two_sum[1](t, u.fma(r, -t) + u * rl + ulo * r)
+        u = term[0]
+        ulo = term[1]
+        var v = _two_sum[1](s, u)
+        var w = _two_sum[1](v[0], v[1] + (slo + ulo))
+        s = w[0]
+        slo = w[1]
+        peak = max(peak, abs(u))
+        if k > start + 1.0 and r < q and abs(u) <= 1.0e-19 * (1.0 - x) * abs(s):
+            # Even two doubles can run out of digits; defer to the other formulas.
+            if peak <= 1.0e15 * abs(s) and abs(s) < POS_INF:
+                return s
+            return NAN
+    return NAN
+
+
+def _hy_pfaff_dd(a: Float64, b: Float64, c: Float64, x: Float64) -> Float64:
+    # Use the smaller exponent first so the transformed series has c - a - (c - b)
+    # = b - a >= 0. It converges even for integer b - a, without singular Gamma ratios.
+    var den = _two_sum[1](1.0, -x)
+    var w = -x / den[0]
+    var wl = ((-w).fma(den[0], -x) - w * den[1]) / den[0]
+    var cb = _two_sum[1](c, -max(a, b))
+    var p = min(a, b)
+    return _hy_pow(den[0], -p) * _hy_series_dd(p, cb[0], c, w, cb[1], wl)
+
+
 def _hy_1537(a: Float64, b: Float64, c: Float64, x: Float64, dist: Float64) -> Tuple[Float64, Float64]:
     # AMS55 15.3.7 for x < -1, b - a not an integer (dist: its distance to the nearest one),
     # with an estimate of the relative error: the two terms' own errors (series estimates, and
@@ -635,6 +697,29 @@ def _hyp2f1(a: Float64, b: Float64, c: Float64, x: Float64) -> Float64:
     var neg_int_a = a <= 0.0 and abs(a - ia) < _HY_EPS
     var neg_int_b = b <= 0.0 and abs(b - ib) < _HY_EPS
     var neg_ab = neg_int_a or neg_int_b
+    # Preserve the original parameters before Euler can round c - a or c - b.
+    # The compensated route covers the wide test range and its transformed
+    # parameters. Larger arguments can overflow even when the final value fits.
+    if not neg_ab and not _hy_is_pole(c) and max(abs(a), max(abs(b), abs(c))) <= 24.0:
+        if x >= -_HY_NEG_XMAX and x < 0.0 and (x < -1.0 or c < 0.0 or max(abs(a), abs(b)) > 2.0):
+            # For large negative x, the series in 1/x is much shorter. Accept
+            # its result only away from integer differences and cancellation.
+            if x < -2.0:
+                var dist = abs((b - a) - _hy_round(b - a))
+                var ca = c - a
+                var cb = c - b
+                if (dist > 0.1 and (ca > 0.0 or abs(ca - _hy_round(ca)) > 0.1)
+                        and (cb > 0.0 or abs(cb - _hy_round(cb)) > 0.1)):
+                    var rt = _hy_1537(a, b, c, x, dist)
+                    if rt[1] <= 3.0e-14:
+                        return rt[0]
+            var y = _hy_pfaff_dd(a, b, c, x)
+            if abs(y) < POS_INF:
+                return y
+        if x > 0.0 and x < 1.0 and (a * b < 0.0 or c < 0.0):
+            var y = _hy_series_dd(a, b, c, x, 0.0, 0.0)
+            if abs(y) < POS_INF:
+                return y
     if c < 0.0 and ax < 1.0 and not neg_ab:
         var rs = _hy_cneg(a, b, c, x)
         if rs[1] <= _HY_ETHRESH:

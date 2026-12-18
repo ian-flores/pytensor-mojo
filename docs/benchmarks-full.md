@@ -135,6 +135,44 @@ model add 1 to 3 seconds for every sampler and are not included.
 The benchmark is `bench/launch_bench.py end-to-end`; the records are in `bench/launch/` and
 `bench/gcp/launch-x86/`.
 
+## One thread, 4,000 draws
+
+One chain runs 1,000 warmup steps and then retains 4,000 draws. Both samplers use
+one core, with OpenMP, BLAS, Numba and Rayon limited to one thread. The wall clock
+starts with a compiled model and stops when the ArviZ trace is ready. It includes
+warmup and conversion to the trace. Cold compilation is timed separately. The table
+reports median wall time (minimum–maximum), the median of each run's minimum bulk ESS
+divided by its wall time, and total divergences.
+
+--8<-- "launch_single.md"
+
+These are the **small** models in `bench/launch_models.py`. This laptop was busy.
+The numbers illustrate the cost under load and should not be used to rank samplers.
+Divergences flag unreliable draws. A single chain cannot provide a between-chain
+R-hat. For an idle-machine repeat, run `pixi run bench-single` in a fresh results
+directory using `--out PATH`.
+
+## Six samplers on eight schools
+
+A single trial of each sampler on a busy M1 Pro checks that all six can fit the
+same model. Each chain ran 1,000 warmup steps and kept 10,000 draws. The four
+chains ran with one BLAS thread each. One-minute load averages ranged from
+66 to 102 on ten logical cores. All six reported divergences. Their
+posterior means passed the comparison in `bench/baselines/run.py`, but this
+pilot cannot establish relative performance or rule out sampling bias.
+
+--8<-- "baselines_pilot.md"
+
+Sampling includes warmup. Stan reports the slowest chain and excludes CSV I/O.
+NumPyro includes XLA compilation in sampling. For PyMC and pytensor-mojo the
+compile estimate is the fit time outside the reported sampling interval. Total
+time includes starting Python, building the model and computing diagnostics.
+In a separate check, Stan and PyMC log densities agreed up to an additive
+constant on ten test points per model, including the three full-size large
+models. The largest relative discrepancy was 6.73e-11. See
+`bench/baselines/stan_check_m1.json` and the
+[reproduction instructions](reproduce.md) for the eight-model protocol.
+
 ## Large models
 
 Three models that take minutes to fit: two regressions with a million rows, and a media mix
@@ -160,7 +198,9 @@ Apple M1 Pro laptop, with other programs running:
 
 "Min. ESS" is the smallest bulk effective sample size over all parameters, and "Max.
 MCSE/SD" the largest Monte Carlo standard error of a posterior mean, as a fraction of that
-parameter's posterior standard deviation.
+parameter's posterior standard deviation. For repeated fits the table gives median
+total time, median ESS per second calculated per run, and the worst diagnostics
+across runs. The range covers all recorded fit times.
 
 **How much to trust the ratios.** Each large fit was run once or twice. On the server, two
 runs of the same pytensor-mojo fit of the varying-intercept model took 14 min 0 s and 15 min
@@ -407,7 +447,7 @@ Theano or ArviZ code). Of the 59 that do run:
 |---|---:|
 | every model compiles with pytensor-mojo | 41 |
 | some model uses an operation pytensor-mojo does not have yet | 5 |
-| uses a sampler other than NUTS (discrete variables, BART), which is out of scope | 12 |
+| classified separately in the original NUTS census (see the [discrete model recheck](guide/discrete.md)) | 12 |
 | unclassified | 1 |
 
 ## Software versions

@@ -7,9 +7,8 @@ bench/hiprec_ref.py (Owen's T: tanh-sinh quadrature of its positive integrands a
 2F1: the defining series at 50+ digits, after Pfaff's transformation for z < 0), using all
 CPU cores. The references agree with mpmath (quadrature, hyp2f1) to 1e-17 or better on the
 spot checks in the PR. ulp error = |result - ref| / ulp(ref); relative error is also kept, and
-SciPy's relative error on the same points is reported for comparison (both kernels are ports
-of SciPy's own routines, so the two columns should be close, except where #84 changed 2F1:
-z < -1 and negative c, where ours picks among several formulas by their error estimates).
+SciPy's relative error on the same points is reported for comparison. For 2F1 the
+compensated direct and Pfaff series (#84) can improve on SciPy's Cephes routines.
 
 The last five 2F1 sets (#84) cover near-integer b - a and wide parameters. On the z < -1 and
 wide sets the points with a relative error above 1e-13 also get the condition number of 2F1
@@ -22,7 +21,13 @@ Usage: python bench/owens_hyp_accuracy.py [--n 20000] [--funcs owens_t,hyp2f1]
 """
 from __future__ import annotations
 
-import argparse, json, math, os, pathlib, sys, time
+import argparse
+import json
+import math
+import os
+import pathlib
+import sys
+import time
 from concurrent.futures import ProcessPoolExecutor
 from decimal import Decimal
 
@@ -30,7 +35,7 @@ import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
-import hiprec_ref as hp  # noqa: E402
+import hiprec_ref as hp
 
 REF = {"owens_t": hp.owens_t_D, "hyp2f1": hp.hyp2f1_D}
 FUNCS = list(REF)
@@ -47,7 +52,9 @@ def _sign(g, n):
 def point_sets(name, n, seed=0):
     """List of (label, args) with args a tuple of arrays, sizes summing to about n."""
     g = np.random.default_rng(seed)
-    q = lambda f: max(1, int(n * f))  # noqa: E731
+    def q(f):
+        return max(1, int(n * f))
+
     sets = []
     if name == "owens_t":
         k = q(0.3)
@@ -107,24 +114,30 @@ def point_sets(name, n, seed=0):
     raise KeyError(name)
 
 
+def _errors(y, ref):
+    """ULP and relative errors, with inf for wrong non-finite results."""
+    if not math.isfinite(y):
+        return math.inf, math.inf
+    if ref == 0:
+        return (0.0, 0.0) if y == 0 else (math.inf, math.inf)
+    d = abs(Decimal(y) - ref)
+    rf = float(ref)
+    ulp = float(d / Decimal(math.ulp(abs(rf))))
+    rel = float(d / abs(ref)) if abs(rf) >= sys.float_info.min or ulp > 1 else 0.0
+    return ulp, rel
+
+
 def _err_chunk(args):
-    """(ulp error, relative error) per point; inf where the result is wrong in kind."""
-    name, cols, ys = args
+    # The 50-digit series can take tens of thousands of terms for z < -50.
+    # Share the reference between the two implementations at each point.
+    name, cols, ys, sy = args
     f = REF[name]
-    u, rel = np.empty(len(ys)), np.empty(len(ys))
-    for i, (pt, y) in enumerate(zip(zip(*[c.tolist() for c in cols]), ys.tolist())):
-        r = f(*pt)
-        rf = float(r)
-        if math.isnan(y) or math.isinf(y):
-            u[i] = rel[i] = math.inf
-            continue
-        d = abs(Decimal(y) - r)
-        if r == 0:
-            u[i] = rel[i] = 0.0 if y == 0 else math.inf
-            continue
-        u[i] = float(d / Decimal(math.ulp(abs(rf))))
-        rel[i] = float(d / abs(r)) if abs(rf) >= 2.2250738585072014e-308 or u[i] > 1 else 0.0
-    return u, rel
+    u, rel, srel = np.empty((3, len(ys)))
+    for i, pt in enumerate(zip(*(c.tolist() for c in cols))):
+        ref = f(*pt)
+        u[i], rel[i] = _errors(float(ys[i]), ref)
+        _, srel[i] = _errors(float(sy[i]), ref)
+    return u, rel, srel
 
 
 # 2F1 sets whose points with a relative error above COND_FROM also get the condition number
@@ -139,7 +152,9 @@ def _cond_chunk(pts):
 
 
 def compiled(name):
-    import pytensor, pytensor.tensor as pt
+    import pytensor
+    import pytensor.tensor as pt
+
     from pytensor_mojo.ndlinker import MOJO_ND
     if name == "hyp2f1":
         a, b, c, z = pt.dvectors("a", "b", "c", "z")
@@ -160,18 +175,18 @@ def measure(name, n, workers=None, chunk=200, cond=("", "scipy_")):
             ys = f(*cols)
             with np.errstate(all="ignore"):
                 sy = getattr(sp, name)(*cols)
-            parts = [(name, tuple(c[i:i + chunk] for c in cols), ys[i:i + chunk]) for i in range(0, len(ys), chunk)]
-            sparts = [(name, tuple(c[i:i + chunk] for c in cols), sy[i:i + chunk]) for i in range(0, len(ys), chunk)]
-            res = list(ex.map(_err_chunk, parts + sparts))
-            u = np.concatenate([r[0] for r in res[:len(parts)]])
-            rel = np.concatenate([r[1] for r in res[:len(parts)]])
-            srel = np.concatenate([r[1] for r in res[len(parts):]])
+            parts = [(name, tuple(c[i:i + chunk] for c in cols), ys[i:i + chunk], sy[i:i + chunk])
+                     for i in range(0, len(ys), chunk)]
+            u, rel, srel = (np.concatenate(v) for v in zip(*ex.map(_err_chunk, parts)))
             j = int(np.argmax(u))
-            row = dict(func=name, set=label, n=len(ys), max_ulp=float(u[j]), mean_ulp=float(u.mean()),
-                       median_rel=float(np.median(rel)), frac_le_1=float(np.mean(u <= 1.0)),
-                       max_rel=float(rel.max()), scipy_max_rel=float(srel.max()),
-                       scipy_median_rel=float(np.median(srel)),
-                       worst=[float(c[j]) for c in cols])
+            row = {
+                "func": name, "set": label, "n": len(ys),
+                "max_ulp": float(u[j]), "mean_ulp": float(u.mean()),
+                "median_rel": float(np.median(rel)), "frac_le_1": float(np.mean(u <= 1.0)),
+                "max_rel": float(rel.max()), "scipy_max_rel": float(srel.max()),
+                "scipy_median_rel": float(np.median(srel)),
+                "worst": [float(c[j]) for c in cols],
+            }
             if name == "hyp2f1" and label.startswith(COND_SETS):
                 # error in units of cond * eps where the error exceeds COND_FROM (ours, then SciPy)
                 for key, r in (("", rel), ("scipy_", srel)):

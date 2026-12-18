@@ -34,6 +34,11 @@ uv run --with pytensor-mojo my_script.py
 | Python | 3.12, 3.13 or 3.14 |
 | A C compiler | Mojo uses it to link each compiled model. macOS: `xcode-select --install` (Xcode command-line tools 16 or later). Debian or Ubuntu: `sudo apt-get install gcc libc6-dev`. Many machines already have one. |
 
+On an Intel Mac, on Windows, or on Linux with an older glibc (Ubuntu 20.04, Debian 11),
+`pip` cannot install pytensor-mojo, because the Mojo compiler does not run there. Use the
+Docker image instead: see [Supported platforms and Docker](platforms.md). On Windows,
+WSL 2 with Ubuntu 22.04 or newer also works with plain `pip`.
+
 The C compiler is the only thing `pip` cannot install for you. If it is missing, the first
 call to `sample` stops with a message that names the command above.
 

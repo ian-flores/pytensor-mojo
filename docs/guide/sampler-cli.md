@@ -55,6 +55,7 @@ the result in Python and do not change the command line.
 | `--mass-matrix M` | `diag` | `diag` (nutpie's default, `sqrt(var(draws) / var(gradients))`), `draw` (diagonal from `var(draws)`, as PyMC and Stan; for flat exponential tails, see [Troubleshooting](troubleshooting.md)) or `low-rank` mass-matrix adaptation |
 | `--init FILE` | none | Little-endian float64 starting point, `dim` values, unconstrained space |
 | `--init-jitter J` | 1 | Jitter half-width around `--init`; 0 starts every chain exactly there |
+| `--gibbs` | off | [Finite discrete updates](discrete.md) for a mixed CPU library and its own packed data |
 | `--repeat N` | 1 | Sample N times in-process (seeds `seed .. seed+N-1`); all timings go to `repeat_seconds` |
 | `--bench-evals N` | none | Time N logp + gradient evaluations at `x = 0.1` and exit |
 | `--help` | | Print usage |
@@ -75,6 +76,12 @@ the result in Python and do not change the command line.
 `pytensor_mojo.sample.raw_to_datatree(model, result)` maps the draws back to the constrained
 space and returns an ArviZ `DataTree`. Its `sample_stats` group holds `diverging`, `n_steps`
 and every field of `chains[i].stats`, one value per draw.
+
+For `--gibbs`, the library dimension and `--init` count continuous coordinates only.
+The JSON dimension includes the discrete coordinates appended to each continuous draw.
+The Python `sample` wrapper restores model order before returning raw draws or converting
+to a DataTree. The driver reports its mixed settings with `settings.sampler = "nuts_gibbs"`.
+See the [mixed model ABI](c-abi.md#mixed-cpu-models).
 
 ### Per-draw statistics
 

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
-use mojo_nuts::{Init, MojoLib, NutsOptions, run_options};
+use mojo_nuts::{Init, MojoLib, NutsOptions, run_gibbs, run_options};
 
 const USAGE: &str = "\
 usage: mojo-nuts --lib PATH --model NAME [options]
@@ -48,6 +48,7 @@ options:
                      while logp is not finite (pm.sample's jitter+adapt_diag start).
                      Without --init, every coordinate starts uniform in (-2, 2).
   --init-jitter J    jitter half-width for --init (default 1; 0 starts every chain at FILE)
+  --gibbs            use a mixed model library, with finite discrete conditional updates
   --repeat N         sample N times in-process (seeds seed..seed+N-1), report all timings
   --bench-evals N    time N logp+grad evaluations at x = 0.1 and exit
   --help             show this message
@@ -146,7 +147,11 @@ fn main() -> Result<()> {
     let mut out = None;
     for i in 0..repeat {
         opts.seed = seed + i as u64;
-        let r = run_options(lib.clone(), &opts, cores, init.clone())?;
+        let r = if args.iter().any(|s| s == "--gibbs") {
+            run_gibbs(lib.clone(), &model, &opts, cores, init.clone())?
+        } else {
+            run_options(lib.clone(), &opts, cores, init.clone())?
+        };
         times.push(r.sample_seconds);
         if i == 0 {
             out = Some(r);

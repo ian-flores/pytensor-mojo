@@ -30,6 +30,7 @@ exclude_docs: |
 # Built and linked from the Benchmarks page, but not a navigation entry.
 not_in_nav: |
   benchmarks-full.md
+  reproduce.md
 
 theme:
   name: material
@@ -92,9 +93,12 @@ validation:
 
 nav:
   - Home: index.md
-  - Get started: getting-started.md
+  - Get started:
+    - Install and first model: getting-started.md
+    - Supported platforms and Docker: platforms.md
   - User guide:
     - Sampling a model: guide/sampling.md
+    - Finite discrete variables: guide/discrete.md
     - Will my model run?: reference/supported.md
     - Troubleshooting: guide/troubleshooting.md
     - Sampling on a GPU: gpu.md

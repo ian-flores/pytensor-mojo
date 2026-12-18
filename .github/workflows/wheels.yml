@@ -4,7 +4,11 @@ name: wheels
 # platform, for every supported Python, and sample a model with it (ci/wheel_smoke.py). This
 # is what `pip install pytensor-mojo` gives a user: no pixi, no Rust, Mojo from PyPI.
 #
-# A tag v* also publishes to PyPI, and only the wheels that passed here. Publishing uses
+# It also builds the sdist, for the machines no wheel fits. The sdist builds and samples on a
+# supported platform, and on an unsupported one (glibc 2.31) it must fail at once with the
+# message from _build_backend/pytensor_mojo_build.py.
+#
+# A tag v* also publishes to PyPI, and only the wheels and sdist that passed here. Publishing uses
 # PyPI trusted publishing (no token): the PyPI project must list this repository, this
 # workflow file and the environment "pypi" as a trusted publisher.
 on:
@@ -65,6 +69,77 @@ jobs:
           name: wheel-${{ matrix.target }}
           path: dist/*.whl
           if-no-files-found: error
+
+  sdist:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Build the sdist
+        # through our build backend, as PyPI users will build it
+        run: uv build --sdist -o dist
+      - name: The sdist carries the build backend
+        run: tar tzf dist/*.tar.gz | grep -x 'pytensor_mojo-[^/]*/_build_backend/pytensor_mojo_build.py'
+      - name: A tag must match the version in pyproject.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: ls dist/pytensor_mojo-${GITHUB_REF_NAME#v}.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  sdist-unsupported:
+    # Debian 11 has glibc 2.31, older than the Mojo compiler needs: pip must stop before
+    # compiling anything, with the message that points to Docker.
+    needs: sdist
+    runs-on: ubuntu-24.04
+    container: python:3.12-slim-bullseye
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+      - name: pip install fails with the clear message
+        shell: bash
+        run: |
+          set +e
+          pip install --no-cache-dir dist/*.tar.gz > out.txt 2>&1
+          status=$?
+          set -e
+          cat out.txt
+          test "$status" -ne 0
+          grep -q "pytensor-mojo needs macOS on Apple silicon (arm64) or Linux x86-64/arm64 with glibc 2.34 or newer" out.txt
+          grep -q "Detected: Linux on x86_64 with glibc 2.31" out.txt
+          grep -q "run it in Docker: https://ian-flores.github.io/pytensor-mojo/platforms/" out.txt
+          if grep -q "Compiling" out.txt; then echo "pip compiled something first" >&2; exit 1; fi
+
+  sdist-install:
+    # From the sdist on a supported platform: builds mojo-nuts with cargo, then samples.
+    needs: sdist
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+      - uses: astral-sh/setup-uv@v6
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+      - name: Install from the sdist into a clean environment
+        run: |
+          uv venv --python 3.13 "$RUNNER_TEMP/venv"
+          VIRTUAL_ENV="$RUNNER_TEMP/venv" uv pip install dist/*.tar.gz
+      - name: Sample a model
+        working-directory: ${{ runner.temp }}
+        run: venv/bin/python -P "$GITHUB_WORKSPACE/ci/wheel_smoke.py"
 
   install:
     name: install (${{ matrix.os }}, Python ${{ matrix.python }})
@@ -137,7 +212,7 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [install, suite]
+    needs: [install, suite, sdist-unsupported, sdist-install]
     runs-on: ubuntu-24.04
     environment: pypi
     permissions:
@@ -147,5 +222,9 @@ jobs:
         with:
           pattern: wheel-*
           merge-multiple: true
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
           path: dist
       - uses: pypa/gh-action-pypi-publish@release/v1

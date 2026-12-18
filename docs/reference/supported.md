@@ -12,6 +12,8 @@ gallery notebook or test model):
 - hierarchical (multilevel) models, centered or not;
 - censored and truncated regressions;
 - mixtures, including Gaussian, Dirichlet-process and Dirichlet-multinomial;
+- [finite discrete unknowns](../guide/discrete.md) in mixed models, by marginalization or
+  experimental CPU NUTS with `discrete="gibbs"`;
 - multivariate normals, LKJ correlation priors, exact and HSGP Gaussian processes;
 - time series and ODEs written with `pytensor.scan`, over a fixed number of steps, a number
   read at run time from shapes or integer inputs, or until a condition holds (`until`);
@@ -32,8 +34,8 @@ gallery notebook or test model):
   polynomial cases) and at poles of c, as `scipy.special.hyp2f1` does; complex arguments are
   not planned (`owens_t` and `hyp2f1` with their gradients do work);
 - PyMC helpers built from `OpFromGraph` whose inside uses any of the above;
-- minibatching, variational inference, discrete variables and non-NUTS samplers: these are
-  outside the project's scope; use PyMC directly for them.
+- minibatching, variational inference, unbounded discrete unknowns and general-purpose
+  Metropolis steps. Use PyMC directly for them.
 
 ## Other limits
 
