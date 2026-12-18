@@ -218,7 +218,7 @@ def run_inprocess(nb, config: dict, cwd: pathlib.Path | None = None):
 
 # ====================================================================== one notebook (child)
 def run_one(nbid: str, out: pathlib.Path, budget: float, backends: list[str], rep: int, offline: bool,
-            plain: bool = False, mojo_chains: int | None = None):
+            plain: bool = False, mojo_chains: int | None = None, timing_reps=None, as_written_only=False):
     import nbformat
     nbd = resolve(nbid)
     path = path_of(nbd)
@@ -228,7 +228,8 @@ def run_one(nbid: str, out: pathlib.Path, budget: float, backends: list[str], re
     rec_out.parent.mkdir(parents=True, exist_ok=True)
     config = dict(notebook=nbd.id, out=str(rec_out), backends=backends, rep=rep,
                   data_cache=str(WORK / "data"), examples_root=str(EXAMPLES), pinned_sha=NB.PINNED_SHA,
-                  offline=offline, plain=plain, mojo_chains=mojo_chains)
+                  offline=offline, plain=plain, mojo_chains=mojo_chains,
+                  timing_reps=timing_reps, as_written_only=as_written_only)
     nb, cfg = prepare(read_notebook(path), config)
     t = time.perf_counter()
     nb_out, err = run_nbclient(nb, path.parent, budget)
@@ -245,7 +246,7 @@ def run_one(nbid: str, out: pathlib.Path, budget: float, backends: list[str], re
 
 
 def run_child(nbd: NB.Notebook, out: pathlib.Path, budget: float, backends, rep, offline, plain=False,
-              mojo_chains=None) -> dict:
+              mojo_chains=None, timing_reps=None, as_written_only=False) -> dict:
     """Run one notebook in a child process group; kill the whole group on budget overrun."""
     cmd = [sys.executable, str(pathlib.Path(__file__).resolve()), "--run-one", nbd.id, "--out", str(out),
            "--budget", str(budget), "--backends", ",".join(backends), "--rep", str(rep)]
@@ -253,6 +254,10 @@ def run_child(nbd: NB.Notebook, out: pathlib.Path, budget: float, backends, rep,
         cmd.append("--offline")
     if plain:
         cmd.append("--plain")
+    if timing_reps:
+        cmd += ["--timing-reps", str(timing_reps)]
+        if as_written_only:
+            cmd.append("--as-written-only")
     if mojo_chains:
         cmd += ["--mojo-chains", str(mojo_chains)]
     mode = "plain" if plain else "intercepted"
@@ -451,6 +456,8 @@ def main():
     ap.add_argument("--budget", type=float, default=DEFAULT_BUDGET)
     ap.add_argument("--backends", default=",".join(BACKENDS))
     ap.add_argument("--rep", type=int, default=0)
+    ap.add_argument("--timing-reps", type=int, help=argparse.SUPPRESS)
+    ap.add_argument("--as-written-only", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--offline", action="store_true", help="read data only from the cache")
     ap.add_argument("--plain", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--no-plain", action="store_true", help="skip the uninstrumented run of each notebook")
@@ -475,7 +482,8 @@ def main():
                                  else FULL_JSONL)).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     if a.run_one:
-        run_one(a.run_one, out, a.budget, backends, a.rep, a.offline, a.plain, a.mojo_chains)
+        run_one(a.run_one, out, a.budget, backends, a.rep, a.offline, a.plain, a.mojo_chains,
+                a.timing_reps, a.as_written_only)
         return
     if not a.table_only:
         if not available():

@@ -189,6 +189,7 @@ lists what is and is not supported, and
 [Troubleshooting](troubleshooting.md#my-model-does-not-compile) shows how to list every
 unsupported operation in a model at once.
 
-Models with discrete parameters, such as a `pm.Bernoulli` or `pm.Categorical` that is not
-observed, are not supported, because NUTS needs continuous parameters. `sample` raises
-`NotImplementedError` naming the discrete variables.
+For a finite discrete unknown such as a `pm.Bernoulli` indicator, either sum it out first
+or use the experimental `sample(model, discrete="gibbs")` CPU sampler. See
+[Finite discrete latent variables](discrete.md) for examples and restrictions. NUTS alone
+still raises `NotImplementedError` naming the discrete variables.

@@ -1,0 +1,175 @@
+{
+ "issue": 63,
+ "dtype": "float32",
+ "points": 20,
+ "results": [
+  {
+   "model": "poisson",
+   "rows": 100000,
+   "dtype": "float32",
+   "device_reduce": false,
+   "reduced_loops": [
+    false
+   ],
+   "logp_median": -187523.01037636684,
+   "abs_logp_err_median": 0.006333377445116639,
+   "abs_logp_err_max": 0.008675533084897324,
+   "rel_logp_err_max": 4.626397488214441e-08,
+   "grad_abs_err_max": 0.01458511204378965
+  },
+  {
+   "model": "poisson",
+   "rows": 100000,
+   "dtype": "float32",
+   "device_reduce": true,
+   "reduced_loops": [
+    true
+   ],
+   "logp_median": -187523.01037636684,
+   "abs_logp_err_median": 0.006216454741661437,
+   "abs_logp_err_max": 0.008273797546280548,
+   "rel_logp_err_max": 4.412113120956903e-08,
+   "grad_abs_err_max": 0.014583323904446388
+  },
+  {
+   "model": "poisson",
+   "rows": 1000000,
+   "dtype": "float32",
+   "device_reduce": false,
+   "reduced_loops": [
+    false
+   ],
+   "logp_median": -1875750.8852308379,
+   "abs_logp_err_median": 0.06814295088406652,
+   "abs_logp_err_max": 0.08419710770249367,
+   "rel_logp_err_max": 4.488714943264168e-08,
+   "grad_abs_err_max": 0.12321317357418593
+  },
+  {
+   "model": "poisson",
+   "rows": 1000000,
+   "dtype": "float32",
+   "device_reduce": true,
+   "reduced_loops": [
+    true
+   ],
+   "logp_median": -1875750.8852308379,
+   "abs_logp_err_median": 0.0677961214678362,
+   "abs_logp_err_max": 0.0914647402241826,
+   "rel_logp_err_max": 4.876166442429061e-08,
+   "grad_abs_err_max": 0.12306702298519667
+  },
+  {
+   "model": "poisson",
+   "rows": 3000000,
+   "dtype": "float32",
+   "device_reduce": false,
+   "reduced_loops": [
+    false
+   ],
+   "logp_median": -5620523.724224631,
+   "abs_logp_err_median": 0.20799696538597345,
+   "abs_logp_err_max": 0.22322239074856043,
+   "rel_logp_err_max": 3.971558743364715e-08,
+   "grad_abs_err_max": 0.6025854234933377
+  },
+  {
+   "model": "poisson",
+   "rows": 3000000,
+   "dtype": "float32",
+   "device_reduce": true,
+   "reduced_loops": [
+    true
+   ],
+   "logp_median": -5620523.724224631,
+   "abs_logp_err_median": 0.1859350074082613,
+   "abs_logp_err_max": 0.26319762878119946,
+   "rel_logp_err_max": 4.6827961426543635e-08,
+   "grad_abs_err_max": 0.6024695520638943
+  },
+  {
+   "model": "logistic",
+   "rows": 100000,
+   "dtype": "float32",
+   "device_reduce": false,
+   "reduced_loops": [
+    false
+   ],
+   "logp_median": -61064.342741011584,
+   "abs_logp_err_median": 0.0007240013728733175,
+   "abs_logp_err_max": 0.0015924852777970955,
+   "rel_logp_err_max": 2.607909583516581e-08,
+   "grad_abs_err_max": 0.00047617748435868634
+  },
+  {
+   "model": "logistic",
+   "rows": 100000,
+   "dtype": "float32",
+   "device_reduce": true,
+   "reduced_loops": [
+    true
+   ],
+   "logp_median": -61064.342741011584,
+   "abs_logp_err_median": 0.0006937888174434192,
+   "abs_logp_err_max": 0.0017908495356095955,
+   "rel_logp_err_max": 2.9327578293301825e-08,
+   "grad_abs_err_max": 0.00047579750474824323
+  },
+  {
+   "model": "logistic",
+   "rows": 1000000,
+   "dtype": "float32",
+   "device_reduce": false,
+   "reduced_loops": [
+    false
+   ],
+   "logp_median": -606296.3565695796,
+   "abs_logp_err_median": 0.007289275003131479,
+   "abs_logp_err_max": 0.01352895819582045,
+   "rel_logp_err_max": 2.2314134196808797e-08,
+   "grad_abs_err_max": 0.004667733860515
+  },
+  {
+   "model": "logistic",
+   "rows": 1000000,
+   "dtype": "float32",
+   "device_reduce": true,
+   "reduced_loops": [
+    true
+   ],
+   "logp_median": -606296.3565695796,
+   "abs_logp_err_median": 0.00803203956456855,
+   "abs_logp_err_max": 0.016103878850117326,
+   "rel_logp_err_max": 2.6561107555323985e-08,
+   "grad_abs_err_max": 0.004704375815890671
+  },
+  {
+   "model": "logistic",
+   "rows": 3000000,
+   "dtype": "float32",
+   "device_reduce": false,
+   "reduced_loops": [
+    false
+   ],
+   "logp_median": -1824671.4289395188,
+   "abs_logp_err_median": 0.024661279399879277,
+   "abs_logp_err_max": 0.03208591789007187,
+   "rel_logp_err_max": 1.7584494840603857e-08,
+   "grad_abs_err_max": 0.012634620660833207
+  },
+  {
+   "model": "logistic",
+   "rows": 3000000,
+   "dtype": "float32",
+   "device_reduce": true,
+   "reduced_loops": [
+    true
+   ],
+   "logp_median": -1824671.4289395188,
+   "abs_logp_err_median": 0.026426625670865178,
+   "abs_logp_err_max": 0.05487013142555952,
+   "rel_logp_err_max": 3.007122080179192e-08,
+   "grad_abs_err_max": 0.012568139130166855
+  }
+ ]
+}

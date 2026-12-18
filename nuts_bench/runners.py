@@ -88,7 +88,7 @@ def summarize(post):
             key = name if flat.shape[2] == 1 else f"{name}[{j}]"
             rows[key] = dict(mean=float(x.mean()), sd=float(x.std(ddof=1)),
                              mcse=float(azs.mcse(x)), ess_bulk=float(azs.ess(x, method="bulk")),
-                             rhat=float(azs.rhat(x)))
+                             rhat=float(azs.rhat(x)) if len(x) > 1 else None)
     return rows
 
 

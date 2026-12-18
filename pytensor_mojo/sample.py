@@ -11,6 +11,7 @@ works where ``pm.sample(...)`` did (see its docstring for what is ignored or rej
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -175,7 +176,7 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
            progressbar_theme=None, jitter_max_retries: int = 10, n_init: int = 200_000,
            mp_ctx=None, blas_cores="auto", backend=None, compile_kwargs=None,
            keep_warning_stat: bool = False, device: str = "cpu", gpu_dtype: str | None = None,
-           **kwargs):
+           discrete: str | None = None, **kwargs):
     """Compile ``model`` with ``ndcodegen`` and sample it with ``mojo-nuts``.
 
     Takes ``pm.sample``'s arguments, so an existing call switches by changing the function:
@@ -287,6 +288,11 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
         Precision of the device arithmetic with ``device="gpu"``. Default: ``"float64"``, and
         ``"float32"`` on Apple GPUs, which have no float64. Partial sums are always added in
         float64 on the host. ``"float32"`` is 2x to 3x faster on NVIDIA GPUs.
+    discrete : {None, "gibbs"}
+        Opt into experimental mixed CPU sampling. After each NUTS transition,
+        draw each finite discrete coordinate from its full conditional, including
+        during warmup. Uses a draw-based diagonal metric and dual averaging.
+        With the default None, marginalize discrete variables before sampling.
     return_raw : bool
         Return the decoded JSON result of ``mojo-nuts`` (unconstrained draws) instead.
     progressbar_theme, jitter_max_retries, n_init, mp_ctx, blas_cores, backend, compile_kwargs, keep_warning_stat
@@ -384,12 +390,20 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
     del progressbar                               # accepted; mojo-nuts has no progress bar
     base_seed = _resolve_seed(random_seed, seed)
 
-    discrete = [v.name for v in model.free_RVs if v.dtype.startswith(("int", "uint", "bool"))]
-    if discrete:
+    discrete_names = [v.name for v in model.free_RVs if v.dtype.startswith(("int", "uint", "bool"))]
+    if discrete not in (None, "gibbs"):
+        raise ValueError("discrete must be None or 'gibbs'")
+    if discrete_names and discrete is None:
         raise NotImplementedError(
-            f"discrete parameters are not supported: {', '.join(discrete)}. NUTS needs "
-            "continuous parameters; marginalize them out of the model, or use pm.sample, "
-            "which assigns them another step method")
+            f"discrete parameters are not supported: {', '.join(discrete_names)}. NUTS needs "
+            "continuous parameters; marginalize, opt into discrete='gibbs' for finite support, "
+            "or use pm.sample")
+    if discrete == "gibbs":
+        if device != "cpu":
+            raise NotImplementedError("Gibbs sampling requires device='cpu'")
+        if mass_matrix == "low_rank" or mass_matrix_guard is not None:
+            raise ValueError("Gibbs uses draw-based diagonal adaptation without a mass-matrix guard")
+        mass_matrix = "draw"
 
     # pm.Data and mutable dims are shared variables, which the generated kernel cannot take
     # as inputs: sample a frozen copy (same names), and read data/coords from the original.
@@ -405,7 +419,12 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
             raise ValueError(f"var_names not in the model: {missing}")
 
     sym = name or _symbol(cmodel)
-    if device == "gpu":
+    layout = None
+    if discrete == "gibbs":
+        from .discrete import compile_mixed
+        so, data, dim, layout = compile_mixed(cmodel, sym)
+        x0 = layout.set_start(data, _start_point(cmodel, initvals))
+    elif device == "gpu":
         import sys
 
         from .gpucodegen import compile_model_gpu
@@ -424,6 +443,8 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
                "--chains", str(chains), "--tune", str(tune), "--draws", str(draws),
                "--seed", str(base_seed), "--cores", str(cores or chains), "--out", str(out),
                "--target-accept", repr(float(target_accept))]
+        if layout is not None:
+            cmd += ["--gibbs"]
         if maxdepth != 10:
             cmd += ["--maxdepth", str(int(maxdepth))]
         if max_energy_error != 1000.0:
@@ -436,13 +457,23 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
             cmd += ["--mass-matrix-guard", repr(float(guard))]
         if init != "uniform":
             ip = pathlib.Path(d) / "init.f64"
-            x0 = _start_point(cmodel, initvals)
+            if layout is None:
+                x0 = _start_point(cmodel, initvals)
             if x0.size != dim:
                 raise ValueError(f"initial point has {x0.size} values, kernel dim is {dim}")
             x0.tofile(ip)
             cmd += ["--init", str(ip), "--init-jitter", "1" if init == "jitter+adapt_diag" else "0"]
-        subprocess.run(cmd, check=True, capture_output=True, text=True)
+        try:
+            subprocess.run(cmd, check=True, capture_output=True, text=True)
+        except subprocess.CalledProcessError as e:
+            if layout is None:
+                raise
+            raise RuntimeError(f"mojo-nuts Gibbs sampling failed: {e.stderr.strip()}") from e
         raw = json.loads(out.read_text())
+        if layout is not None:
+            if raw["settings"].get("sampler") != "nuts_gibbs":
+                raise RuntimeError("This mojo-nuts binary lacks Gibbs support; rebuild the sampler")
+            layout.restore(raw)
     if return_raw:
         return raw
     dt = raw_to_datatree(cmodel, raw, source_model=model, include_transformed=include_transformed,
@@ -536,8 +567,8 @@ def raw_to_datatree(model, raw, *, source_model=None, include_transformed: bool 
     for c in range(nc):
         for t in range(nd):
             x, parts, i = U[c, t], [], 0
-            for n_, shp in zip(sizes, shapes):
-                parts.append(x[i:i + n_].reshape(shp))
+            for v, n_, shp in zip(vv, sizes, shapes):
+                parts.append(x[i:i + n_].reshape(shp).astype(v.dtype, copy=False))
                 i += n_
             for n, val in zip(names, f(*parts)):
                 acc[n].append(np.asarray(val))
@@ -569,4 +600,6 @@ def raw_to_datatree(model, raw, *, source_model=None, include_transformed: bool 
                               sample_dims=["chain", "draw"], attrs=attrs)
     dt.attrs["sampling_time"] = raw["sample_seconds"]
     dt.attrs["sampler"] = "mojo-nuts (nuts-rs 0.18.3)"
+    if raw.get("settings", {}).get("sampler") == "nuts_gibbs":
+        dt.attrs["sampler"] += " + Gibbs"
     return dt

@@ -34,14 +34,23 @@ computed from model variables has a data-dependent size and is left alone (unsup
 """
 from __future__ import annotations
 
-from pytensor.graph.rewriting.basic import MergeOptimizer
-from pytensor.tensor.elemwise import DimShuffle, Elemwise
 import numpy as np
 from pytensor.graph.basic import Constant
-from pytensor.tensor.shape import Reshape
-from pytensor.tensor.subtensor import (AdvancedIncSubtensor, AdvancedSubtensor, advanced_inc_subtensor,
-                                       advanced_set_subtensor, indices_from_subtensor)
+from pytensor.graph.fg import FunctionGraph
+from pytensor.graph.rewriting.basic import MergeOptimizer
+from pytensor.graph.traversal import graph_inputs
+from pytensor.tensor.blockwise import Blockwise
+from pytensor.tensor.elemwise import DimShuffle, Elemwise
+from pytensor.tensor.rewriting.basic import topo_unconditional_constant_folding
 from pytensor.tensor.rewriting.elemwise import FusionOptimizer
+from pytensor.tensor.shape import Reshape
+from pytensor.tensor.subtensor import (
+    AdvancedIncSubtensor,
+    AdvancedSubtensor,
+    advanced_inc_subtensor,
+    advanced_set_subtensor,
+    indices_from_subtensor,
+)
 
 
 def _squeeze(x, axes):
@@ -259,9 +268,32 @@ def _bcast(v, B):
     return pt.broadcast_to(v, B)
 
 
+def has_constant_gather(node):
+    return (isinstance(node.op, Blockwise) and isinstance(node.op.core_op, AdvancedSubtensor)
+            and all(isinstance(v, Constant) for v in graph_inputs(node.inputs)))
+
+
+def fold_constant_gathers(fgraph):
+    """Fold batched constant categorical probabilities left by graph vectorization.
+
+    pymc-extras enumerates a vector Categorical with a Blockwise gather whose
+    indices are broadcast constants. The ordinary optimizer preserves Alloc
+    views instead of materializing them. Fold only when all leaves are fixed.
+    """
+    for node in list(fgraph.apply_nodes):
+        if node not in fgraph.apply_nodes or not has_constant_gather(node):
+            continue
+        (out,) = node.outputs
+        tmp = FunctionGraph(outputs=[out], clone=True)
+        topo_unconditional_constant_folding.apply(tmp)
+        if isinstance(tmp.outputs[0], Constant):
+            fgraph.replace(out, tmp.outputs[0], reason="fold_constant_gathers")
+
+
 def prepare(fgraph):
     """Clone ``fgraph`` and apply the pre-codegen rewrites; returns the new graph."""
     fg = fgraph.clone()
+    fold_constant_gathers(fg)
     if const_mask_to_index(fg) + sink_broadcast_dims(fg) + flatten_const_index(fg) + lift_reshape(fg):
         MergeOptimizer().rewrite(fg)
         FusionOptimizer().rewrite(fg)

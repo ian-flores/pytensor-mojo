@@ -128,8 +128,8 @@ PYTHONPATH=. pixi run python example.py  # repository checkout, not installed
 ```
 
 The first call compiles the model in about a second, and later calls are served from a
-cache. Pass parameters as `np.float64(...)` rather than Python floats, because PyTensor
-otherwise stores them as float32 constants (see [Upstream issues](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/upstream-issues.md)).
+cache. Pass parameters as `np.float64(...)` rather than Python floats, because PyMC 6.4 with
+PyTensor 3.3 can store literals as float32 constants (see [Upstream issues](https://github.com/ian-flores/pytensor-mojo/blob/main/docs/upstream-issues.md)).
 
 ## Correctness
 
@@ -169,6 +169,10 @@ otherwise stores them as float32 constants (see [Upstream issues](https://github
   from `pm.sample`, the options, predictions, model comparison, saving results
 - [Will my model run?](https://ian-flores.github.io/pytensor-mojo/reference/supported/) and
   [troubleshooting](https://ian-flores.github.io/pytensor-mojo/guide/troubleshooting/)
+- [Finite discrete variables](docs/guide/discrete.md) with marginalization or
+  `sample(model, discrete="gibbs")` on the CPU
+- [Fitting several datasets together](docs/gpu.md#fitting-many-datasets-together)
+  with the experimental many-chain GPU sampler
 - [Sampling on a GPU](https://ian-flores.github.io/pytensor-mojo/gpu/): experimental, and
   which GPUs work
 - [Benchmarks](https://ian-flores.github.io/pytensor-mojo/benchmarks/)

@@ -175,7 +175,11 @@ def flat_logp_grad(model):
         Length of ``q``.
     """
     names = [v.name for v in model.value_vars]
-    model = frozen(model)
+    return _flat_logp_grad(frozen(model), names)
+
+
+def _flat_logp_grad(model, names, *, data_replacements=None):
+    """Assemble the flat graph, optionally binding static-shape inputs for batched GPU data."""
     # freeze_dims_and_data can reorder value_vars: keep the caller's order for q
     order = sorted(range(len(names)), key=lambda k: names.index(model.value_vars[k].name))
     vv = [model.value_vars[k] for k in order]
@@ -190,6 +194,10 @@ def flat_logp_grad(model):
         i += n
     from pytensor.graph.rewriting.utils import rewrite_graph
     lp = model.logp(jacobian=True)
+    if data_replacements:
+        from pytensor.graph.replace import clone_replace
+        # Replace before optimizing, otherwise equal-valued data can be merged or folded away.
+        lp = clone_replace(lp, replace=data_replacements, rebuild_strict=False)
     # Stabilize before differentiating, as pm.Model.dlogp does (rewrite_pregrad), so that
     # log(softmax(x)) becomes log_softmax(x) and its gradient stays finite where softmax
     # underflows to 0. Not rewrite_pregrad itself: it also runs pregrad_inner_graphs, and

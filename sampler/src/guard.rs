@@ -91,6 +91,9 @@ pub struct GuardedMath<F: CpuLogpFunc> {
     /// This chain uses the draw-based estimate for the rest of warmup.
     fell_back: bool,
     stats: SharedGuardStats,
+    // Each NUTS-within-Gibbs transition starts a fresh conditional trajectory.
+    // Its metric must not be re-initialized from the starting point's gradient.
+    fixed_std: Option<Arc<[f64]>>,
 }
 
 impl<F: CpuLogpFunc> GuardedMath<F> {
@@ -104,7 +107,13 @@ impl<F: CpuLogpFunc> GuardedMath<F> {
             scales: HashMap::new(),
             fell_back: false,
             stats,
+            fixed_std: None,
         }
+    }
+
+    pub(crate) fn with_fixed_std(mut self, std: Arc<[f64]>) -> Self {
+        self.fixed_std = Some(std);
+        self
     }
 
     /// nuts-rs's draw-only update (as with `use_grad_based_estimate = false`). Counts it in
@@ -506,8 +515,13 @@ impl<F: CpuLogpFunc<ExpandedVector = Vec<f64>>> Math for GuardedMath<F> {
         fill_invalid: f64,
         clamp: (f64, f64),
     ) {
-        self.inner
-            .array_update_var_inv_std_grad(inv_std, std, gradient, fill_invalid, clamp)
+        if let Some(scale) = &self.fixed_std {
+            self.inner.read_from_slice(std, scale);
+            self.inner.array_recip(std, inv_std);
+        } else {
+            self.inner
+                .array_update_var_inv_std_grad(inv_std, std, gradient, fill_invalid, clamp)
+        }
     }
 
     fn inv_transform_normalize(

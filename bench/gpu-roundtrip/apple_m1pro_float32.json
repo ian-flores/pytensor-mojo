@@ -1,0 +1,2488 @@
+{
+ "issue": 63,
+ "dtype": "float32",
+ "reps": 200,
+ "statistic": "median and min over reps, in microseconds",
+ "machine": {
+  "platform": "macOS-27.2.1-arm64-arm-64bit",
+  "processor": "arm",
+  "gpu": "Apple M1 Pro (integrated GPU, Metal)"
+ },
+ "argv": [
+  "--reps",
+  "200",
+  "--json",
+  "bench/gpu-roundtrip/apple_m1pro_float32.json"
+ ],
+ "results": [
+  {
+   "path": "large_data",
+   "model": "poisson",
+   "rows": 10000,
+   "dim": 6,
+   "dtype": "float32",
+   "variant": "baseline",
+   "options": {
+    "profile": false,
+    "device_reduce": false,
+    "host_buffers": false
+   },
+   "device_reduce": [
+    0
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    40
+   ],
+   "partials_per_thread": [
+    8
+   ],
+   "bytes_up_per_call": 24,
+   "bytes_down_per_call": 1280,
+   "call_us": {
+    "median": 849.54,
+    "min": 659.12
+   },
+   "profiled_call_us": {
+    "median": 1259.06,
+    "min": 998.96
+   },
+   "sync_empty_us": 192.49,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 382.0,
+     "min": 306.0
+    },
+    "kernel": {
+     "median": 487.0,
+     "min": 317.0
+    },
+    "d2h_partials": {
+     "median": 378.5,
+     "min": 328.0
+    },
+    "host_reduce": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "cpu_code": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "ctypes": {
+     "median": 6.62,
+     "min": 4.33
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "poisson",
+   "rows": 10000,
+   "dim": 6,
+   "dtype": "float32",
+   "variant": "device_reduce",
+   "options": {
+    "profile": false,
+    "device_reduce": true,
+    "host_buffers": false
+   },
+   "device_reduce": [
+    8
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    40
+   ],
+   "partials_per_thread": [
+    8
+   ],
+   "bytes_up_per_call": 24,
+   "bytes_down_per_call": 8192,
+   "call_us": {
+    "median": 912.4,
+    "min": 764.71
+   },
+   "profiled_call_us": {
+    "median": 1501.85,
+    "min": 1212.92
+   },
+   "sync_empty_us": 190.21,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 365.0,
+     "min": 278.0
+    },
+    "kernel": {
+     "median": 484.5,
+     "min": 341.0
+    },
+    "device_reduce": {
+     "median": 232.0,
+     "min": 185.0
+    },
+    "d2h_partials": {
+     "median": 390.0,
+     "min": 312.0
+    },
+    "host_reduce": {
+     "median": 1.0,
+     "min": 0.0
+    },
+    "cpu_code": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "ctypes": {
+     "median": 9.29,
+     "min": 4.42
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "poisson",
+   "rows": 10000,
+   "dim": 6,
+   "dtype": "float32",
+   "variant": "host_buffers",
+   "options": {
+    "profile": false,
+    "device_reduce": false,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    0
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    40
+   ],
+   "partials_per_thread": [
+    8
+   ],
+   "bytes_up_per_call": 24,
+   "bytes_down_per_call": 1280,
+   "call_us": {
+    "median": 510.96,
+    "min": 390.21
+   },
+   "profiled_call_us": {
+    "median": 948.77,
+    "min": 803.08
+   },
+   "sync_empty_us": 203.15,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 223.0,
+     "min": 174.0
+    },
+    "kernel": {
+     "median": 481.5,
+     "min": 402.0
+    },
+    "d2h_partials": {
+     "median": 223.0,
+     "min": 163.0
+    },
+    "copy_out": {
+     "median": 6.0,
+     "min": 5.0
+    },
+    "host_reduce": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "cpu_code": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "ctypes": {
+     "median": 7.21,
+     "min": 4.38
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "poisson",
+   "rows": 10000,
+   "dim": 6,
+   "dtype": "float32",
+   "variant": "both",
+   "options": {
+    "profile": false,
+    "device_reduce": true,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    8
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    40
+   ],
+   "partials_per_thread": [
+    8
+   ],
+   "bytes_up_per_call": 24,
+   "bytes_down_per_call": 8192,
+   "call_us": {
+    "median": 548.21,
+    "min": 417.25
+   },
+   "profiled_call_us": {
+    "median": 1303.08,
+    "min": 1099.58
+   },
+   "sync_empty_us": 211.34,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 240.5,
+     "min": 183.0
+    },
+    "kernel": {
+     "median": 506.0,
+     "min": 439.0
+    },
+    "device_reduce": {
+     "median": 250.0,
+     "min": 205.0
+    },
+    "d2h_partials": {
+     "median": 239.5,
+     "min": 191.0
+    },
+    "copy_out": {
+     "median": 38.0,
+     "min": 35.0
+    },
+    "host_reduce": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "cpu_code": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "ctypes": {
+     "median": 9.33,
+     "min": 4.42
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "poisson",
+   "rows": 10000,
+   "dim": 6,
+   "dtype": "float32",
+   "variant": "default",
+   "options": {
+    "profile": false,
+    "device_reduce": null,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    0
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    40
+   ],
+   "partials_per_thread": [
+    8
+   ],
+   "bytes_up_per_call": 24,
+   "bytes_down_per_call": 1280,
+   "call_us": {
+    "median": 502.58,
+    "min": 367.21
+   },
+   "profiled_call_us": {
+    "median": 1022.31,
+    "min": 775.12
+   },
+   "sync_empty_us": 263.07,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 242.0,
+     "min": 187.0
+    },
+    "kernel": {
+     "median": 513.0,
+     "min": 375.0
+    },
+    "d2h_partials": {
+     "median": 238.0,
+     "min": 182.0
+    },
+    "copy_out": {
+     "median": 6.0,
+     "min": 5.0
+    },
+    "host_reduce": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "cpu_code": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "ctypes": {
+     "median": 11.81,
+     "min": 4.5
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "poisson",
+   "rows": 100000,
+   "dim": 6,
+   "dtype": "float32",
+   "variant": "baseline",
+   "options": {
+    "profile": false,
+    "device_reduce": false,
+    "host_buffers": false
+   },
+   "device_reduce": [
+    0
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    391
+   ],
+   "partials_per_thread": [
+    8
+   ],
+   "bytes_up_per_call": 24,
+   "bytes_down_per_call": 12512,
+   "call_us": {
+    "median": 1264.4,
+    "min": 1000.88
+   },
+   "profiled_call_us": {
+    "median": 1560.4,
+    "min": 1316.5
+   },
+   "sync_empty_us": 201.24,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 386.5,
+     "min": 272.0
+    },
+    "kernel": {
+     "median": 703.5,
+     "min": 521.0
+    },
+    "d2h_partials": {
+     "median": 454.0,
+     "min": 366.0
+    },
+    "host_reduce": {
+     "median": 1.0,
+     "min": 0.0
+    },
+    "cpu_code": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "ctypes": {
+     "median": 15.77,
+     "min": 5.5
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "poisson",
+   "rows": 100000,
+   "dim": 6,
+   "dtype": "float32",
+   "variant": "device_reduce",
+   "options": {
+    "profile": false,
+    "device_reduce": true,
+    "host_buffers": false
+   },
+   "device_reduce": [
+    8
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    391
+   ],
+   "partials_per_thread": [
+    8
+   ],
+   "bytes_up_per_call": 24,
+   "bytes_down_per_call": 8192,
+   "call_us": {
+    "median": 1192.85,
+    "min": 962.42
+   },
+   "profiled_call_us": {
+    "median": 1899.63,
+    "min": 1577.67
+   },
+   "sync_empty_us": 217.93,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 402.0,
+     "min": 291.0
+    },
+    "kernel": {
+     "median": 707.0,
+     "min": 621.0
+    },
+    "device_reduce": {
+     "median": 286.0,
+     "min": 217.0
+    },
+    "d2h_partials": {
+     "median": 449.0,
+     "min": 330.0
+    },
+    "host_reduce": {
+     "median": 1.0,
+     "min": 0.0
+    },
+    "cpu_code": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "ctypes": {
+     "median": 18.17,
+     "min": 6.17
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "poisson",
+   "rows": 100000,
+   "dim": 6,
+   "dtype": "float32",
+   "variant": "host_buffers",
+   "options": {
+    "profile": false,
+    "device_reduce": false,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    0
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    391
+   ],
+   "partials_per_thread": [
+    8
+   ],
+   "bytes_up_per_call": 24,
+   "bytes_down_per_call": 12512,
+   "call_us": {
+    "median": 770.83,
+    "min": 721.71
+   },
+   "profiled_call_us": {
+    "median": 1252.48,
+    "min": 1114.38
+   },
+   "sync_empty_us": 188.6,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 242.0,
+     "min": 192.0
+    },
+    "kernel": {
+     "median": 690.0,
+     "min": 627.0
+    },
+    "d2h_partials": {
+     "median": 241.5,
+     "min": 198.0
+    },
+    "copy_out": {
+     "median": 60.0,
+     "min": 12.0
+    },
+    "host_reduce": {
+     "median": 0.5,
+     "min": 0.0
+    },
+    "cpu_code": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "ctypes": {
+     "median": 10.52,
+     "min": 5.38
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "poisson",
+   "rows": 100000,
+   "dim": 6,
+   "dtype": "float32",
+   "variant": "both",
+   "options": {
+    "profile": false,
+    "device_reduce": true,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    8
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    391
+   ],
+   "partials_per_thread": [
+    8
+   ],
+   "bytes_up_per_call": 24,
+   "bytes_down_per_call": 8192,
+   "call_us": {
+    "median": 768.38,
+    "min": 689.5
+   },
+   "profiled_call_us": {
+    "median": 1487.15,
+    "min": 1315.04
+   },
+   "sync_empty_us": 221.59,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 235.0,
+     "min": 194.0
+    },
+    "kernel": {
+     "median": 688.5,
+     "min": 641.0
+    },
+    "device_reduce": {
+     "median": 264.0,
+     "min": 220.0
+    },
+    "d2h_partials": {
+     "median": 236.0,
+     "min": 187.0
+    },
+    "copy_out": {
+     "median": 38.5,
+     "min": 36.0
+    },
+    "host_reduce": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "cpu_code": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "ctypes": {
+     "median": 13.12,
+     "min": 5.42
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "poisson",
+   "rows": 100000,
+   "dim": 6,
+   "dtype": "float32",
+   "variant": "default",
+   "options": {
+    "profile": false,
+    "device_reduce": null,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    8
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    391
+   ],
+   "partials_per_thread": [
+    8
+   ],
+   "bytes_up_per_call": 24,
+   "bytes_down_per_call": 8192,
+   "call_us": {
+    "median": 760.73,
+    "min": 688.79
+   },
+   "profiled_call_us": {
+    "median": 1569.4,
+    "min": 1376.21
+   },
+   "sync_empty_us": 202.15,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 247.5,
+     "min": 192.0
+    },
+    "kernel": {
+     "median": 711.0,
+     "min": 651.0
+    },
+    "device_reduce": {
+     "median": 286.5,
+     "min": 229.0
+    },
+    "d2h_partials": {
+     "median": 243.0,
+     "min": 202.0
+    },
+    "copy_out": {
+     "median": 39.0,
+     "min": 37.0
+    },
+    "host_reduce": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "cpu_code": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "ctypes": {
+     "median": 14.98,
+     "min": 5.83
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "poisson",
+   "rows": 1000000,
+   "dim": 6,
+   "dtype": "float32",
+   "variant": "baseline",
+   "options": {
+    "profile": false,
+    "device_reduce": false,
+    "host_buffers": false
+   },
+   "device_reduce": [
+    0
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    3907
+   ],
+   "partials_per_thread": [
+    8
+   ],
+   "bytes_up_per_call": 24,
+   "bytes_down_per_call": 125024,
+   "call_us": {
+    "median": 2057.48,
+    "min": 1891.38
+   },
+   "profiled_call_us": {
+    "median": 2444.35,
+    "min": 2212.12
+   },
+   "sync_empty_us": 193.23,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 398.5,
+     "min": 301.0
+    },
+    "kernel": {
+     "median": 993.5,
+     "min": 912.0
+    },
+    "d2h_partials": {
+     "median": 1015.5,
+     "min": 920.0
+    },
+    "host_reduce": {
+     "median": 5.0,
+     "min": 4.0
+    },
+    "cpu_code": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "ctypes": {
+     "median": 18.92,
+     "min": 5.62
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "poisson",
+   "rows": 1000000,
+   "dim": 6,
+   "dtype": "float32",
+   "variant": "device_reduce",
+   "options": {
+    "profile": false,
+    "device_reduce": true,
+    "host_buffers": false
+   },
+   "device_reduce": [
+    8
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    3907
+   ],
+   "partials_per_thread": [
+    8
+   ],
+   "bytes_up_per_call": 24,
+   "bytes_down_per_call": 8192,
+   "call_us": {
+    "median": 1472.04,
+    "min": 1323.96
+   },
+   "profiled_call_us": {
+    "median": 2241.54,
+    "min": 1936.79
+   },
+   "sync_empty_us": 204.5,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 406.5,
+     "min": 296.0
+    },
+    "kernel": {
+     "median": 995.0,
+     "min": 923.0
+    },
+    "device_reduce": {
+     "median": 334.0,
+     "min": 261.0
+    },
+    "d2h_partials": {
+     "median": 448.5,
+     "min": 350.0
+    },
+    "host_reduce": {
+     "median": 1.0,
+     "min": 0.0
+    },
+    "cpu_code": {
+     "median": 0.5,
+     "min": 0.0
+    },
+    "ctypes": {
+     "median": 21.67,
+     "min": 7.54
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "poisson",
+   "rows": 1000000,
+   "dim": 6,
+   "dtype": "float32",
+   "variant": "host_buffers",
+   "options": {
+    "profile": false,
+    "device_reduce": false,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    0
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    3907
+   ],
+   "partials_per_thread": [
+    8
+   ],
+   "bytes_up_per_call": 24,
+   "bytes_down_per_call": 125024,
+   "call_us": {
+    "median": 1661.38,
+    "min": 1539.25
+   },
+   "profiled_call_us": {
+    "median": 2086.81,
+    "min": 1926.08
+   },
+   "sync_empty_us": 196.91,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 258.5,
+     "min": 190.0
+    },
+    "kernel": {
+     "median": 964.0,
+     "min": 909.0
+    },
+    "d2h_partials": {
+     "median": 252.0,
+     "min": 206.0
+    },
+    "copy_out": {
+     "median": 587.0,
+     "min": 552.0
+    },
+    "host_reduce": {
+     "median": 4.0,
+     "min": 3.0
+    },
+    "cpu_code": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "ctypes": {
+     "median": 12.1,
+     "min": 4.5
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "poisson",
+   "rows": 1000000,
+   "dim": 6,
+   "dtype": "float32",
+   "variant": "both",
+   "options": {
+    "profile": false,
+    "device_reduce": true,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    8
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    3907
+   ],
+   "partials_per_thread": [
+    8
+   ],
+   "bytes_up_per_call": 24,
+   "bytes_down_per_call": 8192,
+   "call_us": {
+    "median": 1056.06,
+    "min": 982.46
+   },
+   "profiled_call_us": {
+    "median": 1804.38,
+    "min": 1625.83
+   },
+   "sync_empty_us": 198.37,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 232.0,
+     "min": 182.0
+    },
+    "kernel": {
+     "median": 960.5,
+     "min": 904.0
+    },
+    "device_reduce": {
+     "median": 310.0,
+     "min": 266.0
+    },
+    "d2h_partials": {
+     "median": 231.0,
+     "min": 194.0
+    },
+    "copy_out": {
+     "median": 39.0,
+     "min": 36.0
+    },
+    "host_reduce": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "cpu_code": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "ctypes": {
+     "median": 14.54,
+     "min": 5.75
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "poisson",
+   "rows": 1000000,
+   "dim": 6,
+   "dtype": "float32",
+   "variant": "default",
+   "options": {
+    "profile": false,
+    "device_reduce": null,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    8
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    3907
+   ],
+   "partials_per_thread": [
+    8
+   ],
+   "bytes_up_per_call": 24,
+   "bytes_down_per_call": 8192,
+   "call_us": {
+    "median": 1085.6,
+    "min": 993.54
+   },
+   "profiled_call_us": {
+    "median": 1847.94,
+    "min": 1624.5
+   },
+   "sync_empty_us": 190.72,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 245.0,
+     "min": 176.0
+    },
+    "kernel": {
+     "median": 977.0,
+     "min": 906.0
+    },
+    "device_reduce": {
+     "median": 324.5,
+     "min": 236.0
+    },
+    "d2h_partials": {
+     "median": 231.0,
+     "min": 190.0
+    },
+    "copy_out": {
+     "median": 39.0,
+     "min": 7.0
+    },
+    "host_reduce": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "cpu_code": {
+     "median": 1.0,
+     "min": 0.0
+    },
+    "ctypes": {
+     "median": 17.21,
+     "min": 5.08
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "row_effects",
+   "rows": 10000,
+   "dim": 10002,
+   "dtype": "float32",
+   "variant": "baseline",
+   "options": {
+    "profile": false,
+    "device_reduce": false,
+    "host_buffers": false
+   },
+   "device_reduce": [
+    0
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    40
+   ],
+   "partials_per_thread": [
+    5
+   ],
+   "bytes_up_per_call": 40008,
+   "bytes_down_per_call": 40800,
+   "call_us": {
+    "median": 1579.88,
+    "min": 1349.71
+   },
+   "profiled_call_us": {
+    "median": 2413.52,
+    "min": 1946.88
+   },
+   "sync_empty_us": 187.43,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 397.5,
+     "min": 303.0
+    },
+    "pack_rows": {
+     "median": 4.0,
+     "min": 3.0
+    },
+    "h2d_rows": {
+     "median": 398.5,
+     "min": 263.0
+    },
+    "kernel": {
+     "median": 526.0,
+     "min": 426.0
+    },
+    "d2h_partials": {
+     "median": 397.0,
+     "min": 299.0
+    },
+    "d2h_rows": {
+     "median": 591.0,
+     "min": 486.0
+    },
+    "host_reduce": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "unpack_rows": {
+     "median": 4.0,
+     "min": 3.0
+    },
+    "cpu_code": {
+     "median": 11.0,
+     "min": 7.0
+    },
+    "ctypes": {
+     "median": 19.6,
+     "min": 5.54
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "row_effects",
+   "rows": 10000,
+   "dim": 10002,
+   "dtype": "float32",
+   "variant": "device_reduce",
+   "options": {
+    "profile": false,
+    "device_reduce": true,
+    "host_buffers": false
+   },
+   "device_reduce": [
+    5
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    40
+   ],
+   "partials_per_thread": [
+    5
+   ],
+   "bytes_up_per_call": 40008,
+   "bytes_down_per_call": 45120,
+   "call_us": {
+    "median": 1608.35,
+    "min": 1394.58
+   },
+   "profiled_call_us": {
+    "median": 3126.38,
+    "min": 2309.67
+   },
+   "sync_empty_us": 261.54,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 435.0,
+     "min": 333.0
+    },
+    "pack_rows": {
+     "median": 4.0,
+     "min": 3.0
+    },
+    "h2d_rows": {
+     "median": 425.5,
+     "min": 299.0
+    },
+    "kernel": {
+     "median": 565.0,
+     "min": 460.0
+    },
+    "device_reduce": {
+     "median": 314.5,
+     "min": 218.0
+    },
+    "d2h_partials": {
+     "median": 444.5,
+     "min": 340.0
+    },
+    "d2h_rows": {
+     "median": 638.5,
+     "min": 528.0
+    },
+    "host_reduce": {
+     "median": 1.0,
+     "min": 0.0
+    },
+    "unpack_rows": {
+     "median": 4.0,
+     "min": 3.0
+    },
+    "cpu_code": {
+     "median": 12.0,
+     "min": 8.0
+    },
+    "ctypes": {
+     "median": 28.29,
+     "min": 9.83
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "row_effects",
+   "rows": 10000,
+   "dim": 10002,
+   "dtype": "float32",
+   "variant": "host_buffers",
+   "options": {
+    "profile": false,
+    "device_reduce": false,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    0
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    40
+   ],
+   "partials_per_thread": [
+    5
+   ],
+   "bytes_up_per_call": 40008,
+   "bytes_down_per_call": 40800,
+   "call_us": {
+    "median": 955.94,
+    "min": 619.17
+   },
+   "profiled_call_us": {
+    "median": 2119.1,
+    "min": 1546.96
+   },
+   "sync_empty_us": 288.62,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 308.0,
+     "min": 218.0
+    },
+    "pack_rows": {
+     "median": 4.0,
+     "min": 3.0
+    },
+    "h2d_rows": {
+     "median": 279.5,
+     "min": 203.0
+    },
+    "kernel": {
+     "median": 572.5,
+     "min": 444.0
+    },
+    "d2h_partials": {
+     "median": 279.0,
+     "min": 187.0
+    },
+    "d2h_rows": {
+     "median": 275.0,
+     "min": 204.0
+    },
+    "copy_out": {
+     "median": 199.0,
+     "min": 34.0
+    },
+    "host_reduce": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "unpack_rows": {
+     "median": 4.0,
+     "min": 3.0
+    },
+    "cpu_code": {
+     "median": 11.0,
+     "min": 8.0
+    },
+    "ctypes": {
+     "median": 28.02,
+     "min": 11.17
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "row_effects",
+   "rows": 10000,
+   "dim": 10002,
+   "dtype": "float32",
+   "variant": "both",
+   "options": {
+    "profile": false,
+    "device_reduce": true,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    5
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    40
+   ],
+   "partials_per_thread": [
+    5
+   ],
+   "bytes_up_per_call": 40008,
+   "bytes_down_per_call": 45120,
+   "call_us": {
+    "median": 799.08,
+    "min": 718.42
+   },
+   "profiled_call_us": {
+    "median": 1997.77,
+    "min": 1722.83
+   },
+   "sync_empty_us": 197.13,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 243.0,
+     "min": 199.0
+    },
+    "pack_rows": {
+     "median": 4.0,
+     "min": 3.0
+    },
+    "h2d_rows": {
+     "median": 238.0,
+     "min": 194.0
+    },
+    "kernel": {
+     "median": 500.0,
+     "min": 427.0
+    },
+    "device_reduce": {
+     "median": 271.0,
+     "min": 219.0
+    },
+    "d2h_partials": {
+     "median": 233.0,
+     "min": 185.0
+    },
+    "d2h_rows": {
+     "median": 237.0,
+     "min": 189.0
+    },
+    "copy_out": {
+     "median": 212.0,
+     "min": 196.0
+    },
+    "host_reduce": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "unpack_rows": {
+     "median": 4.0,
+     "min": 3.0
+    },
+    "cpu_code": {
+     "median": 9.0,
+     "min": 7.0
+    },
+    "ctypes": {
+     "median": 14.9,
+     "min": 5.33
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "row_effects",
+   "rows": 10000,
+   "dim": 10002,
+   "dtype": "float32",
+   "variant": "default",
+   "options": {
+    "profile": false,
+    "device_reduce": null,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    0
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    40
+   ],
+   "partials_per_thread": [
+    5
+   ],
+   "bytes_up_per_call": 40008,
+   "bytes_down_per_call": 40800,
+   "call_us": {
+    "median": 814.21,
+    "min": 707.12
+   },
+   "profiled_call_us": {
+    "median": 1705.85,
+    "min": 1481.08
+   },
+   "sync_empty_us": 207.19,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 243.0,
+     "min": 198.0
+    },
+    "pack_rows": {
+     "median": 4.0,
+     "min": 3.0
+    },
+    "h2d_rows": {
+     "median": 238.0,
+     "min": 190.0
+    },
+    "kernel": {
+     "median": 506.0,
+     "min": 409.0
+    },
+    "d2h_partials": {
+     "median": 228.5,
+     "min": 192.0
+    },
+    "d2h_rows": {
+     "median": 237.0,
+     "min": 190.0
+    },
+    "copy_out": {
+     "median": 189.5,
+     "min": 180.0
+    },
+    "host_reduce": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "unpack_rows": {
+     "median": 4.0,
+     "min": 3.0
+    },
+    "cpu_code": {
+     "median": 9.0,
+     "min": 7.0
+    },
+    "ctypes": {
+     "median": 13.33,
+     "min": 5.08
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "row_effects",
+   "rows": 100000,
+   "dim": 100002,
+   "dtype": "float32",
+   "variant": "baseline",
+   "options": {
+    "profile": false,
+    "device_reduce": false,
+    "host_buffers": false
+   },
+   "device_reduce": [
+    0
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    391
+   ],
+   "partials_per_thread": [
+    5
+   ],
+   "bytes_up_per_call": 400008,
+   "bytes_down_per_call": 407820,
+   "call_us": {
+    "median": 4166.73,
+    "min": 3643.83
+   },
+   "profiled_call_us": {
+    "median": 4952.37,
+    "min": 4285.21
+   },
+   "sync_empty_us": 213.19,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 444.0,
+     "min": 332.0
+    },
+    "pack_rows": {
+     "median": 36.0,
+     "min": 32.0
+    },
+    "h2d_rows": {
+     "median": 413.0,
+     "min": 310.0
+    },
+    "kernel": {
+     "median": 910.5,
+     "min": 849.0
+    },
+    "d2h_partials": {
+     "median": 443.0,
+     "min": 349.0
+    },
+    "d2h_rows": {
+     "median": 2402.0,
+     "min": 1816.0
+    },
+    "host_reduce": {
+     "median": 1.0,
+     "min": 0.0
+    },
+    "unpack_rows": {
+     "median": 35.0,
+     "min": 32.0
+    },
+    "cpu_code": {
+     "median": 82.0,
+     "min": 69.0
+    },
+    "ctypes": {
+     "median": 24.88,
+     "min": 11.67
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "row_effects",
+   "rows": 100000,
+   "dim": 100002,
+   "dtype": "float32",
+   "variant": "device_reduce",
+   "options": {
+    "profile": false,
+    "device_reduce": true,
+    "host_buffers": false
+   },
+   "device_reduce": [
+    5
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    391
+   ],
+   "partials_per_thread": [
+    5
+   ],
+   "bytes_up_per_call": 400008,
+   "bytes_down_per_call": 405120,
+   "call_us": {
+    "median": 4107.12,
+    "min": 3331.25
+   },
+   "profiled_call_us": {
+    "median": 5042.44,
+    "min": 4586.25
+   },
+   "sync_empty_us": 204.68,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 422.5,
+     "min": 289.0
+    },
+    "pack_rows": {
+     "median": 35.0,
+     "min": 33.0
+    },
+    "h2d_rows": {
+     "median": 404.0,
+     "min": 293.0
+    },
+    "kernel": {
+     "median": 903.0,
+     "min": 825.0
+    },
+    "device_reduce": {
+     "median": 303.0,
+     "min": 250.0
+    },
+    "d2h_partials": {
+     "median": 411.0,
+     "min": 337.0
+    },
+    "d2h_rows": {
+     "median": 2336.0,
+     "min": 2178.0
+    },
+    "host_reduce": {
+     "median": 1.0,
+     "min": 0.0
+    },
+    "unpack_rows": {
+     "median": 34.0,
+     "min": 32.0
+    },
+    "cpu_code": {
+     "median": 84.0,
+     "min": 71.0
+    },
+    "ctypes": {
+     "median": 24.46,
+     "min": 10.25
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "row_effects",
+   "rows": 100000,
+   "dim": 100002,
+   "dtype": "float32",
+   "variant": "host_buffers",
+   "options": {
+    "profile": false,
+    "device_reduce": false,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    0
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    391
+   ],
+   "partials_per_thread": [
+    5
+   ],
+   "bytes_up_per_call": 400008,
+   "bytes_down_per_call": 407820,
+   "call_us": {
+    "median": 3280.04,
+    "min": 1962.75
+   },
+   "profiled_call_us": {
+    "median": 4605.85,
+    "min": 3142.33
+   },
+   "sync_empty_us": 200.5,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 599.0,
+     "min": 267.0
+    },
+    "pack_rows": {
+     "median": 35.0,
+     "min": 33.0
+    },
+    "h2d_rows": {
+     "median": 300.0,
+     "min": 210.0
+    },
+    "kernel": {
+     "median": 924.0,
+     "min": 622.0
+    },
+    "d2h_partials": {
+     "median": 262.0,
+     "min": 188.0
+    },
+    "d2h_rows": {
+     "median": 274.0,
+     "min": 171.0
+    },
+    "copy_out": {
+     "median": 2009.0,
+     "min": 523.0
+    },
+    "host_reduce": {
+     "median": 1.0,
+     "min": 0.0
+    },
+    "unpack_rows": {
+     "median": 34.0,
+     "min": 32.0
+    },
+    "cpu_code": {
+     "median": 79.5,
+     "min": 70.0
+    },
+    "ctypes": {
+     "median": 27.58,
+     "min": 10.46
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "row_effects",
+   "rows": 100000,
+   "dim": 100002,
+   "dtype": "float32",
+   "variant": "both",
+   "options": {
+    "profile": false,
+    "device_reduce": true,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    5
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    391
+   ],
+   "partials_per_thread": [
+    5
+   ],
+   "bytes_up_per_call": 400008,
+   "bytes_down_per_call": 405120,
+   "call_us": {
+    "median": 3314.73,
+    "min": 2902.75
+   },
+   "profiled_call_us": {
+    "median": 4662.5,
+    "min": 3882.71
+   },
+   "sync_empty_us": 198.44,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 546.0,
+     "min": 194.0
+    },
+    "pack_rows": {
+     "median": 35.0,
+     "min": 33.0
+    },
+    "h2d_rows": {
+     "median": 279.0,
+     "min": 186.0
+    },
+    "kernel": {
+     "median": 899.0,
+     "min": 728.0
+    },
+    "device_reduce": {
+     "median": 307.0,
+     "min": 223.0
+    },
+    "d2h_partials": {
+     "median": 239.0,
+     "min": 184.0
+    },
+    "d2h_rows": {
+     "median": 261.0,
+     "min": 195.0
+    },
+    "copy_out": {
+     "median": 1884.0,
+     "min": 1777.0
+    },
+    "host_reduce": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "unpack_rows": {
+     "median": 34.0,
+     "min": 31.0
+    },
+    "cpu_code": {
+     "median": 77.0,
+     "min": 67.0
+    },
+    "ctypes": {
+     "median": 24.02,
+     "min": 7.21
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "row_effects",
+   "rows": 100000,
+   "dim": 100002,
+   "dtype": "float32",
+   "variant": "default",
+   "options": {
+    "profile": false,
+    "device_reduce": null,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    0
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    391
+   ],
+   "partials_per_thread": [
+    5
+   ],
+   "bytes_up_per_call": 400008,
+   "bytes_down_per_call": 407820,
+   "call_us": {
+    "median": 3419.29,
+    "min": 2987.29
+   },
+   "profiled_call_us": {
+    "median": 4836.02,
+    "min": 4010.04
+   },
+   "sync_empty_us": 215.92,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 604.0,
+     "min": 274.0
+    },
+    "pack_rows": {
+     "median": 38.0,
+     "min": 33.0
+    },
+    "h2d_rows": {
+     "median": 303.0,
+     "min": 214.0
+    },
+    "kernel": {
+     "median": 950.5,
+     "min": 860.0
+    },
+    "d2h_partials": {
+     "median": 264.5,
+     "min": 202.0
+    },
+    "d2h_rows": {
+     "median": 276.0,
+     "min": 205.0
+    },
+    "copy_out": {
+     "median": 2120.0,
+     "min": 1861.0
+    },
+    "host_reduce": {
+     "median": 1.0,
+     "min": 0.0
+    },
+    "unpack_rows": {
+     "median": 38.0,
+     "min": 32.0
+    },
+    "cpu_code": {
+     "median": 90.0,
+     "min": 70.0
+    },
+    "ctypes": {
+     "median": 28.56,
+     "min": 9.04
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "row_effects",
+   "rows": 1000000,
+   "dim": 1000002,
+   "dtype": "float32",
+   "variant": "baseline",
+   "options": {
+    "profile": false,
+    "device_reduce": false,
+    "host_buffers": false
+   },
+   "device_reduce": [
+    0
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    3907
+   ],
+   "partials_per_thread": [
+    5
+   ],
+   "bytes_up_per_call": 4000008,
+   "bytes_down_per_call": 4078140,
+   "call_us": {
+    "median": 26014.06,
+    "min": 23176.29
+   },
+   "profiled_call_us": {
+    "median": 27376.58,
+    "min": 21764.67
+   },
+   "sync_empty_us": 251.76,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 804.0,
+     "min": 423.0
+    },
+    "pack_rows": {
+     "median": 375.0,
+     "min": 326.0
+    },
+    "h2d_rows": {
+     "median": 666.0,
+     "min": 512.0
+    },
+    "kernel": {
+     "median": 1510.0,
+     "min": 817.0
+    },
+    "d2h_partials": {
+     "median": 871.5,
+     "min": 607.0
+    },
+    "d2h_rows": {
+     "median": 20661.0,
+     "min": 10616.0
+    },
+    "host_reduce": {
+     "median": 5.0,
+     "min": 4.0
+    },
+    "unpack_rows": {
+     "median": 365.5,
+     "min": 321.0
+    },
+    "cpu_code": {
+     "median": 1534.5,
+     "min": 1291.0
+    },
+    "ctypes": {
+     "median": 100.17,
+     "min": 72.88
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "row_effects",
+   "rows": 1000000,
+   "dim": 1000002,
+   "dtype": "float32",
+   "variant": "device_reduce",
+   "options": {
+    "profile": false,
+    "device_reduce": true,
+    "host_buffers": false
+   },
+   "device_reduce": [
+    5
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    3907
+   ],
+   "partials_per_thread": [
+    5
+   ],
+   "bytes_up_per_call": 4000008,
+   "bytes_down_per_call": 4005120,
+   "call_us": {
+    "median": 24440.63,
+    "min": 22564.17
+   },
+   "profiled_call_us": {
+    "median": 24846.31,
+    "min": 23677.62
+   },
+   "sync_empty_us": 184.78,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 563.5,
+     "min": 371.0
+    },
+    "pack_rows": {
+     "median": 338.0,
+     "min": 322.0
+    },
+    "h2d_rows": {
+     "median": 581.5,
+     "min": 421.0
+    },
+    "kernel": {
+     "median": 1481.0,
+     "min": 820.0
+    },
+    "device_reduce": {
+     "median": 359.5,
+     "min": 305.0
+    },
+    "d2h_partials": {
+     "median": 411.0,
+     "min": 277.0
+    },
+    "d2h_rows": {
+     "median": 19276.5,
+     "min": 18326.0
+    },
+    "host_reduce": {
+     "median": 1.0,
+     "min": 0.0
+    },
+    "unpack_rows": {
+     "median": 333.0,
+     "min": 318.0
+    },
+    "cpu_code": {
+     "median": 1318.0,
+     "min": 1201.0
+    },
+    "ctypes": {
+     "median": 81.23,
+     "min": 67.67
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "row_effects",
+   "rows": 1000000,
+   "dim": 1000002,
+   "dtype": "float32",
+   "variant": "host_buffers",
+   "options": {
+    "profile": false,
+    "device_reduce": false,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    0
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    3907
+   ],
+   "partials_per_thread": [
+    5
+   ],
+   "bytes_up_per_call": 4000008,
+   "bytes_down_per_call": 4078140,
+   "call_us": {
+    "median": 23053.44,
+    "min": 21324.88
+   },
+   "profiled_call_us": {
+    "median": 26712.15,
+    "min": 23391.96
+   },
+   "sync_empty_us": 218.63,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 659.5,
+     "min": 303.0
+    },
+    "pack_rows": {
+     "median": 364.0,
+     "min": 326.0
+    },
+    "h2d_rows": {
+     "median": 460.5,
+     "min": 326.0
+    },
+    "kernel": {
+     "median": 1518.5,
+     "min": 778.0
+    },
+    "d2h_partials": {
+     "median": 302.0,
+     "min": 206.0
+    },
+    "d2h_rows": {
+     "median": 334.5,
+     "min": 249.0
+    },
+    "copy_out": {
+     "median": 20874.5,
+     "min": 18650.0
+    },
+    "host_reduce": {
+     "median": 4.0,
+     "min": 3.0
+    },
+    "unpack_rows": {
+     "median": 354.0,
+     "min": 323.0
+    },
+    "cpu_code": {
+     "median": 1513.0,
+     "min": 695.0
+    },
+    "ctypes": {
+     "median": 94.04,
+     "min": 28.29
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "row_effects",
+   "rows": 1000000,
+   "dim": 1000002,
+   "dtype": "float32",
+   "variant": "both",
+   "options": {
+    "profile": false,
+    "device_reduce": true,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    5
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    3907
+   ],
+   "partials_per_thread": [
+    5
+   ],
+   "bytes_up_per_call": 4000008,
+   "bytes_down_per_call": 4005120,
+   "call_us": {
+    "median": 24140.52,
+    "min": 21699.25
+   },
+   "profiled_call_us": {
+    "median": 26327.48,
+    "min": 23263.12
+   },
+   "sync_empty_us": 222.22,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 673.5,
+     "min": 322.0
+    },
+    "pack_rows": {
+     "median": 351.0,
+     "min": 325.0
+    },
+    "h2d_rows": {
+     "median": 461.5,
+     "min": 317.0
+    },
+    "kernel": {
+     "median": 1524.5,
+     "min": 979.0
+    },
+    "device_reduce": {
+     "median": 422.0,
+     "min": 289.0
+    },
+    "d2h_partials": {
+     "median": 253.5,
+     "min": 189.0
+    },
+    "d2h_rows": {
+     "median": 329.0,
+     "min": 256.0
+    },
+    "copy_out": {
+     "median": 19911.5,
+     "min": 17867.0
+    },
+    "host_reduce": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "unpack_rows": {
+     "median": 347.5,
+     "min": 320.0
+    },
+    "cpu_code": {
+     "median": 1467.0,
+     "min": 1193.0
+    },
+    "ctypes": {
+     "median": 92.88,
+     "min": 72.38
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "large_data",
+   "model": "row_effects",
+   "rows": 1000000,
+   "dim": 1000002,
+   "dtype": "float32",
+   "variant": "default",
+   "options": {
+    "profile": false,
+    "device_reduce": null,
+    "host_buffers": true
+   },
+   "device_reduce": [
+    5
+   ],
+   "gpu_loops": 1,
+   "threads": [
+    3907
+   ],
+   "partials_per_thread": [
+    5
+   ],
+   "bytes_up_per_call": 4000008,
+   "bytes_down_per_call": 4005120,
+   "call_us": {
+    "median": 23812.71,
+    "min": 20939.58
+   },
+   "profiled_call_us": {
+    "median": 24671.62,
+    "min": 18262.67
+   },
+   "sync_empty_us": 182.14,
+   "stages_us": {
+    "pack_params": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "h2d_params": {
+     "median": 681.5,
+     "min": 335.0
+    },
+    "pack_rows": {
+     "median": 342.0,
+     "min": 322.0
+    },
+    "h2d_rows": {
+     "median": 407.0,
+     "min": 318.0
+    },
+    "kernel": {
+     "median": 1485.0,
+     "min": 798.0
+    },
+    "device_reduce": {
+     "median": 374.5,
+     "min": 276.0
+    },
+    "d2h_partials": {
+     "median": 232.0,
+     "min": 179.0
+    },
+    "d2h_rows": {
+     "median": 300.0,
+     "min": 232.0
+    },
+    "copy_out": {
+     "median": 18935.0,
+     "min": 7550.0
+    },
+    "host_reduce": {
+     "median": 0.0,
+     "min": 0.0
+    },
+    "unpack_rows": {
+     "median": 338.5,
+     "min": 318.0
+    },
+    "cpu_code": {
+     "median": 1353.5,
+     "min": 1188.0
+    },
+    "ctypes": {
+     "median": 83.73,
+     "min": 66.38
+    }
+   },
+   "logp_diff_profiled": 0.0
+  },
+  {
+   "path": "many_chains",
+   "model": "eight_schools",
+   "chains": 256,
+   "dim": 10,
+   "dtype": "float32",
+   "n_leapfrog": 8,
+   "bytes_mass": 40,
+   "bytes_accept": 1024,
+   "bytes_positions": 10240,
+   "stages_us": {
+    "sync_empty_us": {
+     "median": 186.23,
+     "min": 147.33
+    },
+    "resend_mass_us": {
+     "median": 731.96,
+     "min": 622.29
+    },
+    "keep_mass_us": {
+     "median": 528.38,
+     "min": 451.42
+    },
+    "enqueue_step_us": {
+     "median": 107.44,
+     "min": 33.12
+    },
+    "d2h_accept_us": {
+     "median": 338.79,
+     "min": 229.33
+    },
+    "host_mean_us": {
+     "median": 2.67,
+     "min": 2.54
+    },
+    "d2h_positions_us": {
+     "median": 418.67,
+     "min": 269.33
+    },
+    "warmup_transition_us": {
+     "median": 697.73,
+     "min": 574.25
+    },
+    "sampling_transition_us": {
+     "median": 761.92,
+     "min": 652.54
+    }
+   }
+  },
+  {
+   "path": "many_chains",
+   "model": "eight_schools",
+   "chains": 4096,
+   "dim": 10,
+   "dtype": "float32",
+   "n_leapfrog": 8,
+   "bytes_mass": 40,
+   "bytes_accept": 16384,
+   "bytes_positions": 163840,
+   "stages_us": {
+    "sync_empty_us": {
+     "median": 176.79,
+     "min": 146.54
+    },
+    "resend_mass_us": {
+     "median": 1062.35,
+     "min": 943.96
+    },
+    "keep_mass_us": {
+     "median": 843.02,
+     "min": 797.38
+    },
+    "enqueue_step_us": {
+     "median": 180.65,
+     "min": 27.75
+    },
+    "d2h_accept_us": {
+     "median": 458.02,
+     "min": 402.12
+    },
+    "host_mean_us": {
+     "median": 3.33,
+     "min": 3.25
+    },
+    "d2h_positions_us": {
+     "median": 1224.98,
+     "min": 1111.58
+    },
+    "warmup_transition_us": {
+     "median": 1165.02,
+     "min": 1012.58
+    },
+    "sampling_transition_us": {
+     "median": 1862.1,
+     "min": 1729.38
+    }
+   }
+  },
+  {
+   "path": "many_chains",
+   "model": "eight_schools",
+   "chains": 65536,
+   "dim": 10,
+   "dtype": "float32",
+   "n_leapfrog": 8,
+   "bytes_mass": 40,
+   "bytes_accept": 262144,
+   "bytes_positions": 2621440,
+   "stages_us": {
+    "sync_empty_us": {
+     "median": 194.96,
+     "min": 118.75
+    },
+    "resend_mass_us": {
+     "median": 6346.42,
+     "min": 3126.25
+    },
+    "keep_mass_us": {
+     "median": 6373.85,
+     "min": 2996.54
+    },
+    "enqueue_step_us": {
+     "median": 5628.04,
+     "min": 69.71
+    },
+    "d2h_accept_us": {
+     "median": 1616.33,
+     "min": 1494.29
+    },
+    "host_mean_us": {
+     "median": 14.29,
+     "min": 14.08
+    },
+    "d2h_positions_us": {
+     "median": 13250.04,
+     "min": 11092.71
+    },
+    "warmup_transition_us": {
+     "median": 7482.81,
+     "min": 5230.04
+    },
+    "sampling_transition_us": {
+     "median": 19858.04,
+     "min": 16514.5
+    }
+   }
+  }
+ ]
+}

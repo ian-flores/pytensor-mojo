@@ -64,6 +64,9 @@ AdvancedIncSubtensor1 = getattr(_st, "AdvancedIncSubtensor1", AdvancedIncSubtens
 
 CACHE = default_cache_dir()
 W = int(os.environ.get("PYTENSOR_MOJO_SIMD", "8"))
+UNROLL = int(os.environ.get("PYTENSOR_MOJO_UNROLL", "1"))
+if UNROLL not in (1, 2, 4):
+    raise ValueError("PYTENSOR_MOJO_UNROLL must be 1, 2 or 4")
 COLDOT_MAX_K = 64   # max SIMD accumulators of one fused column-dot (X^T @ w)
 # Opt-in: x / splat(s) -> x * splat(1 / s) inside SIMD loops (changes rounding by <= 1-2 ulp).
 RECIP = os.environ.get("PYTENSOR_MOJO_RECIP", "0") == "1"
@@ -71,9 +74,9 @@ RECIP = os.environ.get("PYTENSOR_MOJO_RECIP", "0") == "1"
 # switches them back to per-lane libm). PYTENSOR_MOJO_STDEXP is retired (Mojo std exp ~1e-12 rel).
 
 MTYPE = {"float64": "Float64", "int64": "Int64", "bool": "Bool"}
-# Elemwise outputs stored in float64 workspace buffers: bool as 0/1 masks, and the small integer
-# types of ScalarLoop step counts (int8/16/32; exact in float64)
-_F64_STORED = ("float64", "bool", "int8", "int16", "int32")
+# Elemwise outputs stored in float64 workspace buffers: bool as 0/1 masks, and integers
+# (including PyTensor 3.4 ScalarLoop step counts, exact for magnitudes below 2**53).
+_F64_STORED = ("float64", "bool", "int8", "int16", "int32", "int64")
 DT = {"float64": "DType.float64", "int64": "DType.int64", "bool": "DType.bool"}
 
 
@@ -1246,14 +1249,23 @@ class Codegen:
         raise RuntimeError(v)
 
     def copy_into(self, dst: Buf, val, shape):
+        def stored(idx=None):
+            # Array masks already store 0/1. A scalar bool being broadcast
+            # (e.g. a marginalized Binomial parameter check) still needs packing.
+            expr = self.raw_of(val, idx)
+            source = val.scal if isinstance(val, Bcast) else val
+            if isinstance(source, Scal) and source.dtype == "bool":
+                return f"SIMD[DType.bool, 1]({expr}).select(Float64(1), Float64(0))"
+            return expr
+
         if not shape:
-            self.emit(f"{dst.ptr}[unsafe_offset={dst.offset}] = {self.scalar_of(val)}")
+            self.emit(f"{dst.ptr}[unsafe_offset={dst.offset}] = {stored()}")
             return
         idx = [self.fresh("j") for _ in shape]
         for d, (ix, n) in enumerate(zip(idx, shape)):
             self.emit(f"for {ix} in range({n}):")
             self.ind += 1
-        self.emit(f"{dst.ptr}[unsafe_offset={dst.index(idx)}] = {self.scalar_of(val, idx)}")
+        self.emit(f"{dst.ptr}[unsafe_offset={dst.index(idx)}] = {stored(idx)}")
         self.ind -= len(shape)
 
     # ------------------------------------------------------------ dispatch
@@ -1757,7 +1769,11 @@ class Codegen:
                             self.emit(f"{e} += {ld} * {F}({bn})")
                         args.append(e)
                 else:
-                    args.append(self.loader(self.vals[x], i, w, x.type.dtype if x.type.dtype in DT else "float64"))
+                    # Numeric constants and intermediate arrays may already be packed as
+                    # float64, even when their graph dtype is int64. Only raw buffers
+                    # should load Int64, which loader handles from the storage dtype.
+                    dtype = "bool" if x.type.dtype == "bool" else "float64"
+                    args.append(self.loader(self.vals[x], i, w, dtype))
             res = self.scalar_expr(node.op.scalar_op, args, w, [x.type.dtype for x in node.inputs], node.outputs[0].type.dtype)
             for k, ptr in outbufs.items():
                 v = res[k]
@@ -1807,6 +1823,16 @@ class Codegen:
 
         iv = self.fresh("i")
         self.emit(f"var {iv} = 0")
+        # The GPU generators parse the classic vector loop followed by its
+        # scalar tail. Keep their source unchanged for every CPU tuning.
+        if self.narrow_steps and UNROLL > 1:
+            self.emit(f"while {iv} + {UNROLL} * W <= {n}:")
+            self.ind += 1
+            self.emit(f"comptime for u in range({UNROLL}):")
+            self.ind += 1
+            body("W", iv)
+            self.emit(f"{iv} += W")
+            self.ind -= 2
         self.emit(f"while {iv} + W <= {n}:")
         self.ind += 1
         body("W", iv)
@@ -2456,7 +2482,7 @@ class Codegen:
             psh[ax] = L
             self.copy_into(Buf(ptr, "float64", psh, real, off), self.vals[p], psh)
             off = _add(off, _mul(f"({L})", real[ax]))
-        self.vals[o] = Buf(ptr, "float64", shape, st)
+        self.vals[o] = Buf(ptr, "float64", shape, st, mask=o.type.dtype == "bool")
 
     def reshape(self, node):
         """Reshape: a zero-copy view of a C-contiguous buffer, else a copy.
@@ -2532,9 +2558,11 @@ class Codegen:
             else:
                 shape.append(self.size_expr(d, "Alloc"))
         ptr = self.alloc("float64", shape)
-        b = Buf(ptr, "float64", shape, self.c_strides(shape))
-        self.copy_into(b, self.vals[v] if not isinstance(self.vals[v], Buf) else self.vals[v], shape) \
-            if not isinstance(self.vals[v], Buf) else self._bcast_copy(b, self.vals[v], node.inputs[0], shape)
+        b = Buf(ptr, "float64", shape, self.c_strides(shape), mask=v.type.dtype == "bool")
+        if isinstance(self.vals[v], Buf):
+            self._bcast_copy(b, self.vals[v], v, shape)
+        else:
+            self.copy_into(b, self.vals[v], shape)
         self.vals[node.outputs[0]] = b
 
     def _bcast_copy(self, dst, src, var, shape):
@@ -2619,6 +2647,16 @@ def {name}_logp_grad(
         rc = Int32(1)
     return rc
 """
+    so, srcf = _compile_source(name, src)
+    consts = [(c, cg.const_order.get(c, "C"), cg.const_dtype[c]) for c in cg.consts]
+    info = dict(consts=consts, out_shapes=cg.output_shape_exprs, in_shape_names=cg.input_shape_names,
+                in_int_names=cg.input_int_names, dyn_out=cg.dyn_out,
+                source=src, src_path=srcf)
+    return so, info
+
+
+def _compile_source(name, src):
+    """Build and cache generated CPU source shared by continuous and mixed models."""
     digest = source_digest(src)
     CACHE.mkdir(parents=True, exist_ok=True)
     so = CACHE / lib_name(f"{name}_{digest}")
@@ -2634,11 +2672,7 @@ def {name}_logp_grad(
         if r.returncode != 0 or not so.exists():
             raise RuntimeError(f"mojo build failed for {srcf}:\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}"
                                + build_hint(r.stdout + r.stderr))
-    consts = [(c, cg.const_order.get(c, "C"), cg.const_dtype[c]) for c in cg.consts]
-    info = dict(consts=consts, out_shapes=cg.output_shape_exprs, in_shape_names=cg.input_shape_names,
-                in_int_names=cg.input_int_names, dyn_out=cg.dyn_out,
-                source=src, src_path=srcf)
-    return so, info
+    return so, srcf
 
 
 def const_array(c, order, dtype="float64"):
@@ -2728,9 +2762,11 @@ def missing_ops(fgraph, const_masks=True, inner=False):
     miss_t, miss_s = set(), set()
     from . import fusion_rewrites
     # const_masks=False for graphs compiled without fusion_rewrites.prepare (Scan inner graphs)
-    if const_masks and any(fusion_rewrites.has_const_mask(nd) for nd in fgraph.apply_nodes):
-        fgraph = fgraph.clone()                  # constant masks become integer indices (#24),
-        fusion_rewrites.const_mask_to_index(fgraph)  # as build_library's prepare() does
+    if const_masks and any(fusion_rewrites.has_const_mask(nd) or fusion_rewrites.has_constant_gather(nd)
+                           for nd in fgraph.apply_nodes):
+        fgraph = fgraph.clone()
+        fusion_rewrites.fold_constant_gathers(fgraph)
+        fusion_rewrites.const_mask_to_index(fgraph)
     if not inner:                                # after the clone: its inputs are new variables
         _INT_FREE = set(fgraph.inputs)
     for node in fgraph.apply_nodes:

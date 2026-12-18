@@ -67,7 +67,7 @@ The [PyMC example gallery](https://www.pymc.io/projects/examples/en/latest/galle
 |---|---:|
 | run, and every sampler call compiles with pytensor-mojo | 41 |
 | run, but some model uses an operation pytensor-mojo does not have yet | 5 |
-| run, but use a sampler other than NUTS (discrete variables, BART, explicit step methods), which pytensor-mojo does not replace | 12 |
+| classified separately in the original NUTS census (see the [discrete model recheck](guide/discrete.md)) | 12 |
 | **do not run on current PyMC at all**: old PyMC3, Theano or ArviZ code | 92 |
 | unclassified | 1 |
 

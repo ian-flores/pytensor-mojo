@@ -116,7 +116,8 @@ def test_library_names_follow_the_platform():
     assert _paths.lib_name("m_abc123") == f"libm_abc123{expected}"
     for mod in ("ndcodegen.py", "gpucodegen.py", "gpu_chains.py", "hlr_ref.py"):
         src = (ROOT / "pytensor_mojo" / mod).read_text()
-        assert ".dylib" not in src and "lib_name(" in src, mod
+        # gpu_chains builds through gpucodegen.build_library, which names the library
+        assert ".dylib" not in src and ("lib_name(" in src or "gcg.build_library(" in src), mod
 
 
 def test_cache_key_depends_on_the_host_cpu(monkeypatch):
@@ -131,4 +132,6 @@ def test_cache_key_depends_on_the_host_cpu(monkeypatch):
     monkeypatch.setattr(_paths, "host_tag", lambda: "another0")
     assert _paths.source_digest("fn f() {}") != here
     for mod in ("ndcodegen.py", "gpucodegen.py", "gpu_chains.py", "linker.py"):
-        assert "source_digest(" in (ROOT / "pytensor_mojo" / mod).read_text(), mod
+        src = (ROOT / "pytensor_mojo" / mod).read_text()
+        # gpu_chains keys its library through gpucodegen.build_library (library_key)
+        assert "source_digest(" in src or "gcg.build_library(" in src, mod

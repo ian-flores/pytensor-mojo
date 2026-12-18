@@ -427,10 +427,12 @@ def _run_pymc_like(orig, args, kwargs, nuts_sampler, seed=None):
 def _run_mojo(model_frozen, sym, rk, seed):
     from pytensor_mojo.sample import sample
     t = time.perf_counter()
-    tr = sample(model_frozen, chains=rk["chains"], tune=rk["tune"], draws=rk["draws"], seed=seed,
+    tr = sample(model_frozen, chains=rk["chains"], cores=rk["cores"], tune=rk["tune"], draws=rk["draws"], seed=seed,
                 target_accept=rk["target_accept"], name=sym)
     wall = time.perf_counter() - t
-    return tr, dict(wall_s=wall, sample_s=float(tr.attrs["sampling_time"]), timing_note="mojo-nuts sample_seconds")
+    sample_s = float(tr.attrs["sampling_time"])
+    return tr, dict(wall_s=wall, sample_s=sample_s, compile_s=max(0.0, wall - sample_s),
+                    timing_note="mojo-nuts sample_seconds")
 
 
 def _run_nutpie(model_frozen, rk, seed):
@@ -440,7 +442,7 @@ def _run_nutpie(model_frozen, rk, seed):
     compile_s = time.perf_counter() - t
     t = time.perf_counter()
     tr = ORIG["nutpie.sample"](cm, chains=rk["chains"], tune=rk["tune"], draws=rk["draws"], seed=seed,
-                               cores=rk["chains"], target_accept=rk["target_accept"], progress_bar=False)
+                               cores=rk["cores"], target_accept=rk["target_accept"], progress_bar=False)
     s = time.perf_counter() - t
     return tr, dict(wall_s=compile_s + s, compile_s=compile_s, sample_s=s, timing_note="nutpie.sample wall")
 
@@ -532,13 +534,36 @@ def _intercept_sample(args, kwargs):
                 lib_cache_hit=cls.get("lib_cache_hit"))
     if "error" in cls:
         base["classify_error"] = cls["error"]
+    reps = STATE.get("timing_reps")
+    if reps and cls["tier"] == "A":
+        import timing
+        first = None
+        for setting, index, pos, kw in timing.rounds(args, kwargs, reps, STATE.get("as_written_only")):
+            params = _resolve_sample_kwargs(pos, kw)
+            meta = dict(base, setting=setting, rep=index, timing_reps=reps,
+                        kwargs={k: v for k, v in params.items() if k != "model"})
+            trace = _compare(pos, kw, params, model, fm, meta, cls, backends, 100 + index)
+            if first is None:
+                first = trace
+        STATE.setdefault("call_wall", []).append(time.perf_counter() - t0)
+        return first
+    trace = _compare(args, kwargs, rk, model, fm, base, cls, backends, seed)
+    STATE.setdefault("call_wall", []).append(time.perf_counter() - t0)
+    return trace
+
+
+def _compare(args, kwargs, rk, model, fm, base, cls, backends, seed):
+    orig = ORIG["pm.sample"]
+    want = rk["nuts_sampler"]
     free = [v.name for v in model.free_RVs]
-    keep = STATE.get("keep_summary", True)
+    keep = STATE.get("keep_summary", True) and "setting" not in base
     handed, ref_stats, nutpie_stats = None, None, None
     # PyMC first (the reference), then nutpie (the second reference), then the rest
     order = ["pymc"] + (["nutpie"] if "nutpie" in backends else []) + [b for b in backends
                                                                       if b not in ("pymc", "nutpie")]
     for b in order:
+        if "setting" in base:
+            base = dict(base, loadavg_before=list(os.getloadavg()))
         if b not in backends and b != want and not (b == "pymc"):
             continue
         if b in STATE.get("disabled", {}):
@@ -570,6 +595,9 @@ def _intercept_sample(args, kwargs):
             elif b == "nutpie":
                 nutpie_stats = st
             rec.update(_rss(), loadavg_after=list(os.getloadavg()))
+            if "setting" in base:
+                from timing import throttled
+                rec["throttled"] = throttled()
             emit(rec)
             if b == want or (b == "pymc" and handed is None):
                 handed = (b, tr)
@@ -583,7 +611,6 @@ def _intercept_sample(args, kwargs):
         # the baseline itself failed: re-raise from the notebook's own call so the error is upstream's
         return orig(*args, **kwargs)
     STATE["handed"] = handed[0]
-    STATE.setdefault("call_wall", []).append(time.perf_counter() - t0)
     return handed[1]
 
 
