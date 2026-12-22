@@ -47,14 +47,12 @@ same factor. Full methodology and Min / Typ / Max tables are on the
   still cost several times more than the arithmetic around them. `digamma`, `erf` and `erfc`
   are vectorized too; others, such as `pow`, `sin`, `cos` and the incomplete gamma and beta
   functions, still run as one call per SIMD lane.
-- **It doesn't help small models** like eight schools, and at 4 chains it is slightly slower
-  (0.86x). Their logp + gradient takes about 50 ns, while the sampler spends about 700 ns per
-  leapfrog step on its own work, and that part is identical on both sides.
-- **It doesn't run models it can't compile yet**, such as those that need eigen, SVD or QR
-  decompositions, or indexing with a boolean mask computed from model variables
-  (`x[x > 0]`). Scan (time series and ODEs), general solves, inverses and determinants do
-  compile, as do MvNormal, LKJ and exact GPs, with unblocked linear algebra meant for
-  matrices up to about 100 x 100. `missing_ops()` lists what a given model is missing. See
+- **Small models** spend much of their time in the sampler. The published eight-schools
+  comparison (0.86x) predates direct trace collection for diagonal NUTS.
+- **Model coverage** includes Scan, solves, inverses, determinants, symmetric
+  eigendecompositions, SVD and blocked Cholesky for larger covariance matrices.
+  General nonsymmetric eigenproblems, QR and masks computed from model variables
+  (`x[x > 0]`) remain unsupported. Use `missing_ops()` to check a particular model. See
   [Supported distributions and ops](https://ian-flores.github.io/pytensor-mojo/reference/supported/).
 
 ## How it works

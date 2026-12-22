@@ -2,7 +2,8 @@
 
 !!! summary "In short"
     28 Stan models from posteriordb, ported to PyMC by hand. All 28 compile and match PyMC's
-    log-probability and gradient to 10 digits. Sampled with pytensor-mojo, 25 reproduce
+    log-probability and gradient at relative tolerance 1e-10, except `gp_pois_regr`
+    at 1e-6. Sampled with pytensor-mojo, 25 reproduce
     Stan's published reference posterior; the other 3 are explained under
     [Results](../results.md#does-it-give-the-same-answers-as-pymc). These models are mostly
     small, so pytensor-mojo is about as fast as nutpie on them; the speed numbers below are
@@ -24,7 +25,8 @@ For each posterior, `bench/posteriordb/sweep.py`:
 1. builds the PyMC model and runs `ndcodegen.missing_ops` on the optimized logp + gradient
    graph;
 2. if nothing is missing, compiles the model with `ndcodegen` and checks logp and gradient
-   against PyMC's `compile_logp` / `compile_dlogp` at **rtol 1e-10** on 20 points around the
+   against PyMC's `compile_logp` / `compile_dlogp` on 20 points at **rtol 1e-10**
+   (**1e-6** for `gp_pois_regr`) around the
    initial point;
 3. samples with `pytensor_mojo.sample` and with nutpie (numba backend): 4 chains,
    1000 tune + 1000 draws, same seed;
@@ -48,13 +50,79 @@ pixi run python bench/posteriordb/sweep.py               # full sweep, about 25 
 pixi run python bench/posteriordb/sweep.py --no-sample   # coverage and PyMC checks only
 ```
 
+For a long run, use a dedicated output file and repeat the same command if interrupted.
+
+```bash
+pixi run --locked python bench/posteriordb/sweep.py --resume --out .cache/results/posteriordb.json
+```
+
+Each new result replaces the checkpoint atomically. `--resume` reuses completed measurements,
+including reference mismatches, and retries failed or incomplete fits. It checks the CPU,
+platform, dataset revision and sweep settings before writing. A fresh invocation without
+`--resume` runs every selected model. Use `--merge` separately to replace specific rows in an
+existing file and retain its metadata.
+
+## Hierarchical radon models
+
+The [pinned posteriordb revision](https://github.com/stan-dev/posteriordb/tree/91027f9cdd13b7e76283fec3f2898f59d4b83ec4/posterior_database/models/stan)
+provides the Minnesota radon observations and Stan programs for five hierarchical regressions,
+each in centered and noncentered form. It has no published reference draws for these ten
+models. The checks below use fresh local CmdStan draws and stay separate from the 28 cases
+in the coverage table.
+
+The models fit 919 observations in 85 counties. Each port keeps the Stan parameterization,
+converts county indices to zero-based indices and uses half-normal priors for positive scales.
+On an M1 Pro, all ten matched PyMC's log density and gradient at 20 points per model.
+At ten additional points per model, PyMC and CmdStan log densities including Jacobians
+agreed up to an additive constant. The largest relative discrepancy was below `1e-13` in
+each check.
+
+The sampler comparison uses four chains of 1,000 warmup and 1,000 retained draws, seed 1,
+and target acceptance 0.9. It checks all **1,572 scalar means**, including the transformed
+county effects in the noncentered fits. A run passes when every difference is below 4.5
+combined MCSEs, both samplers have maximum R-hat below 1.05 and neither has divergences.
+
+| Model | Free parameters | Centered max z | Noncentered max z | Sampling checks |
+|---|---:|---:|---:|---|
+| Partially pooled | 88 | 2.49 | 2.98 | Both passed |
+| Varying intercept | 89 | 2.42 | 2.65 | Both passed |
+| Hierarchical intercept with uranium | 90 | 3.04 | 3.56 | Centered Mojo R-hat reached 1.058 |
+| Varying slope | 89 | 2.31 | 2.37 | Both passed |
+| Varying intercept and slope | 175 | 2.84 | 3.06 | Centered CmdStan had 46 divergences and R-hat 1.299 |
+
+All ten met the mean criterion. The two centered fits with poor mixing have unreliable
+uncertainty estimates. All five noncentered fits passed every check. Full diagnostics are
+in `bench/posteriordb/hierarchical_m1.json`. The command writes its JSON before returning
+exit status 1 if any model fails the sampling checks.
+
+```bash
+pixi run --locked python bench/posteriordb/sweep.py --fetch
+pixi run --locked -e baselines python bench/posteriordb/hierarchical.py --out radon.json
+```
+
+For the three centered fits whose maximum R-hat exceeded 1.01 in either sampler, a second
+run increased warmup to 2,000 draws, retained 4,000 draws and used target acceptance 0.99.
+The model with uranium passed, with maximum R-hat of 1.005 in Mojo and 1.006 in CmdStan.
+The varying-slope model had eight divergences in CmdStan and none in Mojo. With both
+varying intercepts and slopes there were 45 Mojo divergences and 145 CmdStan divergences.
+Use the noncentered versions of these two models. The follow-up
+diagnostics are in `bench/posteriordb/hierarchical_m1_long.json`.
+
+```bash
+pixi run --locked -e baselines python bench/posteriordb/hierarchical.py \
+  --out radon-long.json --draws 4000 --tune 2000 --target-accept 0.99 --models \
+  radon_mn-radon_variable_intercept_slope_centered \
+  radon_mn-radon_hierarchical_intercept_centered \
+  radon_mn-radon_variable_slope_centered
+```
+
 ## Coverage
 
 Status levels:
 
 - `unsupported`: `missing_ops` lists ops the codegen cannot emit.
 - `compiles`: the model compiles.
-- `matches-PyMC`: logp and gradient also match PyMC at rtol 1e-10.
+- `matches-PyMC`: logp and gradient also match PyMC at the model's documented tolerance.
 - `matches-reference`: the Mojo posterior also matches the reference draws.
 - `matches-PyMC (means match reference, R-hat >= 1.05)`: the means agree within their (large)
   MCSEs, but the chains did not mix.
@@ -78,8 +146,8 @@ The sweep added the cheap ops at the top of the first table. They live in
   needs.
 - `SpecifyShape`, `max` / `min` reductions, and `All` over N-d bool arrays.
 
-`Scan` (time series, HMM, ODEs) is left for later. See
-[Limitations and roadmap](../limitations.md).
+Phase 11 added `Scan` and its gradients for time series, hidden Markov and ODE models.
+See [Limitations and roadmap](../limitations.md).
 
 The linear algebra ops (`Cholesky`, `SolveTriangular`, `AllocDiag`, `ExtractDiag`) were added
 in Phase 9 and unblock both exact GPs. `gp_regr` matches PyMC at rtol 1e-10. `gp_pois_regr`

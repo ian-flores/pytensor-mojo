@@ -199,3 +199,31 @@ pixi run --locked docs-assets
 pixi run --locked python docs/gen/build_assets.py --check
 pixi run --locked -e docs docs-build
 ```
+
+## Resuming long runs on an idle Mac
+
+Start with the environment setup above, a clean checkout, the pinned notebook and
+posteriordb data, and an isolated environment without personal credentials.
+Choose a fresh output directory under `.cache` and keep using it when restarting.
+
+```bash
+pixi install --locked -e baselines
+pixi install --locked -e gallery
+pixi run --locked -e gallery gallery-fetch
+pixi run --locked python bench/posteriordb/sweep.py --fetch
+pixi run --locked python bench/idle.py --out "$OUT"
+```
+
+The queue waits for AC power, five minutes without input and less than 15% CPU
+use over five seconds. It runs one protocol at a time. Input or loss of AC power
+stops the active fit or notebook at the next five-second check. The next idle
+period restarts that unit from scratch. The other completed fits, notebooks
+and posteriordb models remain on disk. The Mac can sleep between jobs.
+
+Inspect `$OUT/queue.json` for the source revision, current step and completed
+steps. The adjacent logs record each command's output. A failed stage skips
+its dependents and leaves independent protocols in the queue. Review the
+failure log and restart with the same command. A different revision requires
+a fresh directory. Use Ctrl-C to stop or add `--once` to exit when busy.
+Review individual records for timeouts, convergence and competing workloads
+before publishing any timing. Finishing a command does not certify its results.

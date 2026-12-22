@@ -1,0 +1,137 @@
+{
+  "posteriordb_sha": "91027f9cdd13b7e76283fec3f2898f59d4b83ec4",
+  "comparison": "fresh local CmdStan draws",
+  "cmdstan": [
+    2,
+    40
+  ],
+  "chains": 4,
+  "tune": 2000,
+  "draws": 4000,
+  "seed": 1,
+  "target_accept": 0.99,
+  "z_tol": 4.5,
+  "rhat_tol": 1.05,
+  "results": [
+    {
+      "posterior": "radon_mn-radon_variable_intercept_slope_centered",
+      "dim": 175,
+      "mojo_vs_pymc": {
+        "match": true,
+        "n_points": 20,
+        "n_finite": 20,
+        "rtol": 1e-10,
+        "max_rel_err_logp": 2.364575670667188e-14,
+        "max_rel_err_grad": 1.1339912325893839e-14,
+        "n_nonfinite_grad": 0,
+        "mismatch": []
+      },
+      "pymc_vs_stan": {
+        "points": 10,
+        "constant": -163.3399719550905,
+        "max_abs": 1.0481926437932998e-10,
+        "max_rel": 3.915788325493273e-14,
+        "lp_range": [
+          -3672.5668315198072,
+          -1859.473382621579
+        ],
+        "ok": true
+      },
+      "mojo_vs_stan": {
+        "n_params": 175,
+        "missing_params": [],
+        "max_z": 3.1105617241407346,
+        "worst_param": "alpha[33]",
+        "max_rhat": 1.0610000401525748,
+        "min_ess_bulk": 53.63423992182785,
+        "means_match": true,
+        "match": false
+      },
+      "mojo_divergences": 45,
+      "stan_divergences": 145,
+      "stan_max_rhat": 1.0248830028990343,
+      "stan_min_ess_bulk": 101.92635416999562,
+      "ok": false
+    },
+    {
+      "posterior": "radon_mn-radon_hierarchical_intercept_centered",
+      "dim": 90,
+      "mojo_vs_pymc": {
+        "match": true,
+        "n_points": 20,
+        "n_finite": 20,
+        "rtol": 1e-10,
+        "max_rel_err_logp": 6.10638057049785e-16,
+        "max_rel_err_grad": 9.936036104478425e-14,
+        "n_nonfinite_grad": 0,
+        "mismatch": []
+      },
+      "pymc_vs_stan": {
+        "points": 10,
+        "constant": -88.22592890628744,
+        "max_abs": 7.048583938740194e-12,
+        "max_rel": 3.261371358092954e-15,
+        "lp_range": [
+          -4697.281899937047,
+          -1683.275068231217
+        ],
+        "ok": true
+      },
+      "mojo_vs_stan": {
+        "n_params": 90,
+        "missing_params": [],
+        "max_z": 2.7013843361930894,
+        "worst_param": "alpha[19]",
+        "max_rhat": 1.0053808383001932,
+        "min_ess_bulk": 566.7380284969162,
+        "means_match": true,
+        "match": true
+      },
+      "mojo_divergences": 0,
+      "stan_divergences": 0,
+      "stan_max_rhat": 1.0064805872962486,
+      "stan_min_ess_bulk": 544.13693182458,
+      "ok": true
+    },
+    {
+      "posterior": "radon_mn-radon_variable_slope_centered",
+      "dim": 89,
+      "mojo_vs_pymc": {
+        "match": true,
+        "n_points": 20,
+        "n_finite": 20,
+        "rtol": 1e-10,
+        "max_rel_err_logp": 1.081548530142848e-15,
+        "max_rel_err_grad": 4.1665417549098945e-14,
+        "n_nonfinite_grad": 0,
+        "mismatch": []
+      },
+      "pymc_vs_stan": {
+        "points": 10,
+        "constant": -85.00440528008107,
+        "max_abs": 7.048583938740194e-12,
+        "max_rel": 3.5024515836929254e-15,
+        "lp_range": [
+          -4641.485287971167,
+          -1514.77401059022
+        ],
+        "ok": true
+      },
+      "mojo_vs_stan": {
+        "n_params": 89,
+        "missing_params": [],
+        "max_z": 3.0444981741735337,
+        "worst_param": "beta[72]",
+        "max_rhat": 1.0039628982815538,
+        "min_ess_bulk": 341.0632427096124,
+        "means_match": true,
+        "match": true
+      },
+      "mojo_divergences": 0,
+      "stan_divergences": 8,
+      "stan_max_rhat": 1.0320067124126078,
+      "stan_min_ess_bulk": 169.39791050269275,
+      "ok": false
+    }
+  ]
+}

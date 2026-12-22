@@ -30,8 +30,9 @@ import json
 import os
 import pathlib
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
+from functools import partial
 
 import numpy as np
 import pymc as pm
@@ -486,6 +487,38 @@ def radon_pooled(d):
     return m
 
 
+def radon_hierarchical(d, *, kind, centered):
+    """Minnesota radon with county-specific effects, in the two Stan parameterizations."""
+    county = np.asarray(d["county_idx"], dtype="int64") - 1
+    floor = np.asarray(d["floor_measure"], dtype=f64)
+
+    def varying(name):
+        mu = pm.Normal(f"mu_{name}", f64(0), f64(10))
+        sigma = pm.HalfNormal(f"sigma_{name}", f64(1))
+        if centered:
+            return pm.Normal(name, mu, sigma, shape=d["J"])
+        raw = pm.Normal(f"{name}_raw", f64(0), f64(1), shape=d["J"])
+        return pm.Deterministic(name, mu + sigma * raw)
+
+    with pm.Model() as m:
+        sigma_y = pm.HalfNormal("sigma_y", f64(1))
+        if kind == "variable_slope":
+            mu = pm.Normal("alpha", f64(0), f64(10)) + floor * varying("beta")[county]
+        else:
+            mu = varying("alpha")[county]
+            if kind == "variable_intercept":
+                mu = mu + floor * pm.Normal("beta", f64(0), f64(10))
+            elif kind == "hierarchical_intercept":
+                beta = pm.Normal("beta", f64(0), f64(10), shape=2)
+                mu = mu + np.asarray(d["log_uppm"], dtype=f64) * beta[0] + floor * beta[1]
+            elif kind == "variable_intercept_slope":
+                mu = mu + floor * varying("beta")[county]
+            elif kind != "partially_pooled":
+                raise ValueError(f"Unknown radon model: {kind}")
+        pm.Normal("log_radon", mu, sigma_y, observed=np.asarray(d["log_radon"], dtype=f64))
+    return m
+
+
 def blr(d):
     X = np.asarray(d["X"], dtype=f64)
     with pm.Model() as m:
@@ -537,6 +570,24 @@ _REF_FC = ("PyMC reference logp / dlogp compiled with mode FAST_COMPILE: the C b
            "compiling the Scan gradient within 400 s.")
 _FLAT = "No prior in Stan: pm.Flat / pm.HalfFlat (improper uniform)."
 
+# Separate from the reference-backed sweep. These share radon_pooled's data archive
+# and ship Stan programs but no posteriordb reference draws at the pinned revision.
+HIERARCHICAL: dict[str, Port] = {
+    f"radon_mn-radon_{kind}_{mode}": Port(
+        "hierarchical regression",
+        partial(radon_hierarchical, kind=kind, centered=mode == "centered"),
+        [_HALF],
+    )
+    for kind in (
+        "partially_pooled",
+        "variable_intercept",
+        "hierarchical_intercept",
+        "variable_slope",
+        "variable_intercept_slope",
+    )
+    for mode in ("centered", "noncentered")
+}
+
 MODELS: dict[str, Port] = {
     "Rate_1_data-Rate_1_model": Port("GLM (binomial)", rate_1),
     "Rate_3_data-Rate_3_model": Port("GLM (binomial)", rate_3),
@@ -576,17 +627,17 @@ MODELS: dict[str, Port] = {
     "mcycle_gp-accel_gp": Port("Gaussian process (basis-function approx.)", accel_gp,
                                ["student_t_lpdf - student_t_lccdf(0 | ...) on sdgp: HalfStudentT (exact).",
                                 "The length-1 vector wrappers vsdgp / vlscale are dropped.",
-                                "Sampled with init='uniform': from PyMC's start (support point + U(-1, 1)) the "
+                                ("Sampled with init='uniform': from PyMC's start (support point + U(-1, 1)) the "
                                 "chains do not mix (seeds 1-3: R-hat 1.5-4.0, bulk ESS 4-7, 1165-3068 divergences; "
                                 "nutpie, which also starts there, fails the same way), while U(-2, 2) matches the "
-                                "reference on all three seeds (R-hat <= 1.008)."], init="uniform"),
+                                "reference on all three seeds (R-hat <= 1.008).")], init="uniform"),
     "gp_pois_regr-gp_regr": Port("Gaussian process (exact)", gp_regr,
                                  [_HALF, "multi_normal_cholesky as MvNormal(chol=cholesky(cov))."]),
     "gp_pois_regr-gp_pois_regr": Port("Gaussian process (latent, Poisson)", gp_pois_regr,
-                                      [_HALF, "Checked against PyMC at rtol 1e-6, not 1e-10: the covariance has jitter 1e-10, so "
+                                      [_HALF, ("Checked against PyMC at rtol 1e-6, not 1e-10: the covariance has jitter 1e-10, so "
                                        "cholesky(K) is ill-conditioned (cond(K) up to 1e11 and beyond at large rho). PyMC's own "
                                        "logp and gradient move by up to 3e-8 and 5e-5 (relative) when the inputs are nudged by "
-                                       "1 ulp; Mojo agrees with PyMC to 1.6e-8 and 1.8e-5 and passes at 1e-7."],
+                                       "1 ulp; Mojo agrees with PyMC to 1.6e-8 and 1.8e-5 and passes at 1e-7.")],
                                       rtol=1e-6),
     "hudson_lynx_hare-lotka_volterra": Port("ODE (Lotka-Volterra)", lotka_volterra,
                                             ["integrate_ode_rk45 (adaptive, rtol 1e-5) replaced by fixed-step RK4, 8 steps per year, in pytensor.scan.",
