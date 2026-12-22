@@ -106,8 +106,8 @@ def _judge(m, by):
         return ("pass (nutpie)" if not rs else "fail"), rs
     rhats = [r.get("rhat_max") for r in (pymc, nut) if _baseline_ok(r) and r.get("rhat_max") is not None]
     if rhats and min(rhats) >= UNCONVERGED:
-        return "unconverged", [f"no sampler converges: best R-hat {min(rhats):.2f}, "
-                               f"ours {m.get('rhat_max') or float('nan'):.2f}"]
+        return "unconverged", [(f"no sampler converges: best R-hat {min(rhats):.2f}, "
+                               f"ours {m.get('rhat_max') or float('nan'):.2f}")]
     rs = _reasons(m, by)
     if not rs:
         return "pass", rs
@@ -137,8 +137,8 @@ def verdicts(records, census_records=None):
         by = calls.get((nb, c), {})
         m = by.get("mojo")
         any_rec = next(iter(by.values()), {})
-        row = dict(notebook=nb, call=c, census_tier_a=c in expected.get(nb, []), tier=any_rec.get("tier"),
-                   dim=any_rec.get("dim"), reasons=[], kwargs=any_rec.get("kwargs") or {})
+        row = {"notebook": nb, "call": c, "census_tier_a": c in expected.get(nb, []), "tier": any_rec.get("tier"),
+                   "dim": any_rec.get("dim"), "reasons": [], "kwargs": any_rec.get("kwargs") or {}}
         if not by:
             st = nbstat.get(nb, {})
             row.update(verdict="not-reached",

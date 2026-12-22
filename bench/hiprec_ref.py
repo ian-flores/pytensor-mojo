@@ -3,6 +3,7 @@
 Shift x up to y >= 30 with the recurrences, then use the Stirling / asymptotic series with
 exact Bernoulli numbers through B_40. Truncation error at y >= 30 is below 1e-40.
 """
+import itertools
 import math
 from decimal import Decimal, getcontext, localcontext
 from fractions import Fraction
@@ -578,7 +579,7 @@ def _ts_integral(f, lo: Decimal, hi: Decimal, step_inv: int = 16) -> Decimal:
 
 def _ts_split(f, lo: Decimal, hi: Decimal, cuts, step_inv: int) -> Decimal:
     pts = [lo] + sorted(c for c in cuts if lo < c < hi) + [hi]
-    return sum(_ts_integral(f, p, q, step_inv) for p, q in zip(pts, pts[1:]))
+    return sum(_ts_integral(f, p, q, step_inv) for p, q in itertools.pairwise(pts))
 
 
 def owens_t_D(h: float, a: float, step_inv: int = 16) -> Decimal:

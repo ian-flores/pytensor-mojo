@@ -1,13 +1,16 @@
 """Phase 4: every census model compiles through ndcodegen and matches PyMC at rtol 1e-10."""
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
 from phase4_census import obs_models, prior_models  # noqa: E402
-from pytensor_mojo.ndlinker import CapiModel, compile_model_capi  # noqa: E402
 from pymc.blocking import DictToArrayBijection, RaveledVars  # noqa: E402
+
+from pytensor_mojo.ndlinker import CapiModel, compile_model_capi  # noqa: E402
 
 CASES = [("obs", n, b) for n, b in obs_models().items()] + [("prior", n, b) for n, b in prior_models().items()]
 

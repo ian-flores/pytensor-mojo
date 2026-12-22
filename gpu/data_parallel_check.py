@@ -7,7 +7,13 @@ one CPU thread.
 
 Usage: python gpu/data_parallel_check.py [--float64] [N ...]
 """
-import ctypes, pathlib, subprocess, sys, tempfile, time
+import ctypes
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
+
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -40,6 +46,7 @@ def make_data(n, seed=0):
 def cpu_model(X, y):
     """The generated CPU kernel for the same model, as a callable q -> (rc, logp, grad)."""
     import pymc as pm
+
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
     f64 = np.float64
     with pm.Model() as m:
@@ -57,7 +64,7 @@ class GpuPoisson:
         lib = pathlib.Path(tempfile.gettempdir()) / lib_name(f"pytensor_mojo_pglm_{dtype}")
         if not lib.exists() or lib.stat().st_mtime < SRC.stat().st_mtime:
             r = subprocess.run(["mojo", "build", str(src), "--emit", "shared-lib", "-o", str(lib)],
-                               capture_output=True, text=True)
+                               check=False, capture_output=True, text=True)
             if r.returncode != 0 or not lib.exists():
                 raise RuntimeError(f"mojo build failed:\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
         self.lib = ctypes.CDLL(str(lib))
@@ -103,8 +110,8 @@ def run(n, dtype="float32", seed=0):
             lp_err = max(lp_err, abs(l2 - l1) / abs(l1))
             g_err = max(g_err, float(np.max(np.abs(g2 - g1)) / np.max(np.abs(g1))))
         q = np.r_[1.0, np.zeros(K)] + 0.1
-        return dict(n=n, dtype=dtype, lp_rel_err=lp_err, grad_rel_err=g_err,
-                    gpu_us=_time(gpu, q) * 1e6, cpu_us=_time(cpu, q) * 1e6)
+        return {"n": n, "dtype": dtype, "lp_rel_err": lp_err, "grad_rel_err": g_err,
+                    "gpu_us": _time(gpu, q) * 1e6, "cpu_us": _time(cpu, q) * 1e6}
     finally:
         gpu.close()
 

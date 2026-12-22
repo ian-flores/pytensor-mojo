@@ -6,7 +6,11 @@ erfc <= 2 ulp including subnormal results in the deep tail, psi <= 4 ulp, erfcx 
 psi at negative x is checked in relative terms by tests/test_special.py (<= 2e-13 at least
 1e-3 from the poles), the bound of the per-lane implementation it replaces.
 """
-import os, pathlib, subprocess, sys
+import os
+import pathlib
+import subprocess
+import sys
+
 import numpy as np
 import pytensor
 import pytensor.tensor as pt
@@ -16,8 +20,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
 import phase10_accuracy as p10  # noqa: E402
 import phase10_kernels as k10  # noqa: E402
-from pytensor_mojo.ndlinker import MOJO_ND, CapiModel, compile_model_capi  # noqa: E402
 from pymc.blocking import DictToArrayBijection, RaveledVars  # noqa: E402
+
+from pytensor_mojo.ndlinker import MOJO_ND, CapiModel, compile_model_capi  # noqa: E402
 
 LIMIT = {"erf": 1.0, "erfc": 2.0, "psi": 4.0, "erfcx": 2.0}
 
@@ -54,10 +59,10 @@ def test_libm_fallback_flag_switches_generated_source():
             "from pytensor_mojo import mojo_math as mm;"
             "print(mm.LIBM, *[mm.call(n, 'W', 'x') for n in ('psi', 'erf', 'erfc', 'erfcx')])")
     env = dict(os.environ, PYTENSOR_MOJO_LIBM="1")
-    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True).stdout
+    out = subprocess.run([sys.executable, "-c", code], check=False, cwd=ROOT, env=env, capture_output=True, text=True).stdout
     assert out.split()[0] == "True" and "vpsi" in out and '"erf"' in out and '"erfc"' in out and "verfcx_libm" in out
     env["PYTENSOR_MOJO_LIBM"] = "0"
-    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True).stdout
+    out = subprocess.run([sys.executable, "-c", code], check=False, cwd=ROOT, env=env, capture_output=True, text=True).stdout
     assert out.split()[0] == "False" and all(s in out for s in ("spsi", "serf[", "serfc[", "serfcx["))
 
 

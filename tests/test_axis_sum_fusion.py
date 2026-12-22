@@ -1,10 +1,13 @@
 """N-d Elemwise loops: short last axes still use SIMD, and Elemwise -> Sum over any axes is one
 pass with nothing stored (the media mix model's adstock pattern). Checked against the C backend."""
-import pathlib, re, sys
+import pathlib
+import re
+import sys
+
 import numpy as np
-import pytest
 import pytensor
 import pytensor.tensor as pt
+import pytest
 from pytensor.compile.mode import Mode
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -73,6 +76,7 @@ def test_media_mix_model_stores_no_4d_temporary():
     stored, forward or backward."""
     sys.path.insert(0, str(ROOT / "bench"))
     import launch_models
+
     from pytensor_mojo.ndlinker import compile_model_capi
     G, T, C, L = 4, 40, 3, 6
     model = launch_models.geo_mmm(G=G, T=T, C=C, L=L)
@@ -125,8 +129,9 @@ def test_simd_steps_keep_the_classic_loop_shape_for_the_gpu_generators():
 
 
 def test_gpu_generators_turn_narrow_steps_off_and_know_the_vector_tanh():
-    from pytensor_mojo import gpu_math, gpucodegen, gpu_chains
     import inspect
+
+    from pytensor_mojo import gpu_chains, gpu_math, gpucodegen
     assert gpu_math.rewrite_calls("var t = stanh[1](x)", {"stanh"}) == "var t = g_tanh(x)"
     assert "narrow_steps = False" in inspect.getsource(gpucodegen.GpuCodegen.__init__)
     assert "narrow_steps = False" in inspect.getsource(gpu_chains)

@@ -22,6 +22,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "gpu")]
 
 def points(model, cpu, k, seed=0):
     from scipy.optimize import minimize
+
     from pytensor_mojo.sample import initial_point
 
     def f(x):
@@ -38,6 +39,7 @@ def points(model, cpu, k, seed=0):
 
 def run(which, n, dtype, k):
     import generated_check as gcheck
+
     from pytensor_mojo import gpucodegen as gc
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
     m = gcheck.MODELS[which](n)
@@ -60,11 +62,11 @@ def run(which, n, dtype, k):
                 eg.append(float(np.max(np.abs(g2 - g1))))
         finally:
             g.close()
-        out.append(dict(model=which, rows=n, dtype=dtype, device_reduce=dred,
-                        reduced_loops=[k_["device_reduce"] > 0 for k_ in info["gpu_kernels"]],
-                        logp_median=float(np.median([r[1] for r in ref])),
-                        abs_logp_err_median=float(np.median(ea)), abs_logp_err_max=float(np.max(ea)),
-                        rel_logp_err_max=float(np.max(er)), grad_abs_err_max=float(np.max(eg))))
+        out.append({"model": which, "rows": n, "dtype": dtype, "device_reduce": dred,
+                        "reduced_loops": [k_["device_reduce"] > 0 for k_ in info["gpu_kernels"]],
+                        "logp_median": float(np.median([r[1] for r in ref])),
+                        "abs_logp_err_median": float(np.median(ea)), "abs_logp_err_max": float(np.max(ea)),
+                        "rel_logp_err_max": float(np.max(er)), "grad_abs_err_max": float(np.max(eg))})
     return out
 
 
@@ -82,11 +84,11 @@ def main():
         for n in a.rows:
             for r in run(w, n, dtype, a.points):
                 res.append(r)
-                print(f"{w:<16} N={n:>9,} device_reduce={str(r['device_reduce']):<5} logp {r['logp_median']:.4g}  "
+                print(f"{w:<16} N={n:>9,} device_reduce={r['device_reduce']!s:<5} logp {r['logp_median']:.4g}  "
                       f"abs err median {r['abs_logp_err_median']:.3g} max {r['abs_logp_err_max']:.3g}  "
                       f"rel max {r['rel_logp_err_max']:.2g}  grad abs max {r['grad_abs_err_max']:.3g}", flush=True)
     if a.json:
-        pathlib.Path(a.json).write_text(json.dumps(dict(issue=63, dtype=dtype, points=a.points, results=res), indent=1) + "\n")
+        pathlib.Path(a.json).write_text(json.dumps({"issue": 63, "dtype": dtype, "points": a.points, "results": res}, indent=1) + "\n")
 
 
 if __name__ == "__main__":

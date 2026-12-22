@@ -18,13 +18,13 @@ Arguments of cos / sin are reduced with 500 digits of pi, so x up to 1e300 is ex
 from __future__ import annotations
 
 from decimal import Decimal, localcontext
-from functools import lru_cache
+from functools import cache
 
 _EULER = Decimal("0.57721566490153286060651209008240243104215933593992359880576723488486772677766467"
                  "0936947063291746749514631447249807082480960504014486542836224173997644923536253500")
 
 
-@lru_cache(maxsize=None)
+@cache
 def pi_D(prec: int = 520) -> Decimal:
     """pi to ``prec`` digits (Machin's formula)."""
     with localcontext() as ctx:
@@ -246,7 +246,7 @@ def _k01e_series_D(n: int, d: Decimal) -> Decimal:
 
 def kve_D(v: float, x: float) -> Decimal:
     """exp(x) K_v(x) for x > 0 and v an integer or half-integer (K_-v = K_v)."""
-    v2 = int(round(2 * abs(v)))
+    v2 = round(2 * abs(v))
     assert v2 == 2 * abs(v), v
     d = Decimal(x)
     if v2 % 2:                                  # half-integer: finite closed form

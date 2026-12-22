@@ -96,7 +96,7 @@ def test_solve_general_values(n):
     Av = general(n, seed=n)
     print(f"n {n} cond {np.linalg.cond(Av):.1e}")
     outs = [pt.linalg.solve(A, b) * 1.0, pt.linalg.solve(A, B) * 1.0, pt.linalg.solve(A.T, B[:, :1]) * 1.0]
-    f, (x, X, _) = same_as_c([A, B, b], outs, [Av, rng.normal(size=(n, 4)), rng.normal(size=n)])
+    f, (_x, _X, _) = same_as_c([A, B, b], outs, [Av, rng.normal(size=(n, 4)), rng.normal(size=n)])
     assert _ops_in(f) & {"Solve", "LUFactor"} or n == 1   # solves sharing A (A, A.T) share one LUFactor
 
 
@@ -214,7 +214,7 @@ def test_inv_det_slogdet_values(n):
     A = pt.dmatrix("A", shape=(n, n))
     outs = [pt.linalg.inv(A) * 1.0, pt.linalg.det(A)]
     for Av in (general(n, seed=10 + n), -general(n, seed=20 + n), spd(n, seed=n)):
-        f, (inv, det) = same_as_c([A], outs, [Av])
+        f, (inv, _det) = same_as_c([A], outs, [Av])
         np.testing.assert_allclose(inv @ Av, np.eye(n), atol=1e-12)
         # alone: next to Det, PyTensor rewrites slogdet into sign / log of det
         g, _ = same_as_c([A], list(pt.linalg.slogdet(A)), [Av])
@@ -299,7 +299,7 @@ def test_lu_factor_and_lu_solve():
     lu, piv = pt.linalg.lu_factor(A)
     outs = [lu * 1.0, pt.linalg.lu_solve((lu, piv), B) * 1.0, pt.linalg.lu_solve((lu, piv), B, trans=True) * 1.0]
     Av = general(n, seed=13)
-    f, (LU, X, XT) = same_as_c([A, B], outs, [Av, rng.normal(size=(n, 2))])
+    f, (LU, _X, _XT) = same_as_c([A, B], outs, [Av, rng.normal(size=(n, 2))])
     np.testing.assert_allclose(LU, sl.lu_factor(Av)[0], rtol=1e-12, atol=1e-14)
     assert "LUFactor" in _ops_in(f)
 

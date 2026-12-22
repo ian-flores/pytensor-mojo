@@ -4,7 +4,11 @@ Each mode is compiled in a fresh process (PYTENSOR_MOJO_LIBM is read at import).
 libraries are then timed from Rust (mojo-nuts --bench-evals) in alternation, 7 rounds, so
 both see the same machine load; min and median are reported. Writes bench/phase7_kernels.json.
 """
-import json, os, pathlib, subprocess, sys
+import json
+import os
+import pathlib
+import subprocess
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODELS = ["hlr", "es8", "poisson_glm_N10000", "robust_studentt_N5000", "beta_binomial_G200"]
@@ -32,7 +36,7 @@ print("RESULT " + json.dumps(out))
 def build(libm: bool, scratch: str):
     env = dict(os.environ, PYTENSOR_MOJO_LIBM="1" if libm else "0")
     code = CHILD.format(root=str(ROOT), models=MODELS, libm=libm, scratch=scratch)
-    r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, cwd=ROOT)
+    r = subprocess.run([sys.executable, "-c", code], check=False, env=env, capture_output=True, text=True, cwd=ROOT)
     line = [l for l in r.stdout.splitlines() if l.startswith("RESULT ")]
     if not line:
         raise SystemExit(r.stdout[-2000:] + r.stderr[-3000:])
@@ -48,7 +52,8 @@ def bench_evals(so, sym, dpath, big):
 
 
 def main():
-    import statistics, tempfile
+    import statistics
+    import tempfile
     with tempfile.TemporaryDirectory() as scratch:
         libm, simd = build(True, scratch), build(False, scratch)
         t = {k: {"libm": [], "simd": []} for k in MODELS}
@@ -59,8 +64,8 @@ def main():
     res = {}
     for k in MODELS:
         lm, sm = min(t[k]["libm"]), min(t[k]["simd"])
-        res[k] = dict(libm_us=lm, simd_us=sm, speedup=lm / sm,
-                      libm_median_us=statistics.median(t[k]["libm"]), simd_median_us=statistics.median(t[k]["simd"]))
+        res[k] = {"libm_us": lm, "simd_us": sm, "speedup": lm / sm,
+                      "libm_median_us": statistics.median(t[k]["libm"]), "simd_median_us": statistics.median(t[k]["simd"])}
     (ROOT / "bench" / "phase7_kernels.json").write_text(json.dumps(res, indent=1))
     print("| model | libm per lane, min (median) us | vectorized, min (median) us | kernel speedup (min) |")
     print("|---|---|---|---|")

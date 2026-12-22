@@ -10,7 +10,9 @@ coefficients 1 / (k! (k + n)!) are generated in mojo_math.py.
 Writes pytensor_mojo/_bessel_cheb.py.
 Usage: python bench/fit_bessel.py [--n 48] [--keep 1e-19] [--t 8]
 """
-import argparse, pathlib, sys
+import argparse
+import pathlib
+import sys
 from decimal import Decimal, getcontext
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]

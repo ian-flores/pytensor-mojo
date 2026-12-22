@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import re
 
-__all__ = ["parse_summary_text", "summaries_in_notebook", "compare"]
+__all__ = ["compare", "parse_summary_text", "summaries_in_notebook"]
 
 Z_TOL = 4.5
 _NUM = re.compile(r"^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$|^nan$|^NaN$")
@@ -66,7 +66,7 @@ def summaries_in_notebook(nb) -> list[dict]:
                 continue
             rows = parse_summary_text(txt)
             if rows:
-                out.append(dict(cell=i, rows=rows))
+                out.append({"cell": i, "rows": rows})
     return out
 
 
@@ -91,5 +91,5 @@ def compare(published_rows: dict, ours: dict) -> dict:
         if z > Z_TOL:
             bad.append(lab)
     worst = max(zs, key=zs.get) if zs else None
-    return dict(n_published=len(published_rows), n_compared=len(zs), match=bool(zs) and not bad,
-                max_z=zs[worst] if worst else None, worst=worst, n_bad=len(bad), bad=bad[:10])
+    return {"n_published": len(published_rows), "n_compared": len(zs), "match": bool(zs) and not bad,
+                "max_z": zs[worst] if worst else None, "worst": worst, "n_bad": len(bad), "bad": bad[:10]}

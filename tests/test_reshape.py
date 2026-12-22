@@ -1,5 +1,7 @@
 """Phase 12: Reshape in generated Mojo code vs the C backend (rtol 1e-12), values and gradients."""
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pytensor
 import pytensor.tensor as pt
@@ -59,6 +61,7 @@ def test_reshape_lifted_through_elementwise():
     from pytensor.compile.mode import Mode
     from pytensor.tensor.elemwise import Elemwise
     from pytensor.tensor.shape import Reshape
+
     from pytensor_mojo import fusion_rewrites
     from pytensor_mojo.ndlinker import QUERY, _Capture
     X = pt.dmatrix("X", shape=(5, 8))
@@ -77,6 +80,7 @@ def test_symbolic_shape_reported_by_missing_ops():
     """A target shape from an int64 input is supported since #28; one computed from float data
     is not, and missing_ops reports it."""
     from pytensor.compile.mode import Mode
+
     from pytensor_mojo.ndcodegen import missing_ops
     from pytensor_mojo.ndlinker import QUERY, _Capture
     x = pt.dvector("x")
@@ -110,6 +114,7 @@ def test_prod_value_and_grad():
 
 def _missing(ins, out):
     from pytensor.compile.mode import Mode
+
     from pytensor_mojo.ndcodegen import missing_ops
     from pytensor_mojo.ndlinker import QUERY, _Capture
     _Capture.sink.clear()

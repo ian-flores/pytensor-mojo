@@ -60,15 +60,15 @@ def _mb(x):
 
 
 def _rss():
-    return dict(peak_rss_mb=round(_mb(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss), 1),
-                peak_rss_children_mb=round(_mb(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss), 1))
+    return {"peak_rss_mb": round(_mb(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss), 1),
+                "peak_rss_children_mb": round(_mb(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss), 1)}
 
 
 def _git_sha(path):
     try:
-        return subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"], capture_output=True, text=True,
+        return subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"], check=False, capture_output=True, text=True,
                               timeout=10).stdout.strip() or None
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return None
 
 
@@ -84,17 +84,17 @@ def fingerprint() -> dict:
     cpu = platform.processor()
     if sys.platform == "darwin":
         try:
-            cpu = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True,
+            cpu = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], check=False, capture_output=True, text=True,
                                  timeout=5).stdout.strip() or cpu
-        except Exception:
-            pass
+        except (OSError, subprocess.SubprocessError):
+            cpu = platform.processor()
     os_ver = platform.release()
     if sys.platform == "darwin":
         os_ver = "macOS " + (platform.mac_ver()[0] or os_ver)
     # chip model and OS version only: records are published per notebook
-    fp = dict(os=platform.system(), os_version=os_ver, machine=platform.machine(), cpu=cpu,
-              ncpu=os.cpu_count(), python=platform.python_version(), packages=vers,
-              repo_sha=_git_sha(ROOT))
+    fp = {"os": platform.system(), "os_version": os_ver, "machine": platform.machine(), "cpu": cpu,
+              "ncpu": os.cpu_count(), "python": platform.python_version(), "packages": vers,
+              "repo_sha": _git_sha(ROOT)}
     fp["id"] = hashlib.sha256(json.dumps(fp, sort_keys=True).encode()).hexdigest()[:12]
     return fp
 
@@ -124,7 +124,7 @@ def _json_default(o):
 
 
 def _err(e) -> dict:
-    return dict(error_class=type(e).__name__, error=f"{type(e).__name__}: {e}"[:500])
+    return {"error_class": type(e).__name__, "error": f"{type(e).__name__}: {e}"[:500]}
 
 
 def current_cell():
@@ -162,12 +162,12 @@ def _resolve_sample_kwargs(args, kwargs) -> dict:
         ta = kw["nuts"].get("target_accept")
     step = kw.get("step")
     seed = kw.get("random_seed")
-    return dict(draws=draws, tune=tune, chains=int(chains), cores=int(cores), target_accept=float(ta or 0.8),
-                target_accept_set=ta is not None, nuts_sampler=kw.get("nuts_sampler") or "pymc",
-                init=kw.get("init", "auto"), step=None if step is None else _step_name(step),
-                random_seed=seed if isinstance(seed, (int, np.integer)) or seed is None else type(seed).__name__,
-                return_inferencedata=kw.get("return_inferencedata", True),
-                model=pm.modelcontext(kw.get("model")) if kw.get("model") is not None else None)
+    return {"draws": draws, "tune": tune, "chains": int(chains), "cores": int(cores), "target_accept": float(ta or 0.8),
+                "target_accept_set": ta is not None, "nuts_sampler": kw.get("nuts_sampler") or "pymc",
+                "init": kw.get("init", "auto"), "step": None if step is None else _step_name(step),
+                "random_seed": seed if isinstance(seed, (int, np.integer)) or seed is None else type(seed).__name__,
+                "return_inferencedata": kw.get("return_inferencedata", True),
+                "model": pm.modelcontext(kw.get("model")) if kw.get("model") is not None else None}
 
 
 def _step_name(step):
@@ -182,10 +182,10 @@ def _model(kw):
 
 
 def _model_info(model) -> dict:
-    return dict(name=model.name or None, free_rvs=[v.name for v in model.free_RVs],
-                n_observed=len(model.observed_RVs), n_deterministics=len(model.deterministics),
-                n_potentials=len(model.potentials),
-                value_shapes={v.name: list(v.type.shape) for v in model.value_vars})
+    return {"name": model.name or None, "free_rvs": [v.name for v in model.free_RVs],
+                "n_observed": len(model.observed_RVs), "n_deterministics": len(model.deterministics),
+                "n_potentials": len(model.potentials),
+                "value_shapes": {v.name: list(v.type.shape) for v in model.value_vars}}
 
 
 def nuts_eligible(model, step) -> tuple[bool, str]:
@@ -199,7 +199,7 @@ def nuts_eligible(model, step) -> tuple[bool, str]:
             return False, f"explicit step: {sorted(names)}"
     try:
         _, sel = assign_step_methods(model, None)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - record individual failures and continue the survey
         return False, f"assign_step_methods failed: {type(e).__name__}"
     other = {k.__name__: [v.name for v in vs] for k, vs in sel.items() if k is not NUTS}
     if step is None and other:
@@ -253,12 +253,13 @@ def codegen_reason(e) -> str:
 def classify_and_compile(model, call_id) -> dict:
     """missing_ops, then compile and check logp / dlogp vs PyMC. Tier A, B or C (set by caller)."""
     import sweep  # bench/posteriordb/sweep.py: optimized_graph, check_vs_pymc
+
     from pytensor_mojo.ndcodegen import missing_ops
     from pytensor_mojo.ndlinker import compile_model_capi
-    res = dict(tier=None, missing_ops=[], compiled=False)
+    res = {"tier": None, "missing_ops": [], "compiled": False}
     try:
         fm = frozen(model)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - record individual failures and continue the survey
         res.update(tier="B", missing_ops=["freeze_dims_and_data"], **_err(e))
         return res
     res["_frozen"] = fm
@@ -267,7 +268,7 @@ def classify_and_compile(model, call_id) -> dict:
     except NotImplementedError as e:          # dynamic value-var shapes
         res.update(tier="B", missing_ops=["static-shape"], **_err(e))
         return res
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - record individual failures and continue the survey
         res.update(tier="B", missing_ops=["graph-build"], **_err(e))
         return res
     mt, ms = missing_ops(fg)
@@ -282,13 +283,13 @@ def classify_and_compile(model, call_id) -> dict:
         so, data, dim2, _ = compile_model_capi(fm, sym)
         res["compile_s"] = time.perf_counter() - t
         res["lib_cache_hit"] = so in before
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - record individual failures and continue the survey
         res.update(tier="B", missing_ops=[f"codegen-error: {codegen_reason(e)}"], **_err(e))
         return res
     res.update(tier="A", compiled=True, symbol=sym)
     try:
         chk = sweep.check_vs_pymc(fm, so, sym, data, dim2, rtol=RTOL)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - record individual failures and continue the survey
         chk = dict(match=False, **_err(e))
     res["logp_check"] = chk
     return res
@@ -318,11 +319,11 @@ def element_stats(post) -> dict:
     import arviz_stats as azs
     st = {}
     for n, a in _flat(post).items():
-        st[n] = dict(mean=a.mean(axis=(0, 1)), sd=a.std(axis=(0, 1), ddof=1),
-                     mcse=np.atleast_1d(azs.mcse(a)), mcse_sd=np.atleast_1d(azs.mcse(a, method="sd")),
-                     ess_bulk=np.atleast_1d(azs.ess(a, method="bulk")),
-                     ess_tail=np.atleast_1d(azs.ess(a, method="tail", prob=(0.05, 0.95))),
-                     rhat=np.atleast_1d(azs.rhat(a)) if a.shape[0] > 1 else np.full(a.shape[2], np.nan))
+        st[n] = {"mean": a.mean(axis=(0, 1)), "sd": a.std(axis=(0, 1), ddof=1),
+                     "mcse": np.atleast_1d(azs.mcse(a)), "mcse_sd": np.atleast_1d(azs.mcse(a, method="sd")),
+                     "ess_bulk": np.atleast_1d(azs.ess(a, method="bulk")),
+                     "ess_tail": np.atleast_1d(azs.ess(a, method="tail", prob=(0.05, 0.95))),
+                     "rhat": np.atleast_1d(azs.rhat(a)) if a.shape[0] > 1 else np.full(a.shape[2], np.nan)}
     return st
 
 
@@ -331,8 +332,8 @@ def diag_summary(st) -> dict:
         v = np.concatenate([s[key] for s in st.values()]) if st else np.array([])
         v = v[np.isfinite(v)]
         return float(fn(v)) if v.size else None
-    return dict(ess_bulk_min=agg("ess_bulk", np.min), ess_tail_min=agg("ess_tail", np.min),
-                rhat_max=agg("rhat", np.max), n_elements=int(sum(s["mean"].size for s in st.values())))
+    return {"ess_bulk_min": agg("ess_bulk", np.min), "ess_tail_min": agg("ess_tail", np.min),
+                "rhat_max": agg("rhat", np.max), "n_elements": int(sum(s["mean"].size for s in st.values()))}
 
 
 def compare_posteriors(st, ref) -> dict:
@@ -360,12 +361,12 @@ def compare_posteriors(st, ref) -> dict:
     means_ok = n > 0 and worst_z < Z_TOL
     sds_ok = n > 0 and worst_sd < SD_TOL
     rhat_ok = rh is None or rh < RHAT_TOL
-    return dict(n_compared=n, max_z=worst_z, worst_z=wz, max_sd_rel=worst_sd, worst_sd=wsd, rhat_max=rh,
-                max_z_sd=worst_zsd, sds_match_mcse=bool(n > 0 and worst_zsd < Z_TOL),
-                means_match=bool(means_ok), sds_match=bool(sds_ok), rhat_ok=bool(rhat_ok),
-                match=bool(means_ok and sds_ok and rhat_ok),
+    return {"n_compared": n, "max_z": worst_z, "worst_z": wz, "max_sd_rel": worst_sd, "worst_sd": wsd, "rhat_max": rh,
+                "max_z_sd": worst_zsd, "sds_match_mcse": bool(n > 0 and worst_zsd < Z_TOL),
+                "means_match": bool(means_ok), "sds_match": bool(sds_ok), "rhat_ok": bool(rhat_ok),
+                "match": bool(means_ok and sds_ok and rhat_ok),
                 # the Phase 2 gate: sds within Z_TOL combined MCSE(sd) instead of 20 %
-                match_mcse=bool(means_ok and n > 0 and worst_zsd < Z_TOL and rhat_ok))
+                "match_mcse": bool(means_ok and n > 0 and worst_zsd < Z_TOL and rhat_ok)}
 
 
 def _labels(model, name, shape):
@@ -389,7 +390,7 @@ def labelled_summary(model, post, st) -> dict:
     for n, s in st.items():
         labs = _labels(model, n, post[n].shape[2:])
         for i, lab in enumerate(labs[:SUMMARY_CAP - len(out)]):
-            out[lab] = dict(mean=float(s["mean"][i]), sd=float(s["sd"][i]), mcse_mean=float(s["mcse"][i]))
+            out[lab] = {"mean": float(s["mean"][i]), "sd": float(s["sd"][i]), "mcse_mean": float(s["mcse"][i])}
         if len(out) >= SUMMARY_CAP:
             break
     return out
@@ -399,7 +400,7 @@ def _sample_stats(trace, key):
     try:
         ss = trace["sample_stats"] if not hasattr(trace, "sample_stats") else trace.sample_stats
         return np.asarray(ss[key].values) if key in ss else None
-    except Exception:
+    except (AttributeError, KeyError, TypeError, ValueError):
         return None
 
 
@@ -420,8 +421,8 @@ def _run_pymc_like(orig, args, kwargs, nuts_sampler, seed=None):
     attrs = tr["posterior"].attrs if hasattr(tr, "__getitem__") and not hasattr(tr, "get_values") else {}
     st = attrs.get("sampling_time")
     sample_s = float(st) if st is not None else wall
-    return tr, dict(wall_s=wall, sample_s=sample_s, compile_s=max(0.0, wall - sample_s),
-                    timing_note="sampling_time attr" if st is not None else "wall")
+    return tr, {"wall_s": wall, "sample_s": sample_s, "compile_s": max(0.0, wall - sample_s),
+                    "timing_note": "sampling_time attr" if st is not None else "wall"}
 
 
 def _run_mojo(model_frozen, sym, rk, seed):
@@ -431,8 +432,8 @@ def _run_mojo(model_frozen, sym, rk, seed):
                 target_accept=rk["target_accept"], name=sym)
     wall = time.perf_counter() - t
     sample_s = float(tr.attrs["sampling_time"])
-    return tr, dict(wall_s=wall, sample_s=sample_s, compile_s=max(0.0, wall - sample_s),
-                    timing_note="mojo-nuts sample_seconds")
+    return tr, {"wall_s": wall, "sample_s": sample_s, "compile_s": max(0.0, wall - sample_s),
+                    "timing_note": "mojo-nuts sample_seconds"}
 
 
 def _run_nutpie(model_frozen, rk, seed):
@@ -444,7 +445,7 @@ def _run_nutpie(model_frozen, rk, seed):
     tr = ORIG["nutpie.sample"](cm, chains=rk["chains"], tune=rk["tune"], draws=rk["draws"], seed=seed,
                                cores=rk["cores"], target_accept=rk["target_accept"], progress_bar=False)
     s = time.perf_counter() - t
-    return tr, dict(wall_s=compile_s + s, compile_s=compile_s, sample_s=s, timing_note="nutpie.sample wall")
+    return tr, {"wall_s": compile_s + s, "compile_s": compile_s, "sample_s": s, "timing_note": "nutpie.sample wall"}
 
 
 def _backend_record(base, backend, trace, timing, model, free, ref_stats, keep_summary, nutpie_stats=None):
@@ -479,9 +480,9 @@ ORIG: dict = {}
 def _base(kind, kw_resolved, model, extra=None):
     STATE["call"] = STATE.get("call", -1) + 1
     load = os.getloadavg()
-    base = dict(type="call", kind=kind, call=STATE["call"], cell=current_cell(),
-                kwargs={k: v for k, v in kw_resolved.items() if k != "model"},
-                model=_model_info(model) if model is not None else None, loadavg_before=list(load))
+    base = {"type": "call", "kind": kind, "call": STATE["call"], "cell": current_cell(),
+                "kwargs": {k: v for k, v in kw_resolved.items() if k != "model"},
+                "model": _model_info(model) if model is not None else None, "loadavg_before": list(load)}
     if extra:
         base.update(extra)
     return base
@@ -564,7 +565,7 @@ def _compare(args, kwargs, rk, model, fm, base, cls, backends, seed):
     for b in order:
         if "setting" in base:
             base = dict(base, loadavg_before=list(os.getloadavg()))
-        if b not in backends and b != want and not (b == "pymc"):
+        if b not in backends and b != want and b != "pymc":
             continue
         if b in STATE.get("disabled", {}):
             emit(dict(base, backend=b, status="skipped", reason=STATE["disabled"][b]))
@@ -601,7 +602,7 @@ def _compare(args, kwargs, rk, model, fm, base, cls, backends, seed):
             emit(rec)
             if b == want or (b == "pymc" and handed is None):
                 handed = (b, tr)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - record individual failures and continue the survey
             emit(dict(base, backend=b, status="error", **_err(e), traceback=traceback.format_exc()[-2000:]))
             if b == "blackjax":
                 # PyMC 6.4 + BlackJAX 1.7.1 fail on every model (progress_bar keyword, then a
@@ -624,7 +625,7 @@ def _passthrough(kind, key):
             try:
                 import pymc as pm
                 model = pm.modelcontext(kwargs.get("model")) if kind != "nutpie.sample" else None
-            except Exception:
+            except (ImportError, TypeError):
                 model = None
             rk = {k: v for k, v in kwargs.items() if isinstance(v, (int, float, str, bool, type(None)))}
             if kind == "pm.fit" and args:
@@ -637,7 +638,7 @@ def _passthrough(kind, key):
                     cls.pop("_frozen", None)
                     base.update(kernel_tier=cls.get("tier"), missing_ops=cls.get("missing_ops"),
                                 logp_check=cls.get("logp_check"))
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - record individual failures and continue the survey
                     base.update(kernel_tier=None, classify_error=_err(e)["error"])
             t = time.perf_counter()
             try:
@@ -662,13 +663,13 @@ def install(config: dict):
     ``mojo_chains`` (chains for the Mojo run, default the notebook's).
     """
     import pymc as pm
-    import pymc.sampling.mcmc as mcmc
+    from pymc.sampling import mcmc
     STATE.clear()
     STATE.update(config)
     STATE["env"] = fingerprint()
     STATE["backends"] = [b for b in config.get("backends", ALL_BACKENDS) if _available(b)]
     try:
-        ip = get_ipython()  # noqa: F821  (defined only inside IPython)
+        ip = get_ipython()
     except NameError:
         ip = None
     if ip is not None:
@@ -687,11 +688,11 @@ def install(config: dict):
         pm.sample_smc = functools.wraps(ORIG["pm.sample_smc"])(_passthrough("pm.sample_smc", "pm.sample_smc"))
         pm.fit = functools.wraps(ORIG["pm.fit"])(_passthrough("pm.fit", "pm.fit"))
         try:
-            import pymc.smc as smc
+            from pymc import smc
             smc.sample_smc = pm.sample_smc
             import pymc.variational.inference as vi
             vi.fit = pm.fit
-        except Exception:
+        except (ImportError, AttributeError):
             pass
         try:
             import nutpie
@@ -706,18 +707,18 @@ def install(config: dict):
                                     on_record=lambda r: emit(dict(type="data", **r)))
         STATE["undo_data"] = datacache.install(cache)
     missing = [b for b in config.get("backends", ALL_BACKENDS) if b not in STATE["backends"]]
-    emit(dict(type="env", env=STATE["env"], backends=STATE["backends"], unavailable_backends=missing))
+    emit({"type": "env", "env": STATE["env"], "backends": STATE["backends"], "unavailable_backends": missing})
 
 
 def _available(b):
-    mods = dict(pymc="pymc", mojo="pytensor_mojo", nutpie="nutpie", numpyro="numpyro", blackjax="blackjax")
+    mods = {"pymc": "pymc", "mojo": "pytensor_mojo", "nutpie": "nutpie", "numpyro": "numpyro", "blackjax": "blackjax"}
     import importlib.util
     return importlib.util.find_spec(mods[b]) is not None
 
 
 def uninstall():
     import pymc as pm
-    import pymc.sampling.mcmc as mcmc
+    from pymc.sampling import mcmc
     if ORIG:
         pm.sample = mcmc.sample = ORIG["pm.sample"]
         pm.sample_smc = ORIG["pm.sample_smc"]

@@ -16,7 +16,11 @@ little above the measured maxima in docs/accuracy.md:
   * erfinv, erfcinv <= 3 ulp: Halley steps on the vectorized erf / erfc / erfcx (<= 2 ulp), and
     the problem is well conditioned except where it is evaluated through the exact 1 - y.
 """
-import os, pathlib, subprocess, sys
+import os
+import pathlib
+import subprocess
+import sys
+
 import numpy as np
 import pytensor
 import pytensor.tensor as pt
@@ -28,6 +32,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
 import special_fns_accuracy as acc  # noqa: E402
 from pymc.distributions.dist_math import i0e, i1e  # noqa: E402
+
 from pytensor_mojo.ndcodegen import missing_ops  # noqa: E402
 from pytensor_mojo.ndlinker import MOJO_ND  # noqa: E402
 
@@ -135,6 +140,6 @@ def test_kernels_are_the_same_under_libm_flag():
             "from pytensor_mojo import mojo_math as mm;"
             "print(mm.LIBM, *[mm.call(n, 'W', 'x') for n in ('i0e', 'i1e', 'i0', 'i1', 'trigamma', 'erfinv', 'erfcinv')])")
     env = dict(os.environ, PYTENSOR_MOJO_LIBM="1")
-    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True).stdout
+    out = subprocess.run([sys.executable, "-c", code], check=False, cwd=ROOT, env=env, capture_output=True, text=True).stdout
     assert out.split()[0] == "True"
     assert all(s in out for s in ("sive0[", "sive1[", "sbi0[", "sbi1[", "strigamma[", "serfinv[", "serfcinv["))

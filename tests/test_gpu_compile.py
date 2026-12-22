@@ -29,7 +29,7 @@ def max_gpu(tmp_path_factory):
     (d / "probe.mojo").write_text("from max.gpu import thread_idx\n")
     mojo = _paths.find_mojo()
     r = subprocess.run([mojo, "build", str(d / "probe.mojo"), "--emit", "shared-lib", "-o", str(d / "probe.out"),
-                        "--target-accelerator", TARGET], capture_output=True, text=True, env=_paths.mojo_env(mojo))
+                        "--target-accelerator", TARGET], check=False, capture_output=True, text=True, env=_paths.mojo_env(mojo))
     if r.returncode != 0:
         if "unable to locate module 'max'" in r.stdout + r.stderr:
             pytest.skip("mojo has no max.gpu: install the gpu extra (pip install 'pytensor-mojo[gpu]')")
@@ -52,6 +52,7 @@ def _graph(model):
     """The flat logp-and-gradient graph the GPU builders take, as compile_model_* capture it."""
     import pytensor
     from pytensor.compile.mode import Mode
+
     from pytensor_mojo.ndlinker import QUERY, _Capture, flat_logp_grad
     q, lp, g, dim = flat_logp_grad(model)
     _Capture.sink.clear()
@@ -106,7 +107,10 @@ def test_builders_pass_the_target_and_key_the_library_by_it(monkeypatch, tmp_pat
     gives today's command and file; a target adds the flag and builds a separately named library,
     so neither is ever found in the cache in place of the other."""
     import phase4_sampling as p4
-    from pytensor_mojo import gpu_chains as gch, gpucodegen as gc, ndcodegen as nd
+
+    from pytensor_mojo import gpu_chains as gch
+    from pytensor_mojo import gpucodegen as gc
+    from pytensor_mojo import ndcodegen as nd
     calls, real_run = [], subprocess.run
 
     class Done:
@@ -201,7 +205,8 @@ def test_float64_cos_builds_for_nvidia_through_device_math(nvidia, path):
 def test_std_cos_in_float64_is_caught_for_nvidia(nvidia, monkeypatch, path):
     """The check catches what a real NVIDIA GPU would refuse: with g_cos calling std.math cos
     (the code before issue #61), the float64 build fails with Mojo's NVIDIA error."""
-    from pytensor_mojo import gpu_math, gpucodegen as gc
+    from pytensor_mojo import gpu_math
+    from pytensor_mojo import gpucodegen as gc
     src = gpu_math.source
 
     def std_cos(dtype):

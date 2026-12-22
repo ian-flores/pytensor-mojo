@@ -35,7 +35,7 @@ import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
-import hiprec_ref as hp
+import hiprec_ref as hp  # noqa: E402
 
 REF = {"owens_t": hp.owens_t_D, "hyp2f1": hp.hyp2f1_D}
 FUNCS = list(REF)

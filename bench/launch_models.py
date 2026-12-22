@@ -76,7 +76,7 @@ def mmm_data(G=50, T=156, C=6, L=12, seed=0):
     mu = (1.0 + 0.3 * r.normal(size=G))[:, None] + 0.4 * trend + F @ r.normal(scale=0.2, size=4) \
         + (beta[:, None, :] * np.tanh(0.5 * lam * ad)).sum(axis=2)
     y = mu + 0.3 * r.normal(size=(G, T))
-    return dict(xl=xl, F=F, trend=trend, y=y)
+    return {"xl": xl, "F": F, "trend": trend, "y": y}
 
 
 def geo_mmm(G=50, T=156, C=6, L=12, seed=0):
@@ -111,12 +111,12 @@ def geo_mmm(G=50, T=156, C=6, L=12, seed=0):
 # name -> (builder, sizes); sizes maps a size label to keyword arguments.
 MODELS = {
     "eight_schools": (eight_schools, {"tiny": {}, "small": {}}),
-    "poisson_glm": (poisson_glm, {"tiny": dict(N=200, K=3), "small": dict(N=10_000, K=5),
-                                  "large": dict(N=1_000_000, K=10)}),
-    "hier_regression": (hier_regression, {"tiny": dict(N=300, G=4, K=2), "small": dict(N=10_000, G=20, K=5),
-                                          "large": dict(N=1_000_000, G=200, K=10)}),
-    "geo_mmm": (geo_mmm, {"tiny": dict(G=3, T=30, C=2, L=4), "small": dict(G=5, T=104, C=4, L=8),
-                          "large": dict(G=50, T=156, C=6, L=12)}),
+    "poisson_glm": (poisson_glm, {"tiny": {"N": 200, "K": 3}, "small": {"N": 10_000, "K": 5},
+                                  "large": {"N": 1_000_000, "K": 10}}),
+    "hier_regression": (hier_regression, {"tiny": {"N": 300, "G": 4, "K": 2}, "small": {"N": 10_000, "G": 20, "K": 5},
+                                          "large": {"N": 1_000_000, "G": 200, "K": 10}}),
+    "geo_mmm": (geo_mmm, {"tiny": {"G": 3, "T": 30, "C": 2, "L": 4}, "small": {"G": 5, "T": 104, "C": 4, "L": 8},
+                          "large": {"G": 50, "T": 156, "C": 6, "L": 12}}),
 }
 
 

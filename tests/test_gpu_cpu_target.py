@@ -25,6 +25,7 @@ KERNELS = {"gpucodegen": ["_gk0"], "gpu_chains": ["_mc_eval", "_mc_step"]}
 def _graph(model):
     import pytensor
     from pytensor.compile.mode import Mode
+
     from pytensor_mojo.ndlinker import QUERY, _Capture, flat_logp_grad
     q, lp, g, dim = flat_logp_grad(model)
     _Capture.sink.clear()
@@ -58,7 +59,9 @@ def stub_build(monkeypatch, tmp_path):
 def _build(path, target, name="tct", dtype="float64", **opts):
     """Build the poisson GLM's library on ``path`` for ``target``: ``(so, source text)``."""
     import phase4_sampling as p4
-    from pytensor_mojo import gpu_chains as gch, gpucodegen as gc
+
+    from pytensor_mojo import gpu_chains as gch
+    from pytensor_mojo import gpucodegen as gc
     fg, dim = _graph(p4.poisson_glm())
     if path == "gpucodegen":
         so, info = gc.build_gpu_library(fg, name, dim, dtype, target=target, **opts)
@@ -68,7 +71,7 @@ def _build(path, target, name="tct", dtype="float64", **opts):
 
 
 def _body(src, kernel):
-    m = re.search(rf"@always_inline\ndef {kernel}_body\(.*?\n\n\n", src, flags=re.S)
+    m = re.search(rf"@always_inline\ndef {kernel}_body\(.*?\n\n\n", src, flags=re.DOTALL)
     assert m, kernel
     return m.group(0)
 
@@ -140,7 +143,8 @@ def test_cpu_target_refuses_a_kernel_a_loop_cannot_run(construct):
 def test_cpu_target_refuses_before_building(stub_build, monkeypatch, path):
     """End to end: a device function or a kernel body with a barrier is refused for the CPU
     target, before anything is built; the GPU target builds it."""
-    from pytensor_mojo import gpu_chains as gch, gpu_math
+    from pytensor_mojo import gpu_chains as gch
+    from pytensor_mojo import gpu_math
     src = gpu_math.source
     monkeypatch.setattr(gpu_math, "source", lambda dtype: src(dtype) + "\n\ndef g_sync():\n    barrier()\n")
     with pytest.raises(NotImplementedError, match="CPU target: gpu_math uses 'barrier'"):
@@ -162,13 +166,14 @@ def test_cpu_target_profile_and_plain_host_memory():
     """``profile=True`` and ``host_buffers=False`` work on the CPU target: results match the CPU
     kernel and every stage the CPU target has is timed. The times say nothing about a GPU."""
     import generated_check as gcheck
+
     from pytensor_mojo import gpucodegen as gc
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
     model = gcheck.MODELS["row_effects"](6000)
     name = "tct_prof"
     so, data, dim, info = gc.compile_model_gpu(model, name, "float64", target="cpu", profile=True,
                                                host_buffers=False, device_reduce=True)
-    assert info["options"] == dict(profile=True, device_reduce=True, host_buffers=False, target="cpu")
+    assert info["options"] == {"profile": True, "device_reduce": True, "host_buffers": False, "target": "cpu"}
     cso, cdata = compile_model_capi(model, "tct_prof_c")[:2]
     cpu, g = CapiModel(cso, "tct_prof_c", cdata), gc.GpuModel(so, name, data, dim)
     try:
@@ -192,7 +197,9 @@ def test_cpu_target_buffers_are_released():
     """The CPU stand-in buffers free their memory: creating and freeing a many-chain state with
     about 80 MB of buffers fifty times does not grow the process by gigabytes."""
     import resource
+
     import chains_check
+
     from pytensor_mojo import gpu_chains as gch
     cm = gch.compile_model_chains(chains_check.models()["eight_schools"](), "tct_free", "float64", target="cpu")
     q = np.zeros((200_000, cm.dim))

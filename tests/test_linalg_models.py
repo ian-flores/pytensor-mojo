@@ -15,12 +15,13 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench"), str(ROOT / "bench" / "posteriordb")]
-from nuts_bench.runners import BIN, assert_posteriors_agree, compile_nutpie, summarize  # noqa: E402
 from phase4_sampling import nutpie_unconstrained, run_nutpie_u  # noqa: E402
 from phase9_linalg import MODELS, RTOL  # noqa: E402
+from sweep import check_vs_pymc, optimized_graph  # noqa: E402
+
+from nuts_bench.runners import BIN, assert_posteriors_agree, compile_nutpie, summarize  # noqa: E402
 from pytensor_mojo.ndcodegen import missing_ops  # noqa: E402
 from pytensor_mojo.ndlinker import compile_model_capi  # noqa: E402
-from sweep import check_vs_pymc, optimized_graph  # noqa: E402
 
 _cache = {}
 
@@ -49,7 +50,7 @@ def test_model_matches_pymc(name):
 @pytest.mark.skipif(not BIN.exists(), reason="build sampler: pixi run build-sampler")
 @pytest.mark.parametrize("name", ["gp_marginal", "mvn_lkj"])
 def test_posterior_matches_nutpie(name):
-    model, sym, so, data, dim = _compiled(name)
+    model, sym, _so, _data, _dim = _compiled(name)
     from pytensor_mojo.sample import sample
     cmn, _ = compile_nutpie(model)
 
@@ -74,8 +75,8 @@ def test_posterior_agreement_check_retries_once_and_reports_cpu():
     assert 4.1 < mean_z_limit(3) < 4.2 and 4.3 < mean_z_limit(9) < 4.4 and 5.0 < mean_z_limit(202) < 5.1
 
     def summ(z):     # 9 coordinates, mcse 0.01 each: combined se 0.01 * sqrt(2)
-        return ({f"x[{j}]": dict(mean=z * 0.01 * np.sqrt(2) if j == 4 else 0.0, sd=1.0, mcse=0.01) for j in range(9)},
-                {f"x[{j}]": dict(mean=0.0, sd=1.0, mcse=0.01) for j in range(9)})
+        return ({f"x[{j}]": {"mean": z * 0.01 * np.sqrt(2) if j == 4 else 0.0, "sd": 1.0, "mcse": 0.01} for j in range(9)},
+                {f"x[{j}]": {"mean": 0.0, "sd": 1.0, "mcse": 0.01} for j in range(9)})
 
     seen = []
 
@@ -151,8 +152,8 @@ def mvn_batched_cov(N=3, n=20, seed=7):
     return m
 
 
-GENERAL = dict(det_potential=det_potential, solve_regression=solve_regression, mvn_manual=mvn_manual,
-               mvn_batched_cov=mvn_batched_cov)
+GENERAL = {"det_potential": det_potential, "solve_regression": solve_regression, "mvn_manual": mvn_manual,
+               "mvn_batched_cov": mvn_batched_cov}
 
 
 @pytest.mark.parametrize("name", list(GENERAL))

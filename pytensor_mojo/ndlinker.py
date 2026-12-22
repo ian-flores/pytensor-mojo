@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+from typing import ClassVar
 
 import numpy as np
 import pytensor
@@ -13,7 +14,8 @@ from pytensor.graph.rewriting.db import RewriteDatabaseQuery
 from pytensor.link.basic import JITLinker
 
 from .ndcodegen import build_library, const_array, pack_data
-from .ndcodegen_ifelse import FENCE_TAG, register as _register_ifelse_fence
+from .ndcodegen_ifelse import FENCE_TAG
+from .ndcodegen_ifelse import register as _register_ifelse_fence
 
 _register_ifelse_fence()   # keeps elemwise fusion inside IfElse branches (ndcodegen_ifelse)
 QUERY = RewriteDatabaseQuery(include=["fast_run", FENCE_TAG], exclude=["cxx_only", "BlasOpt", "inplace", "numba"])
@@ -53,7 +55,7 @@ class _Runner:
             iv = self.info["in_int_names"][k]
             if iv is not None:
                 env[iv] = int(a.reshape(-1)[0])
-        shapes = [tuple(max(int(eval(s, {"max": max, "min": min, "Int": int}, env)), 0)  # noqa: S307
+        shapes = [tuple(max(int(eval(s, {"max": max, "min": min, "Int": int}, env)), 0)
                         for s in e) for e in self.info["out_shapes"]]
         dyn = dict(self.info.get("dyn_out", []))   # output index -> shp slot (while-loop shapes)
         shp = shp + [0] * sum(1 + len(shapes[j]) for j in dyn)
@@ -120,7 +122,7 @@ def value_shapes(model):
     if any(d is None for s in shapes for d in s):
         try:
             ip = model.initial_point()
-        except Exception as e:      # noqa: BLE001 (any failure means: no static shape)
+        except Exception as e:
             names = [v.name for v, s in zip(vv, shapes) if any(d is None for d in s)]
             raise NotImplementedError(
                 f"value vars need static shapes: the shape of {', '.join(names)} is not known "
@@ -219,7 +221,10 @@ INNER_EXCLUDE = ("local_greedy_distributor",)
 
 
 def _register_scan_inner_rewrite(*linkers):
-    from pytensor.scan.rewriting.inner_graph import cvm_rewrite_scan_inner_graph, rewrite_scan_inner_graph
+    from pytensor.scan.rewriting.inner_graph import (
+        cvm_rewrite_scan_inner_graph,
+        rewrite_scan_inner_graph,
+    )
 
     def rewrite(linker, op, node, inner, *, mode):
         return cvm_rewrite_scan_inner_graph(linker, op, node, inner, mode=mode.excluding(*INNER_EXCLUDE))
@@ -232,7 +237,7 @@ class _Capture(JITLinker):
     """Linker that only records the optimized FunctionGraph (pytensor clones linkers)."""
     required_rewrites = MojoNDLinker.required_rewrites
     incompatible_rewrites = MojoNDLinker.incompatible_rewrites
-    sink: list = []
+    sink: ClassVar[list] = []
 
     def fgraph_convert(self, fgraph, **kwargs):
         _Capture.sink.append(fgraph)

@@ -1,5 +1,7 @@
 """Phase 14: fused gathers / scatters and row reductions vs the C backend (rtol 1e-12)."""
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pytensor
 import pytensor.tensor as pt
@@ -64,6 +66,7 @@ def test_scatter_fusion_when_base_is_computed_later():
 def test_const_multi_index_is_flattened_to_1d():
     from pytensor.compile.mode import Mode
     from pytensor.tensor.subtensor import AdvancedIncSubtensor, AdvancedSubtensor
+
     from pytensor_mojo import fusion_rewrites
     from pytensor_mojo.ndlinker import QUERY, _Capture
     x = pt.dmatrix("x", shape=(7, 4))

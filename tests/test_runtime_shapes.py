@@ -3,7 +3,9 @@
 Each case is compared with PyTensor's default (C) backend at rtol 1e-12, or with PyMC.
 Cases that stay unsupported must fail with a message naming the workaround.
 """
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pymc as pm
 import pytensor
@@ -217,7 +219,7 @@ def test_value_var_without_static_shape_names_the_workaround():
     from pytensor_mojo.ndlinker import value_shapes
 
     class Stub:
-        value_vars = [pt.dvector("u")]
+        value_vars = (pt.dvector("u"),)
 
         def initial_point(self):
             raise ValueError("shape depends on a value only known while sampling")

@@ -17,7 +17,6 @@ sys.path[:0] = [str(ROOT), str(GAL)]
 
 import datacache  # noqa: E402
 import harness  # noqa: E402
-import intercept  # noqa: E402
 import published  # noqa: E402
 
 SAMPLER = ROOT / "sampler" / "target" / "release" / "mojo-nuts"
@@ -82,7 +81,7 @@ def test_non_nuts_call_is_tier_c_and_not_rerun(tmp_path):
                 "    k = pm.Poisson('k', 3.0)\n"
                 "    pm.Normal('z', k, 1.0, observed=[2.0, 3.0])\n"
                 "    tr = pm.sample(100, tune=100, chains=1, random_seed=1)\n")
-    recs, err, lines = run(notebook(SETUP, cell), tmp_path, backends=["pymc", "mojo", "nutpie"],
+    _recs, err, lines = run(notebook(SETUP, cell), tmp_path, backends=["pymc", "mojo", "nutpie"],
                            check_c_kernels=False)
     assert err is None, err
     calls = [r for r in lines if r["type"] == "call"]
@@ -100,7 +99,7 @@ def test_fit_and_smc_are_recorded_and_run_once(tmp_path):
                 "    approx = pm.fit(200, progressbar=False, random_seed=1)\n"
                 "    smc = pm.sample_smc(50, chains=1, progressbar=False, random_seed=1)\n"
                 "assert approx is not None and smc is not None")
-    recs, err, lines = run(notebook(SETUP, cell), tmp_path, backends=["pymc", "mojo"], check_c_kernels=False)
+    _recs, err, lines = run(notebook(SETUP, cell), tmp_path, backends=["pymc", "mojo"], check_c_kernels=False)
     assert err is None, err
     calls = [r for r in lines if r["type"] == "call"]
     assert [(r["kind"], r["backend"], r["status"], r["tier"]) for r in calls] == [
@@ -117,7 +116,7 @@ def test_patches_are_removed_after_run(tmp_path):
 
 @pytest.mark.skipif(not SAMPLER.exists(), reason="sampler not built")
 def test_mojo_backend_checks_logp_and_posterior(tmp_path):
-    recs, err, lines = run(notebook(SETUP, MODEL, AFTER), tmp_path, backends=["pymc", "mojo"])
+    _recs, err, lines = run(notebook(SETUP, MODEL, AFTER), tmp_path, backends=["pymc", "mojo"])
     assert err is None, err
     by = {r["backend"]: r for r in lines if r["type"] == "call"}
     assert by["pymc"]["tier"] == "A" and by["pymc"]["missing_ops"] == []
@@ -191,7 +190,7 @@ def test_parse_published_summaries():
 
 def test_compare_published():
     rows = published.parse_summary_text(OLD)
-    ours = {"mu[a]": dict(mean=1.21, sd=0.3, mcse_mean=0.005), "sigma[x, y]": dict(mean=2.5, sd=0.2, mcse_mean=0.003)}
+    ours = {"mu[a]": {"mean": 1.21, "sd": 0.3, "mcse_mean": 0.005}, "sigma[x, y]": {"mean": 2.5, "sd": 0.2, "mcse_mean": 0.003}}
     c = published.compare(rows, ours)
     assert c["n_compared"] == 2 and not c["match"] and c["bad"] == ["sigma[x, y]"]
     ours["sigma[x, y]"]["mean"] = 2.1
@@ -199,10 +198,10 @@ def test_compare_published():
 
 
 def test_published_checks_assign_tables_to_preceding_call():
-    recs = [dict(type="call", notebook="nb", call=0, cell=2, backend="pymc",
-                 summary={"mu[a]": dict(mean=1.2, sd=0.3, mcse_mean=0.005)}),
-            dict(type="call", notebook="nb", call=1, cell=5, backend="pymc",
-                 summary={"mu[a]": dict(mean=9.0, sd=0.3, mcse_mean=0.005)})]
+    recs = [{"type": "call", "notebook": "nb", "call": 0, "cell": 2, "backend": "pymc",
+                 "summary": {"mu[a]": {"mean": 1.2, "sd": 0.3, "mcse_mean": 0.005}}},
+            {"type": "call", "notebook": "nb", "call": 1, "cell": 5, "backend": "pymc",
+                 "summary": {"mu[a]": {"mean": 9.0, "sd": 0.3, "mcse_mean": 0.005}}}]
     nb = notebook(*[code("pass") for _ in range(6)])
     nb["cells"][3]["outputs"] = [{"output_type": "execute_result", "data": {"text/plain": OLD}, "metadata": {}}]
     out = harness.published_checks("nb", recs, nb)
@@ -211,21 +210,21 @@ def test_published_checks_assign_tables_to_preceding_call():
 
 # ---------------------------------------------------------------- table and preparation
 def test_table_rows_and_tiers():
-    recs = [dict(type="notebook", notebook="nb1", status="ok"),
-            dict(type="call", notebook="nb1", call=0, tier="A", backend="pymc", status="ok", sample_s=2.0,
-                 ess_bulk_per_s=100.0, logp_check=dict(match=True), missing_ops=[]),
-            dict(type="call", notebook="nb1", call=0, tier="A", backend="mojo", status="ok", sample_s=0.5,
-                 ess_bulk_per_s=400.0, logp_check=dict(match=True), posterior_check=dict(match=True)),
-            dict(type="call", notebook="nb1", call=1, tier="B", backend="pymc", status="ok", sample_s=1.0,
-                 missing_ops=["Scan"]),
-            dict(type="notebook", notebook="nb2", status="error", error_class="ImportError")]
+    recs = [{"type": "notebook", "notebook": "nb1", "status": "ok"},
+            {"type": "call", "notebook": "nb1", "call": 0, "tier": "A", "backend": "pymc", "status": "ok", "sample_s": 2.0,
+                 "ess_bulk_per_s": 100.0, "logp_check": {"match": True}, "missing_ops": []},
+            {"type": "call", "notebook": "nb1", "call": 0, "tier": "A", "backend": "mojo", "status": "ok", "sample_s": 0.5,
+                 "ess_bulk_per_s": 400.0, "logp_check": {"match": True}, "posterior_check": {"match": True}},
+            {"type": "call", "notebook": "nb1", "call": 1, "tier": "B", "backend": "pymc", "status": "ok", "sample_s": 1.0,
+                 "missing_ops": ["Scan"]},
+            {"type": "notebook", "notebook": "nb2", "status": "error", "error_class": "ImportError"}]
     md = harness.table(recs)
     row1 = next(ln for ln in md.splitlines() if ln.startswith("| nb1 "))
     assert "| 2 (1/1/0) | B |" in row1 and "`Scan`" in row1 and "| 1/1 | 1/1 |" in row1
     assert "3.00 / 100" in row1 and "0.50 / 400" in row1
     row2 = next(ln for ln in md.splitlines() if ln.startswith("| nb2 "))
     assert "| X |" in row2
-    assert "summary" not in harness.slim(dict(summary={}, a=1))
+    assert "summary" not in harness.slim({"summary": {}, "a": 1})
 
 
 def test_strip_magics():
@@ -237,7 +236,7 @@ def test_prepare_inserts_setup_and_maps_cells():
     pytest.importorskip("nbformat")
     import nbformat
     nb = nbformat.from_dict(notebook(code("x = 1"), code(""), code("y = 2")))
-    nb2, cfg = harness.prepare(nb, dict(notebook="t", out="/dev/null"))
+    nb2, cfg = harness.prepare(nb, {"notebook": "t", "out": "/dev/null"})
     assert "intercept" in nb2.cells[0].source
     # execution count n -> original cell index: setup is 1, then cells 1 and 3 (cell 2 is empty)
     assert cfg["cell_map"] == [None, 1, 3]
@@ -251,8 +250,8 @@ def test_nbclient_runs_synthetic_notebook(tmp_path):
     path = tmp_path / "synthetic.ipynb"
     path.write_text(json.dumps(notebook(SETUP, MODEL, AFTER)))
     out = tmp_path / "r.jsonl"
-    nb, cfg = harness.prepare(harness.read_notebook(path), dict(notebook="synthetic", out=str(out),
-                                                                backends=["pymc"]))
+    nb, _cfg = harness.prepare(harness.read_notebook(path), {"notebook": "synthetic", "out": str(out),
+                                                                "backends": ["pymc"]})
     nb_out, err = harness.run_nbclient(nb, tmp_path, budget=600)
     assert err is None, err
     nbformat.validate(nb_out)

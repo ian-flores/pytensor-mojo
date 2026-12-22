@@ -5,7 +5,9 @@ code generation (``fusion_rewrites.const_mask_to_index``), so the gather / scatt
 A mask computed from model variables has a data-dependent size and still raises.
 Values and gradients against the C backend at rtol 1e-12; the PyMC model at rtol 1e-10.
 """
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pytensor
 import pytensor.tensor as pt
@@ -29,6 +31,7 @@ def same_as_c(ins, outs, vals):
 
 def _captured(ins, outs):
     from pytensor.compile.mode import Mode
+
     from pytensor_mojo.ndlinker import QUERY, _Capture
     _Capture.sink.clear()
     pytensor.function(ins, outs, mode=Mode(_Capture(), QUERY))
@@ -101,6 +104,7 @@ def test_hand_written_missing_data_model_matches_pymc():
     """Missing-data regression written by hand with masks on constant data (no auto-imputation)."""
     pm = pytest.importorskip("pymc")
     from pymc.blocking import DictToArrayBijection, RaveledVars
+
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
     r = np.random.default_rng(7)
     n = 30

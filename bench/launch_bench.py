@@ -25,7 +25,14 @@ tables
 
 Runs are sequential: nothing here runs two fits at once.
 """
-import argparse, json, os, pathlib, subprocess, sys, tempfile, time
+import argparse
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
 
 T_START = time.perf_counter()
 
@@ -93,8 +100,8 @@ def _summary(idata, model):
 
 def worker(a):
     sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
-    import pymc as pm  # noqa: F401
     import launch_models
+    import pymc as pm  # noqa: F401
     if a.impl == "mojo":
         import pytensor_mojo.sample  # noqa: F401
     elif a.impl == "nutpie":
@@ -117,13 +124,13 @@ def worker(a):
     if a.summary:
         np.savez(a.summary, names=np.array(names), **s)
     stats = idata["sample_stats"]
-    rec = dict(impl=a.impl, model=a.model, size=a.size, tune=a.tune, draws=a.draws, chains=a.chains, seed=a.seed,
-               dim=int(sum(np.size(v) for v in model.initial_point().values())),
-               import_s=import_s, build_model_s=build_model_s, fit_s=fit_s, sample_s=sample_s,
-               compile_s=compile_s,
-               min_ess=float(s["ess_bulk"].min()), max_rhat=float(s["rhat"].max()) if a.chains > 1 else None,
-               max_mcse_sd=float((s["mcse"] / s["sd"]).max()),
-               divergences=int(np.asarray(stats["diverging"].values).sum()) if "diverging" in stats else None)
+    rec = {"impl": a.impl, "model": a.model, "size": a.size, "tune": a.tune, "draws": a.draws, "chains": a.chains, "seed": a.seed,
+               "dim": int(sum(np.size(v) for v in model.initial_point().values())),
+               "import_s": import_s, "build_model_s": build_model_s, "fit_s": fit_s, "sample_s": sample_s,
+               "compile_s": compile_s,
+               "min_ess": float(s["ess_bulk"].min()), "max_rhat": float(s["rhat"].max()) if a.chains > 1 else None,
+               "max_mcse_sd": float((s["mcse"] / s["sd"]).max()),
+               "divergences": int(np.asarray(stats["diverging"].values).sum()) if "diverging" in stats else None}
     print(json.dumps(rec))
 
 
@@ -162,7 +169,7 @@ def run_worker(impl, model, size, *, tune=1000, draws=1000, chains=4, seed=1, ca
         env["NUMBA_NUM_THREADS"] = str(blas_threads)
         env["RAYON_NUM_THREADS"] = str(blas_threads)
     t = time.perf_counter()
-    r = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=ROOT, timeout=timeout)
+    r = subprocess.run(cmd, check=False, capture_output=True, text=True, env=env, cwd=ROOT, timeout=timeout)
     process_s = time.perf_counter() - t
     if r.returncode != 0:
         raise RuntimeError(f"{impl} {model}:{size} failed\n{r.stderr[-3000:]}")
@@ -184,8 +191,8 @@ def posterior_gap(a, b):
 # ---------------------------------------------------------------- drivers
 def _machine():
     import platform
-    return dict(machine=platform.machine(), system=platform.system(), cpus=os.cpu_count(),
-                load_1min=round(os.getloadavg()[0], 2), when=time.strftime("%Y-%m-%dT%H:%M:%S"))
+    return {"machine": platform.machine(), "system": platform.system(), "cpus": os.cpu_count(),
+                "load_1min": round(os.getloadavg()[0], 2), "when": time.strftime("%Y-%m-%dT%H:%M:%S")}
 
 
 def _append(path, rec):
@@ -365,19 +372,19 @@ def end_to_end_table(recs):
                 med.setdefault((r["impl"], r["cache"]), []).append(r["fit_s"])
         med = {k: float(np.median(v)) for k, v in med.items()}
         first = True
-        for impl in IMPLS:
+        for impl, name in IMPLS.items():
             if (impl, "cold") not in med:
                 continue
             warm = med[(impl, "warm")]
             vs = "" if impl == "nutpie" or ("nutpie", "warm") not in med else _versus(med[("nutpie", "warm")], warm)
-            out.append(f"| {label(model, size) if first else ''} | {IMPLS[impl]} | {med[(impl, 'cold')]:.1f} | "
+            out.append(f"| {label(model, size) if first else ''} | {name} | {med[(impl, 'cold')]:.1f} | "
                        f"{warm:.1f} | {vs} |".replace("|  |", "| |"))
             first = False
     return "\n".join(out)
 
 
 def duration(s):
-    s = int(round(s))
+    s = round(s)
     if s < 60:
         return f"{s} s"
     if s < 3600:
@@ -404,7 +411,7 @@ def large_table(recs, gaps=None):
             raise ValueError(f"incompatible machine or fit settings for {model}")
         by = {impl: float(np.median([r["fit_s"] for r in rows])) for impl, rows in runs.items()}
         first = True
-        for impl in IMPLS:
+        for impl, name in IMPLS.items():
             if impl not in by:
                 continue
             rows = runs[impl]
@@ -416,14 +423,14 @@ def large_table(recs, gaps=None):
             error = max(r["max_mcse_sd"] for r in rows)
             div = max(r["divergences"] for r in rows)
             vs = "" if impl == "nutpie" or "nutpie" not in by else _versus(by["nutpie"], by[impl])
-            out.append(f"| {label(model, size) if first else ''} | {IMPLS[impl]} | {duration(by[impl])} | "
+            out.append(f"| {label(model, size) if first else ''} | {name} | {duration(by[impl])} | "
                        f"{ess:,.0f} | {_rate(rate)} | {rhat:.3f} | {error:.3f} | {div} | "
                        f"{len(rows)} | {span} | {vs} |".replace("|  |", "| |"))
             first = False
     for model, size in _groups(recs):
         if model in (gaps or {}):
-            out += ["", f"{label(model, size)}: the two samplers' posterior means differ by at most "
-                        f"{gaps[model]:.2f} posterior standard deviations."]
+            out += ["", (f"{label(model, size)}: the two samplers' posterior means differ by at most "
+                        f"{gaps[model]:.2f} posterior standard deviations.")]
     return "\n".join(out)
 
 

@@ -1,5 +1,8 @@
 """GPU checks (Apple Metal float32; NVIDIA float32 and float64). Skipped when no supported GPU."""
-import pathlib, subprocess, sys
+import pathlib
+import subprocess
+import sys
+
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -7,7 +10,7 @@ sys.path.insert(0, str(ROOT / "gpu"))
 
 
 def _gpu_ok():
-    r = subprocess.run(["mojo", "run", str(ROOT / "gpu" / "vec_add.mojo")], capture_output=True, text=True)
+    r = subprocess.run(["mojo", "run", str(ROOT / "gpu" / "vec_add.mojo")], check=False, capture_output=True, text=True)
     return r.returncode == 0, r.stdout + r.stderr
 
 
@@ -42,6 +45,7 @@ def test_nuts_with_gpu_evaluations_matches_cpu_posterior(gpu, dtype):
     if dtype == "float64" and sys.platform == "darwin":
         pytest.skip("Apple GPUs have no float64")
     import sample_on_gpu
+
     from nuts_bench.runners import BIN
     if not BIN.exists():
         pytest.skip("build sampler: pixi run build-sampler")

@@ -3,7 +3,9 @@
 Values and gradients against the C backend at rtol 1e-12. The gradient of a gather is an
 inc_subtensor with the same index arrays, so every gradient here also exercises the scatter.
 """
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pytensor
 import pytensor.tensor as pt
@@ -92,6 +94,7 @@ def test_all_over_some_axes(axis):
 
 def test_missing_ops_now_empty_for_gallery_patterns():
     from pytensor.compile.mode import Mode
+
     from pytensor_mojo.ndcodegen import missing_ops
     from pytensor_mojo.ndlinker import QUERY, _Capture
     W = pt.dmatrix("W", shape=(5, 5))
@@ -107,6 +110,7 @@ def test_missing_ops_still_reports_unsupported_indexing():
     """Bool masks computed from model variables are not emitted. Index arrays of rank > 1 with
     runtime shapes are, since #28."""
     from pytensor.compile.mode import Mode
+
     from pytensor_mojo.ndcodegen import missing_ops
     from pytensor_mojo.ndlinker import QUERY, _Capture
     W = pt.dmatrix("W", shape=(5, 5))

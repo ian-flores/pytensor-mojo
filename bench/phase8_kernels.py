@@ -6,7 +6,12 @@ fusion planner before and after (run once on each tree) and to check for regress
 Usage: python bench/phase8_kernels.py --out bench/phase8_kernels_after.json
 Needs posteriordb data (POSTERIORDB_PATH or .cache/posteriordb, see bench/posteriordb/sweep.py).
 """
-import argparse, json, pathlib, subprocess, sys, tempfile
+import argparse
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench"), str(ROOT / "bench" / "posteriordb")]
@@ -31,9 +36,10 @@ def main():
     ap.add_argument("--only", default="")
     a = ap.parse_args()
     import models as M
+    from sweep import symbol
+
     from pytensor_mojo import hlr_ref
     from pytensor_mojo.ndlinker import compile_model_capi
-    from sweep import symbol
     builders = {"hlr (N=10k)": lambda: hlr_ref.build_model(hlr_ref.make_data())}
     for k, port in M.MODELS.items():
         if M.available(k):
@@ -44,7 +50,7 @@ def main():
             continue
         try:
             sym = "k8_hlr" if name.startswith("hlr") else "k8_" + symbol(name)
-            so, data, dim, _ = compile_model_capi(b(), sym)
+            so, data, _dim, _ = compile_model_capi(b(), sym)
             res[name] = kernel_us(so, sym, data)
             print(f"{name}: {res[name]:.3f} us", flush=True)
         except Exception as e:  # noqa: BLE001  (models with unsupported ops)

@@ -8,7 +8,9 @@ interpolant is written out in the power basis of v = t - 1/2 for Horner evaluati
 All arithmetic is in 40+ digit Decimal (bench/hiprec_ref.py). Writes pytensor_mojo/_psi_cheb.py.
 Usage: python bench/fit_psi.py [--n 40] [--keep 1e-19]
 """
-import argparse, pathlib, sys
+import argparse
+import pathlib
+import sys
 from decimal import Decimal, getcontext
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]

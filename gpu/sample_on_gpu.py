@@ -3,12 +3,18 @@
 
 Usage: python gpu/sample_on_gpu.py [--float64] [--chains 4] [--tune 500] [--draws 500] [N ...]
 """
-import argparse, pathlib, subprocess, sys, tempfile
+import argparse
+import pathlib
+import subprocess
+import sys
+import tempfile
+
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "gpu")]
 import data_parallel_check as dp  # noqa: E402
+
 from nuts_bench.runners import run_mojo  # noqa: E402
 from pytensor_mojo._paths import lib_name  # noqa: E402
 
@@ -18,7 +24,7 @@ def gpu_library(dtype):
     lib = pathlib.Path(tempfile.gettempdir()) / lib_name(f"pytensor_mojo_pglm_{dtype}")
     if not lib.exists() or lib.stat().st_mtime < dp.SRC.stat().st_mtime:
         r = subprocess.run(["mojo", "build", str(src), "--emit", "shared-lib", "-o", str(lib)],
-                           capture_output=True, text=True)
+                           check=False, capture_output=True, text=True)
         if r.returncode != 0 or not lib.exists():
             raise RuntimeError(f"mojo build failed:\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
     return lib
@@ -34,12 +40,12 @@ def run(n, dtype="float32", chains=4, tune=500, draws=500, seed=1):
     so, data = compile_model_capi(_model(X, y), name)[:2]
     cpu = run_mojo(so, name, chains=chains, tune=tune, draws=draws, seed=seed, data=data)
     g, c = gpu["draws"].reshape(-1, dp.K + 1), cpu["draws"].reshape(-1, dp.K + 1)
-    return dict(n=n, dtype=dtype, chains=chains, tune=tune, draws=draws,
-                gpu_seconds=gpu["sample_seconds"], cpu_seconds=cpu["sample_seconds"],
-                gpu_steps=gpu["n_steps_total"], cpu_steps=cpu["n_steps_total"],
-                gpu_divergences=gpu["divergences"], cpu_divergences=cpu["divergences"],
-                mean_diff_in_sd=float(np.max(np.abs(g.mean(0) - c.mean(0)) / c.std(0))),
-                sd_ratio_off=float(np.max(np.abs(g.std(0) / c.std(0) - 1))))
+    return {"n": n, "dtype": dtype, "chains": chains, "tune": tune, "draws": draws,
+                "gpu_seconds": gpu["sample_seconds"], "cpu_seconds": cpu["sample_seconds"],
+                "gpu_steps": gpu["n_steps_total"], "cpu_steps": cpu["n_steps_total"],
+                "gpu_divergences": gpu["divergences"], "cpu_divergences": cpu["divergences"],
+                "mean_diff_in_sd": float(np.max(np.abs(g.mean(0) - c.mean(0)) / c.std(0))),
+                "sd_ratio_off": float(np.max(np.abs(g.std(0) / c.std(0) - 1)))}
 
 
 def _model(X, y):

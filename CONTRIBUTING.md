@@ -17,6 +17,9 @@ pixi run test-rust        # cargo fmt --check, clippy -D warnings, cargo test
 pixi run -e docs docs-serve 8000          # documentation site on 127.0.0.1:8000
 ```
 
+For Python lint checks, run `ruff check .` at the repository root. The baseline
+uses Ruff 0.17.6. Run `uvx ruff@0.17.6 check .` to use that version directly.
+
 On GitHub's CI runners the Python suite with `-n auto` takes about 15 minutes on macOS arm64
 and Linux arm64 and 20 to 35 minutes on Linux x86-64. Compiled models are cached, so later
 runs on the same machine are faster.

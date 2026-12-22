@@ -5,7 +5,9 @@ computes the gradient's ``(y - mu) / sigma^2`` as a 2-D ``(n, 1)`` Elemwise (aft
 ExpandDims), and ``sqrt(spd) * z`` as a ``(k, 1)`` Elemwise feeding ``X @ .``.
 ``pytensor_mojo.fusion_rewrites`` sinks those size-1 dims so the 1-D loops fuse.
 """
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pymc as pm
 import pytensor
@@ -14,8 +16,9 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pytensor_mojo.ndlinker import MOJO_ND, CapiModel, compile_model_capi  # noqa: E402
 from pymc.blocking import DictToArrayBijection, RaveledVars  # noqa: E402
+
+from pytensor_mojo.ndlinker import MOJO_ND, CapiModel, compile_model_capi  # noqa: E402
 
 f64 = np.float64
 rng = np.random.default_rng(8)
@@ -78,9 +81,10 @@ def test_model_fuses_and_matches_pymc(builder, sym):
 def test_sink_rewrite_turns_column_elemwise_into_1d():
     from pytensor.compile.mode import Mode
     from pytensor.tensor.elemwise import Elemwise
+
     from pytensor_mojo import fusion_rewrites
     from pytensor_mojo.ndlinker import QUERY, _Capture, flat_logp_grad
-    q, lp, g, dim = flat_logp_grad(diamonds_like(N=300))
+    q, lp, g, _dim = flat_logp_grad(diamonds_like(N=300))
     _Capture.sink.clear()
     pytensor.function([q], [lp, g], mode=Mode(_Capture(), QUERY))
     before = _Capture.sink[-1]

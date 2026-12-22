@@ -7,12 +7,12 @@ sys.path[:0] = [str(ROOT / "bench" / "gallery")]
 
 import correctness  # noqa: E402
 
-OK_PC = dict(means_match=True, max_z=1.0, worst_z="a[0]", max_z_sd=1.0, worst_sd="a[0]", match_mcse=True)
+OK_PC = {"means_match": True, "max_z": 1.0, "worst_z": "a[0]", "max_z_sd": 1.0, "worst_sd": "a[0]", "match_mcse": True}
 
 
 def rec(nb, call, backend, tier="A", status="ok", pc=None, pn=None, rhat=1.002, div=0, **kw):
-    r = dict(type="call", notebook=nb, call=call, backend=backend, tier=tier, status=status, rhat_max=rhat,
-             divergences=div, ess_bulk_min=800.0, logp_check=dict(match=True), kwargs=dict(chains=4))
+    r = {"type": "call", "notebook": nb, "call": call, "backend": backend, "tier": tier, "status": status, "rhat_max": rhat,
+             "divergences": div, "ess_bulk_min": 800.0, "logp_check": {"match": True}, "kwargs": {"chains": 4}}
     if pc is not None:
         r["posterior_check"] = pc
     if pn is not None:
@@ -22,7 +22,7 @@ def rec(nb, call, backend, tier="A", status="ok", pc=None, pn=None, rhat=1.002, 
 
 
 def census(*calls):
-    return [dict(type="call", notebook=n, call=c, tier="A", backend="pymc") for n, c in calls]
+    return [{"type": "call", "notebook": n, "call": c, "tier": "A", "backend": "pymc"} for n, c in calls]
 
 
 def test_verdicts(monkeypatch):
@@ -38,10 +38,10 @@ def test_verdicts(monkeypatch):
         rec("mix", 0, "mojo", pc=OK_PC, pn=OK_PC, rhat=1.03, div=40),
         rec("GLM-discrete-choice_models", 0, "pymc"),
         rec("GLM-discrete-choice_models", 0, "mojo", status="blocked"),
-        rec("logp", 0, "pymc", logp_check=dict(match=False, mismatch=["scale 1.0: coords [3]"])),
+        rec("logp", 0, "pymc", logp_check={"match": False, "mismatch": ["scale 1.0: coords [3]"]}),
         rec("logp", 0, "mojo", status="blocked"),
         rec("nowB", 0, "pymc", tier="B", missing_ops=["Foo"]),
-        dict(type="notebook", notebook="gone", status="error"),
+        {"type": "notebook", "notebook": "gone", "status": "error"},
     ]
     cen = census(("good", 0), ("bad", 0), ("outlier", 0), ("mix", 0), ("GLM-discrete-choice_models", 0),
                  ("logp", 0), ("nowB", 0), ("gone", 3))
@@ -90,7 +90,7 @@ def test_rhat_is_judged_against_the_baselines():
     assert "unconverged" in correctness.VERDICTS
     # logp matched, but the notebook timed out before our backend ran: not a logp failure
     recs = [rec("slow", 0, "pymc"), rec("slow", 0, "nutpie", pc=OK_PC),
-            dict(type="notebook", notebook="slow", status="timeout")]
+            {"type": "notebook", "notebook": "slow", "status": "timeout"}]
     slow = correctness.verdicts(recs, census())[0]
     assert slow["verdict"] == "not-reached" and slow["reasons"] == ["notebook timeout before our backend ran"] and "fail (nutpie too)" in correctness.VERDICTS
 

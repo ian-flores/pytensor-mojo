@@ -1,11 +1,16 @@
 """Launch benchmarks: end-to-end time with compilation included, and large models."""
-import json, pathlib, subprocess, sys
+import json
+import pathlib
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
 import launch_models  # noqa: E402
+
 from nuts_bench.runners import BIN  # noqa: E402
 
 needs_sampler = pytest.mark.skipif(not BIN.exists(), reason="build sampler: cargo build --release")
@@ -14,6 +19,7 @@ needs_sampler = pytest.mark.skipif(not BIN.exists(), reason="build sampler: carg
 @pytest.mark.parametrize("name", ["poisson_glm", "hier_regression", "geo_mmm"])
 def test_large_models_match_pymc_at_toy_size(name):
     from pymc.blocking import DictToArrayBijection, RaveledVars
+
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
     model = launch_models.build(name, "tiny")
     so, data, dim, _ = compile_model_capi(model, "tlb_" + name)
@@ -66,7 +72,7 @@ def test_worker_times_compile_and_sampling_together(impl, tmp_path):
 @needs_sampler
 def test_second_run_reuses_the_compiled_model(tmp_path):
     import launch_bench
-    kw = dict(tune=100, draws=100, chains=2, seed=5, cache_dir=tmp_path / "c")
+    kw = {"tune": 100, "draws": 100, "chains": 2, "seed": 5, "cache_dir": tmp_path / "c"}
     cold = launch_bench.run_worker("mojo", "poisson_glm", "tiny", **kw)
     warm = launch_bench.run_worker("mojo", "poisson_glm", "tiny", **kw)
     assert warm["fit_s"] < 0.6 * cold["fit_s"]
@@ -74,17 +80,17 @@ def test_second_run_reuses_the_compiled_model(tmp_path):
 
 def test_posterior_gap_is_in_posterior_sd_units():
     import launch_bench
-    a = dict(names=np.array(["x", "y"]), mean=np.array([1.0, 2.0]), sd=np.array([0.5, 2.0]))
-    b = dict(names=np.array(["x", "y"]), mean=np.array([1.1, 1.0]), sd=np.array([0.5, 2.0]))
+    a = {"names": np.array(["x", "y"]), "mean": np.array([1.0, 2.0]), "sd": np.array([0.5, 2.0])}
+    b = {"names": np.array(["x", "y"]), "mean": np.array([1.1, 1.0]), "sd": np.array([0.5, 2.0])}
     assert launch_bench.posterior_gap(a, b) == pytest.approx(0.5)
     with pytest.raises(ValueError):
         launch_bench.posterior_gap(a, dict(b, names=np.array(["x", "z"])))
 
 
 def _rec(impl, cache, fit, **kw):
-    base = dict(impl=impl, model="poisson_glm", size="small", cache=cache, fit_s=fit, process_s=fit + 3,
-                import_s=2.5, build_model_s=0.5, min_ess=1000.0, max_rhat=1.001, max_mcse_sd=0.03,
-                divergences=0, tune=1000, draws=1000, chains=4, dim=6)
+    base = {"impl": impl, "model": "poisson_glm", "size": "small", "cache": cache, "fit_s": fit, "process_s": fit + 3,
+                "import_s": 2.5, "build_model_s": 0.5, "min_ess": 1000.0, "max_rhat": 1.001, "max_mcse_sd": 0.03,
+                "divergences": 0, "tune": 1000, "draws": 1000, "chains": 4, "dim": 6}
     return dict(base, **kw)
 
 
@@ -117,7 +123,7 @@ def test_worker_cli_prints_one_json_record(tmp_path):
         pytest.skip("sampler not built")
     r = subprocess.run([sys.executable, str(ROOT / "bench" / "launch_bench.py"), "worker", "--impl", "mojo",
                         "--model", "eight_schools", "--size", "tiny", "--tune", "100", "--draws", "100",
-                        "--chains", "2", "--seed", "1"], capture_output=True, text=True, cwd=ROOT)
+                        "--chains", "2", "--seed", "1"], check=False, capture_output=True, text=True, cwd=ROOT)
     assert r.returncode == 0, r.stderr[-2000:]
     rec = json.loads(r.stdout.strip().splitlines()[-1])
     assert rec["model"] == "eight_schools" and rec["fit_s"] > 0

@@ -20,7 +20,7 @@ import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from nuts_bench.runners import BIN, cpu_name
+from nuts_bench.runners import BIN, cpu_name  # noqa: E402
 
 MODELS = ("hlr", "poisson", "studentt")
 

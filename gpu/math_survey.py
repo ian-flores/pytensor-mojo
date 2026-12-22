@@ -12,7 +12,13 @@ Usage: python gpu/math_survey.py [--float64] [--sources std,prelude,device] [--j
 Prints one row per function: ``ok`` with the largest relative error, ``wrong`` (it ran but is
 off by more than the tolerance), or ``no`` with the compiler's reason.
 """
-import argparse, json, pathlib, re, subprocess, sys, tempfile
+import argparse
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -84,7 +90,8 @@ def program(source, fn, dtype):
     if source == "std":
         imports, call = f"from std.math import {fn}", f"{fn}(x)"
     elif source == "prelude":
-        from pytensor_mojo import mojo_math as mm, ndcodegen as nd
+        from pytensor_mojo import mojo_math as mm
+        from pytensor_mojo import ndcodegen as nd
         defs = nd.HEADER.replace("{W}", str(nd.W)) + mm.prelude()
         call = f"{PRELUDE[fn]}[1](SIMD[DType.float64, 1](x))[0]"
     else:
@@ -100,21 +107,21 @@ def check(source, fn, dtype, tmp):
     path = pathlib.Path(tmp) / f"{source}_{fn}_{dtype}.mojo"
     path.write_text(src)
     try:
-        r = subprocess.run(["mojo", "run", str(path)], capture_output=True, text=True, timeout=900)
+        r = subprocess.run(["mojo", "run", str(path)], check=False, capture_output=True, text=True, timeout=900)
     except subprocess.TimeoutExpired:
-        return dict(status="no", reason="compile timed out")
+        return {"status": "no", "reason": "compile timed out"}
     if r.returncode:
         err = r.stderr + r.stdout
         m = re.search(r"(constraint failed: .*|error: .*)", err)
-        return dict(status="no", reason=(m.group(1) if m else err.strip()[-200:])[:160])
+        return {"status": "no", "reason": (m.group(1) if m else err.strip()[-200:])[:160]}
     got = np.array([float(ln.split()[1]) for ln in r.stdout.splitlines() if ln.startswith("R ")])
     ref = FUNCS[fn][0](x.astype(np.float64))
     err = np.abs(got - ref) / np.maximum(np.abs(ref), 1e-300 if dtype == "float64" else 1e-30)
     err = np.where(np.abs(ref) < (1e-12 if dtype == "float64" else 1e-5), np.abs(got - ref), err)
     worst = float(np.nanmax(np.where(np.isfinite(got) == np.isfinite(ref), err, np.inf)))
     tol = 1e-9 if dtype == "float64" else 2e-4
-    return dict(status="ok" if worst < tol else "wrong", max_rel_err=worst,
-                at=float(x[int(np.nanargmax(np.where(np.isfinite(err), err, np.inf)))]))
+    return {"status": "ok" if worst < tol else "wrong", "max_rel_err": worst,
+                "at": float(x[int(np.nanargmax(np.where(np.isfinite(err), err, np.inf)))])}
 
 
 if __name__ == "__main__":

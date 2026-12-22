@@ -27,8 +27,8 @@ GPU path: many chains of a small model.
 """
 from __future__ import annotations
 
-import os
 import hashlib
+import os
 import re
 import subprocess
 
@@ -37,8 +37,16 @@ import numpy as np
 from . import gpu_math
 from . import mojo_math as mm
 from . import ndcodegen as nd
-from ._paths import (atomic_write_text, build_hint, find_mojo, gpu_build_flags, gpu_source_digest, lib_name, mojo_env,
-                     source_digest)
+from ._paths import (
+    atomic_write_text,
+    build_hint,
+    find_mojo,
+    gpu_build_flags,
+    gpu_source_digest,
+    lib_name,
+    mojo_env,
+    source_digest,
+)
 
 CHUNK = 256      # rows per GPU thread: fewer, larger chunks mean less to copy back
 BLOCK = 256
@@ -217,7 +225,7 @@ def build_library(src, stem, target):
         mojo = find_mojo()
         tmp = so.with_name(f"{so.name}.{os.getpid()}.tmp")
         r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(tmp), *flags],
-                           capture_output=True, text=True, env=mojo_env(mojo))
+                           check=False, capture_output=True, text=True, env=mojo_env(mojo))
         if r.returncode == 0 and tmp.exists():
             os.replace(tmp, so)
         if r.returncode != 0 or not so.exists():
@@ -227,7 +235,7 @@ def build_library(src, stem, target):
 
 
 def _prelude_defs():
-    return set(re.findall(r"^def (\w+)", nd.HEADER + mm.prelude(), flags=re.M))
+    return set(re.findall(r"^def (\w+)", nd.HEADER + mm.prelude(), flags=re.MULTILINE))
 
 
 def _rewrite_loads(line):
@@ -374,7 +382,7 @@ class GpuCodegen(nd.Codegen):
         names = list(tabk) + list(uploads) + list(devs)
         if not names:
             return kb, slots, ups, srcs
-        pat = re.compile(r"\b(%s)\[unsafe_offset=" % "|".join(map(re.escape, names)))
+        pat = re.compile(r"\b({})\[unsafe_offset=".format("|".join(map(re.escape, names))))
 
         def place(name, expr):
             off = self._offset(expr, iv)
@@ -478,10 +486,10 @@ class GpuCodegen(nd.Codegen):
         body = [ln.replace("__K__", str(len(stores))) for ln in body]
         text = "\n".join(body)
         tokens = set(re.findall(r"\b[A-Za-z_]\w*\b", text))
-        local = set(re.findall(r"^\s*var (\w+)", text, flags=re.M))
-        sums = [x for x in dict.fromkeys(re.findall(r"^(\w+) \+= ", text, flags=re.M)) if x not in local]
-        ands = [x for x in dict.fromkeys(re.findall(r"^(\w+) = \1 and ", text, flags=re.M)) if x not in local]
-        if re.search(r"^\s*(?!gout\[)\w+(\[|\.unsafe_offset\().*\)? = |unsafe_store", text, flags=re.M):
+        local = set(re.findall(r"^\s*var (\w+)", text, flags=re.MULTILINE))
+        sums = [x for x in dict.fromkeys(re.findall(r"^(\w+) \+= ", text, flags=re.MULTILINE)) if x not in local]
+        ands = [x for x in dict.fromkeys(re.findall(r"^(\w+) = \1 and ", text, flags=re.MULTILINE)) if x not in local]
+        if re.search(r"^\s*(?!gout\[)\w+(\[|\.unsafe_offset\().*\)? = |unsafe_store", text, flags=re.MULTILINE):
             raise NotGpu("loop stores an array output that is not one value per row")
         for bad in ("arena", "tab", "shp", "status"):
             if bad in tokens:
@@ -545,7 +553,7 @@ class GpuCodegen(nd.Codegen):
                 self.extra.append(pos)
         self._perms[kid] = perm
         for q, w in enumerate(stores):
-            self.dev[w] = dict(kid=kid, slot=q, K=len(stores), rows=n_int)
+            self.dev[w] = {"kid": kid, "slot": q, "K": len(stores), "rows": n_int}
         params = [f"gdat: Pointer[{T}, MutAnyOrigin]"] if slots else []
         params += ["gch: Pointer[Int32, MutAnyOrigin]"] if J else []
         params += [f"gup: Pointer[{T}, MutAnyOrigin]"] if ups else []
@@ -594,9 +602,9 @@ class GpuCodegen(nd.Codegen):
                  f"        g_s += gres[unsafe_offset=g_i * {P} + g_c]",
                  f"        g_i += {BLOCK}",
                  f"    gsum[unsafe_offset=g_c * {BLOCK} + g_t] = g_s"], self.target)
-        self.kernels.append(dict(id=kid, source=src, slots=slots, n_scalars=max(ns, 1),
-                                 n_threads=nt, n_partials=max(P, 1), rows=n_int, lookups=J, x_perm=x_perm,
-                                 uploads=len(ups), stores=list(stores), maps=maps, device_reduce=Q if dred else 0))
+        self.kernels.append({"id": kid, "source": src, "slots": slots, "n_scalars": max(ns, 1),
+                                 "n_threads": nt, "n_partials": max(P, 1), "rows": n_int, "lookups": J, "x_perm": x_perm,
+                                 "uploads": len(ups), "stores": list(stores), "maps": maps, "device_reduce": Q if dred else 0})
         # ---- the host side, in place of the two loops
         g = f"gst{kid}"
         hb = "b" if self.host_buffers else "h"      # copy from/to HostBuffers or plain host memory
@@ -636,8 +644,8 @@ class GpuCodegen(nd.Codegen):
             args += [f"{g}[].dmap{kid}_{A}.unsafe_ptr()"] if A in maps else []
         args += [f"{g}[].dout{kid}.unsafe_ptr()"] if stores else []
         if scatters:
-            h += [f"    var gkeys{kid} = Pointer[Int64, MutAnyOrigin](unsafe_from_address={g}[].data + 8 * "
-                  f"(__XBASE__ + {x_perm + n_int + nt + 1}))"]
+            h += [(f"    var gkeys{kid} = Pointer[Int64, MutAnyOrigin](unsafe_from_address={g}[].data + 8 * "
+                  f"(__XBASE__ + {x_perm + n_int + nt + 1}))")]
         args += [f"{g}[].dsc{kid}.unsafe_ptr()", f"{g}[].dres{kid}.unsafe_ptr()", f"Int32({nt})"]
         h += ["    " + launch(self.target, f"{g}[].ctx", f"_gk{kid}", ", ".join(args), (nt + BLOCK - 1) // BLOCK, BLOCK)]
         h += stage("kernel")
@@ -698,7 +706,7 @@ class GpuCodegen(nd.Codegen):
             kid, back = kern["id"], []
             for q, w in enumerate(kern["stores"]):
                 names = arena.get(decl.get(w), {w})
-                pat = re.compile(r"\b(%s)\b" % "|".join(map(re.escape, names)))
+                pat = re.compile(r"\b({})\b".format("|".join(map(re.escape, names))))
                 used = any(pat.search(ln) and f"__RB{kid}_" not in ln and not re.match(r"\s*var \w+ = arena\.", ln)
                            for ln in lines)
                 back.append(used)
@@ -738,7 +746,7 @@ def _state_source(cg, name, flat_dim):
     T, gdt = cg.T, cg.gdt
     nin = len(cg.fg.inputs)
     f = ["struct _GpuState(Movable):", "    var ctx: DeviceContext", "    var data: Int"]
-    f += [f"    var prof: Pointer[Int64, MutUntrackedOrigin]"] if cg.profile else []
+    f += ["    var prof: Pointer[Int64, MutUntrackedOrigin]"] if cg.profile else []
     f += [f"    var drow{kern['id']}: DeviceBuffer[{gdt}]" for kern in cg.kernels if kern["slots"]]
     f += [f"    var dch{kern['id']}: DeviceBuffer[DType.int32]" for kern in cg.kernels if kern["lookups"]]
     for kern in cg.kernels:
@@ -942,10 +950,10 @@ comptime GNAN = {T}(0.0) / {T}(0.0)
     src = src.replace("__XBASE__", str(xbase))
     so, srcf = build_library(src, f"{name}_gpu", cg.target)
     extra = np.concatenate(cg.extra).view(np.float64) if cg.extra else np.zeros(0)
-    info = dict(consts=consts, extra=extra, xbase=xbase, source=src, src_path=srcf, kept_on_cpu=cg.kept_on_cpu,
-                options=dict(profile=cg.profile, device_reduce=cg.device_reduce, host_buffers=cg.host_buffers,
-                             target=cg.target),
-                gpu_kernels=[{k: v for k, v in kern.items() if k != "source"} for kern in cg.kernels])
+    info = {"consts": consts, "extra": extra, "xbase": xbase, "source": src, "src_path": srcf, "kept_on_cpu": cg.kept_on_cpu,
+                "options": {"profile": cg.profile, "device_reduce": cg.device_reduce, "host_buffers": cg.host_buffers,
+                             "target": cg.target},
+                "gpu_kernels": [{k: v for k, v in kern.items() if k != "source"} for kern in cg.kernels]}
     return so, info
 
 

@@ -10,7 +10,10 @@ GPU chains, and the times.
 Usage: python gpu/chains_check.py [--float64] [--chains 4096] [--tune 300] [--draws 200]
        [--cpu-draws 10000] [--models a,b]
 """
-import pathlib, sys, time
+import pathlib
+import sys
+import time
+
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -19,7 +22,9 @@ sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
 
 def models():
     import phase4_sampling as p4
-    from pytensor_mojo import eight_schools_ref as es, hlr_ref
+
+    from pytensor_mojo import eight_schools_ref as es
+    from pytensor_mojo import hlr_ref
     return {
         "eight_schools": lambda: es.build_model(),
         "hierarchical_logistic": lambda: hlr_ref.build_model(hlr_ref.make_data()),
@@ -55,6 +60,7 @@ def kernel_errors(which, dtype, points=64, target="gpu"):
 
 def compare(which, dtype, chains=4096, tune=300, draws=200, cpu_draws=10000, seed=1):
     import arviz as az
+
     from nuts_bench.runners import run_mojo
     from pytensor_mojo import gpu_chains as gc
     from pytensor_mojo.ndlinker import compile_model_capi
@@ -71,23 +77,24 @@ def compare(which, dtype, chains=4096, tune=300, draws=200, cpu_draws=10000, see
     # between-chain R-hat on a subset keeps this quick; every chain enters the means above
     sub = G[:: max(chains // 256, 1)]
     se = np.sqrt(np.asarray(az.mcse(sub)) ** 2 * (sub.shape[0] / chains) + np.asarray(az.mcse(C)) ** 2)
-    return dict(model=which, dtype=dtype, dim=dim, chains=chains, tune=tune, draws=draws,
-                gpu_draws=chains * draws, step_size=round(info["step_size"], 4), n_leapfrog=info["n_leapfrog"],
-                mean_accept=round(info["mean_accept"], 3),
-                gpu_warmup_seconds=round(info["warmup_seconds"], 3),
-                gpu_warmup_leapfrog_steps=info["warmup_leapfrog_steps"], gpu_n_divergent=info["n_divergent"],
-                gpu_sampling_seconds=round(info["sampling_seconds"], 3), gpu_wall_seconds=round(wall, 2),
-                cpu_nuts_draws=4 * cpu_draws, cpu_nuts_seconds=round(c["sample_seconds"], 3),
-                max_mean_diff_in_sd=round(float(np.max(np.abs(gm - cmn) / cs)), 4),
-                max_mean_diff_in_mcse=round(float(np.max(np.abs(gm - cmn) / se)), 2),
-                max_sd_ratio_off=round(float(np.max(np.abs(gs / cs - 1))), 4),
-                gpu_max_rhat=round(float(np.max(az.rhat(sub))), 4),
-                gpu_min_ess=round(float(np.min(az.ess(sub))) * chains / sub.shape[0]),
-                cpu_min_ess=round(float(np.min(az.ess(C)))))
+    return {"model": which, "dtype": dtype, "dim": dim, "chains": chains, "tune": tune, "draws": draws,
+                "gpu_draws": chains * draws, "step_size": round(info["step_size"], 4), "n_leapfrog": info["n_leapfrog"],
+                "mean_accept": round(info["mean_accept"], 3),
+                "gpu_warmup_seconds": round(info["warmup_seconds"], 3),
+                "gpu_warmup_leapfrog_steps": info["warmup_leapfrog_steps"], "gpu_n_divergent": info["n_divergent"],
+                "gpu_sampling_seconds": round(info["sampling_seconds"], 3), "gpu_wall_seconds": round(wall, 2),
+                "cpu_nuts_draws": 4 * cpu_draws, "cpu_nuts_seconds": round(c["sample_seconds"], 3),
+                "max_mean_diff_in_sd": round(float(np.max(np.abs(gm - cmn) / cs)), 4),
+                "max_mean_diff_in_mcse": round(float(np.max(np.abs(gm - cmn) / se)), 2),
+                "max_sd_ratio_off": round(float(np.max(np.abs(gs / cs - 1))), 4),
+                "gpu_max_rhat": round(float(np.max(az.rhat(sub))), 4),
+                "gpu_min_ess": round(float(np.min(az.ess(sub))) * chains / sub.shape[0]),
+                "cpu_min_ess": round(float(np.min(az.ess(C))))}
 
 
 if __name__ == "__main__":
-    import argparse, json
+    import argparse
+    import json
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--float64", action="store_true")
     ap.add_argument("--chains", type=int, default=4096)

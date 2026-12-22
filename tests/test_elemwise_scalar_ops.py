@@ -4,7 +4,9 @@ Each test compiles one MOJO_ND function with many outputs and checks it against 
 backend (and NumPy where the semantics agree), on vectors long enough for the SIMD loop and the
 scalar tail, on matrices (unfused N-d loop) and on 0-d inputs (scalar path).
 """
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pytensor
 import pytensor.tensor as pt
@@ -12,8 +14,8 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pytensor_mojo.ndlinker import MOJO_ND, CapiModel, compile_model_capi  # noqa: E402
 from pytensor_mojo.ndcodegen import missing_ops  # noqa: E402
+from pytensor_mojo.ndlinker import MOJO_ND, CapiModel, compile_model_capi  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "bench"))
 
@@ -205,7 +207,7 @@ def test_vonmises_prior_compiles_and_matches_pymc():
     from phase4_census import census_graph
     mt, ms = missing_ops(census_graph(model))
     assert not mt and not ms, (mt, ms)
-    so, data, dim, _ = compile_model_capi(model, "vonmises22")
+    so, data, _dim, _ = compile_model_capi(model, "vonmises22")
     cm = CapiModel(so, "vonmises22", data)
     lpf, dlf = model.compile_logp(), model.compile_dlogp()
     (name,) = model.initial_point()

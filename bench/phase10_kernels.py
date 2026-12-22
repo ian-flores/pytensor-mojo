@@ -11,7 +11,14 @@ Writes bench/phase10_kernels.json.
 
 Usage: python bench/phase10_kernels.py [--before-root DIR] [--rounds 7]
 """
-import argparse, json, os, pathlib, statistics, subprocess, sys, tempfile
+import argparse
+import json
+import os
+import pathlib
+import statistics
+import subprocess
+import sys
+import tempfile
 
 import numpy as np
 
@@ -69,7 +76,7 @@ print("RESULT " + json.dumps(out))
 def build(root, libm, tag, scratch, models):
     env = dict(os.environ, PYTENSOR_MOJO_LIBM="1" if libm else "0")
     code = CHILD.format(root=str(root), here=str(ROOT), models=models, tag=tag, scratch=scratch)
-    r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, cwd=root)
+    r = subprocess.run([sys.executable, "-c", code], check=False, env=env, capture_output=True, text=True, cwd=root)
     line = [l for l in r.stdout.splitlines() if l.startswith("RESULT ")]
     if not line:
         raise SystemExit(r.stdout[-2000:] + r.stderr[-3000:])
@@ -106,9 +113,9 @@ def main():
     res = {}
     for k in MODELS:
         b, f = min(t[k]["before"]), min(t[k]["after"])
-        res[k] = dict(before_us=b, after_us=f, speedup=b / f, baseline=baseline[k],
-                      before_median_us=statistics.median(t[k]["before"]),
-                      after_median_us=statistics.median(t[k]["after"]))
+        res[k] = {"before_us": b, "after_us": f, "speedup": b / f, "baseline": baseline[k],
+                      "before_median_us": statistics.median(t[k]["before"]),
+                      "after_median_us": statistics.median(t[k]["after"])}
     (ROOT / "bench" / "phase10_kernels.json").write_text(json.dumps(res, indent=1))
     print("| model | baseline | before, min (median) us | after, min (median) us | speedup (min) |")
     print("|---|---|---|---|---|")

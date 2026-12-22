@@ -22,7 +22,7 @@ import numpy as np
 from ._paths import find_sampler
 from .ndlinker import compile_model_capi, value_shapes
 
-__all__ = ["sample", "find_sampler", "raw_to_datatree", "initial_point", "STAT_DTYPES"]
+__all__ = ["STAT_DTYPES", "find_sampler", "initial_point", "raw_to_datatree", "sample"]
 
 INITS = ("jitter+adapt_diag", "adapt_diag", "uniform")
 MASS_MATRICES = ("diag", "draw", "low_rank")
@@ -342,16 +342,16 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
     if step is not None:
         warnings.warn("the `step` argument is ignored: mojo-nuts always uses NUTS",
                       UserWarning, stacklevel=2)
-    given = dict(progressbar_theme=progressbar_theme, jitter_max_retries=jitter_max_retries,
-                 n_init=n_init, mp_ctx=mp_ctx, blas_cores=blas_cores, backend=backend,
-                 compile_kwargs=compile_kwargs, keep_warning_stat=keep_warning_stat)
+    given = {"progressbar_theme": progressbar_theme, "jitter_max_retries": jitter_max_retries,
+                 "n_init": n_init, "mp_ctx": mp_ctx, "blas_cores": blas_cores, "backend": backend,
+                 "compile_kwargs": compile_kwargs, "keep_warning_stat": keep_warning_stat}
     for k, v in given.items():
         if v is not _IGNORED_DEFAULTS[k] and v != _IGNORED_DEFAULTS[k]:
             warnings.warn(f"`{k}` is ignored by pytensor-mojo: {_IGNORED_WHY[k]}",
                           UserWarning, stacklevel=2)
-    opts = _nuts_options(dict(target_accept=target_accept, maxdepth=maxdepth,
-                              max_energy_error=max_energy_error, mass_matrix=mass_matrix,
-                              mass_matrix_guard=mass_matrix_guard),
+    opts = _nuts_options({"target_accept": target_accept, "maxdepth": maxdepth,
+                              "max_energy_error": max_energy_error, "mass_matrix": mass_matrix,
+                              "mass_matrix_guard": mass_matrix_guard},
                          nuts, nuts_sampler_kwargs, kwargs)
     target_accept, maxdepth = opts["target_accept"], opts["maxdepth"]
     max_energy_error, mass_matrix = opts["max_energy_error"], opts["mass_matrix"]
@@ -527,7 +527,11 @@ def raw_to_datatree(model, raw, *, source_model=None, include_transformed: bool 
     """
     import arviz_base
     import pytensor
-    from pymc.backends.arviz import coords_and_dims_for_inferencedata, find_constants, find_observations
+    from pymc.backends.arviz import (
+        coords_and_dims_for_inferencedata,
+        find_constants,
+        find_observations,
+    )
 
     import pytensor_mojo
 

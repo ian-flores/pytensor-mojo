@@ -93,33 +93,33 @@ def _fit(sampler, b, chains, tune, draws, seed, workdir):
             post[n] = a.reshape(chains, draws, *a.shape[1:])
         div = int(np.asarray(fit.method_variables()["divergent__"]).sum())
         sampling_s = max(t["warmup"] + t["sampling"] for t in fit.time)
-        return post, div, dict(compile_s=compile_s, sampling_s=sampling_s, sampling_wall_s=wall,
-                               fit_s=time.perf_counter() - t0)
+        return post, div, {"compile_s": compile_s, "sampling_s": sampling_s, "sampling_wall_s": wall,
+                               "fit_s": time.perf_counter() - t0}
     if sampler in ("nutpie", "nutpie-jax"):
         import nutpie
         tc = time.perf_counter()
-        kw = dict(backend="jax", gradient_backend="jax") if sampler == "nutpie-jax" else dict(backend="numba")
+        kw = {"backend": "jax", "gradient_backend": "jax"} if sampler == "nutpie-jax" else {"backend": "numba"}
         cm = nutpie.compile_pymc_model(model, **kw)
         compile_s = time.perf_counter() - tc
         ts = time.perf_counter()
         idata = nutpie.sample(cm, chains=chains, tune=tune, draws=draws, seed=seed, cores=chains, progress_bar=False)
         sampling_s = time.perf_counter() - ts
-        times = dict(compile_s=compile_s, sampling_s=sampling_s, sampling_wall_s=sampling_s)
+        times = {"compile_s": compile_s, "sampling_s": sampling_s, "sampling_wall_s": sampling_s}
     elif sampler == "mojo":
         from pytensor_mojo.sample import sample
         idata = sample(model, draws, tune=tune, chains=chains, cores=chains, random_seed=seed, progressbar=False,
                        quiet=True, compute_convergence_checks=False)
-        times = dict(sampling_s=float(idata.attrs["sampling_time"]))
+        times = {"sampling_s": float(idata.attrs["sampling_time"])}
     elif sampler in ("pymc", "numpyro"):
         import pymc as pm
-        kw = dict(nuts_sampler_kwargs={"chain_method": "parallel"}) if sampler == "numpyro" else {}
+        kw = {"nuts_sampler_kwargs": {"chain_method": "parallel"}} if sampler == "numpyro" else {}
         if sampler == "pymc" and sys.platform == "darwin":
             # PyMC 6.4 forks its chain processes on Apple silicon; a forked child segfaults in
             # Accelerate's BLAS (the X @ beta of the 10k-row regressions). forkserver is safe.
             kw["mp_ctx"] = "forkserver"
         idata = pm.sample(draws, model=model, tune=tune, chains=chains, cores=chains, random_seed=seed,
                           nuts_sampler=sampler, progressbar=False, compute_convergence_checks=False, **kw)
-        times = dict(sampling_s=float(idata["posterior"].attrs["sampling_time"]))
+        times = {"sampling_s": float(idata["posterior"].attrs["sampling_time"])}
     else:
         raise ValueError(f"unknown sampler {sampler!r}; choose from {SAMPLERS}")
     times["fit_s"] = time.perf_counter() - t0
@@ -144,9 +144,9 @@ def summarize(post):
         for j in range(flat.shape[2]):
             x = flat[:, :, j]
             key = name if not shape else f"{name}[{','.join(map(str, np.unravel_index(j, shape)))}]"
-            rows[key] = dict(mean=float(x.mean()), sd=float(x.std(ddof=1)), mcse=float(azs.mcse(x)),
-                             ess_bulk=float(azs.ess(x, method="bulk")),
-                             ess_tail=float(azs.ess(x, method="tail", prob=(0.05, 0.95))), rhat=float(azs.rhat(x)))
+            rows[key] = {"mean": float(x.mean()), "sd": float(x.std(ddof=1)), "mcse": float(azs.mcse(x)),
+                             "ess_bulk": float(azs.ess(x, method="bulk")),
+                             "ess_tail": float(azs.ess(x, method="tail", prob=(0.05, 0.95))), "rhat": float(azs.rhat(x))}
     return rows
 
 
@@ -162,11 +162,11 @@ def _versions(sampler):
         v["pytensor-mojo"] = md.version("pytensor-mojo")
     except md.PackageNotFoundError:
         pass
-    r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True)
+    r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], check=False, cwd=ROOT, capture_output=True, text=True)
     if r.returncode == 0:
         v["pytensor-mojo-git"] = r.stdout.strip()
     if sampler == "mojo":
-        r = subprocess.run(["mojo", "--version"], capture_output=True, text=True)
+        r = subprocess.run(["mojo", "--version"], check=False, capture_output=True, text=True)
         if r.returncode == 0:
             v["mojo"] = r.stdout.strip()
     if sampler == "stan":
@@ -179,10 +179,10 @@ def machine():
     from nuts_bench.runners import cpu_name
     phys = None
     if sys.platform == "darwin":
-        r = subprocess.run(["sysctl", "-n", "hw.physicalcpu"], capture_output=True, text=True)
+        r = subprocess.run(["sysctl", "-n", "hw.physicalcpu"], check=False, capture_output=True, text=True)
         phys = int(r.stdout) if r.returncode == 0 and r.stdout.strip().isdigit() else None
-    return dict(cpu=cpu_name(), cores_logical=os.cpu_count(), cores_physical=phys, os=platform.platform(),
-                python=platform.python_version(), load_1min=round(os.getloadavg()[0], 2))
+    return {"cpu": cpu_name(), "cores_logical": os.cpu_count(), "cores_physical": phys, "os": platform.platform(),
+                "python": platform.python_version(), "load_1min": round(os.getloadavg()[0], 2)}
 
 
 BLAS_VARS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")
@@ -260,7 +260,7 @@ def wait_group_exit(pgid, wait_s=30.0):
     processes were still there when the worker exited (0 normally); after ``wait_s`` the
     rest are killed."""
     def alive():
-        r = subprocess.run(["pgrep", "-g", str(pgid)], capture_output=True, text=True)
+        r = subprocess.run(["pgrep", "-g", str(pgid)], check=False, capture_output=True, text=True)
         return len(r.stdout.split())
     n = alive()
     t = time.perf_counter()
@@ -422,8 +422,8 @@ def table(recs):
             raise ValueError(f"mixed hosts or workloads for {model}, use separate result files")
     agree = agreement(recs)
     show = len({_blas(r) for r in recs}) > 1
-    out = ["| Model | Sampler | Runs | Compile (s) | Sampling (s) | Total (s) | Min. bulk ESS | Min. tail ESS | "
-           "Bulk ESS/s | Max. R-hat | Divergences | Agrees with pytensor-mojo |",
+    out = [("| Model | Sampler | Runs | Compile (s) | Sampling (s) | Total (s) | Min. bulk ESS | Min. tail ESS | "
+           "Bulk ESS/s | Max. R-hat | Divergences | Agrees with pytensor-mojo |"),
            "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for model in dict.fromkeys(r["model"] for r in recs):
         first = True

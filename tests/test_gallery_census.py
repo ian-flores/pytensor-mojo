@@ -11,14 +11,14 @@ import census  # noqa: E402
 
 
 def nb(name, status="ok", mode="intercepted", **kw):
-    return dict(dict(type="notebook", notebook=name, mode=mode, status=status, section="s", wall_s=10.0,
-                     budget_s=1200.0), **kw)
+    return dict({"type": "notebook", "notebook": name, "mode": mode, "status": status, "section": "s", "wall_s": 10.0,
+                     "budget_s": 1200.0}, **kw)
 
 
 def call(name, i, backend, tier="A", wall=1.0, missing=(), match=True, **kw):
     return dict(type="call", notebook=name, call=i, backend=backend, tier=tier, status="ok", wall_s=wall,
-                missing_ops=list(missing), logp_check=dict(match=match) if tier == "A" else None,
-                kwargs=dict(chains=4, tune=1000, draws=1000, nuts_sampler="pymc"), **kw)
+                missing_ops=list(missing), logp_check={"match": match} if tier == "A" else None,
+                kwargs={"chains": 4, "tune": 1000, "draws": 1000, "nuts_sampler": "pymc"}, **kw)
 
 
 def test_failure_classes():
@@ -57,7 +57,7 @@ def test_tiers_ranking_and_projection():
         nb("other"), nb("other", mode="plain", wall_s=5.0),
         call("other", 0, "pymc", tier="B", missing=["Erfcx"]),
         nb("bart"), nb("bart", mode="plain", wall_s=5.0),
-        dict(type="call", notebook="bart", call=0, backend="notebook", tier="C", status="ok", wall_s=4.0, kwargs={}),
+        {"type": "call", "notebook": "bart", "call": 0, "backend": "notebook", "tier": "C", "status": "ok", "wall_s": 4.0, "kwargs": {}},
         nb("rot", "error", error_class="TypeError", error="hdi got an unexpected keyword", cell=7),
         nb("rot", "error", "plain", error_class="TypeError", error="hdi got an unexpected keyword", cell=7),
         call("rot", 0, "pymc"),
@@ -88,8 +88,8 @@ def test_tiers_ranking_and_projection():
 
 def test_tables_and_staleness(tmp_path):
     recs = [nb("ok_a"), nb("ok_a", mode="plain", wall_s=6.0), call("ok_a", 0, "pymc"),
-            dict(type="data", notebook="ok_a", source="url", url="https://example.org/x.csv", sha256="ab" * 32,
-                 bytes=10, cache="miss")]
+            {"type": "data", "notebook": "ok_a", "source": "url", "url": "https://example.org/x.csv", "sha256": "ab" * 32,
+                 "bytes": 10, "cache": "miss"}]
     census.write_tables(recs, tmp_path)
     assert census.stale(recs, tmp_path) == []
     assert "| tier A | 1 |" in (tmp_path / "gallery_census_summary.md").read_text()
@@ -121,6 +121,7 @@ def test_logp_check_nan_gradient_handling(monkeypatch):
     """PyMC's own dlogp can be NaN far from the initial point (HSGP-Boundary-Conditions): a
     backend that is NaN in the same coordinates matches; one that differs there does not."""
     import pymc as pm
+
     import pytensor_mojo.ndlinker as ndl
     sys.path.insert(0, str(ROOT / "bench" / "posteriordb"))
     import sweep

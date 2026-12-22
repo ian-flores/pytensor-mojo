@@ -1,12 +1,14 @@
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pytensor
 import pytensor.tensor as pt
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from pytensor_mojo.eight_schools_ref import J, build_model  # noqa: E402
-from pytensor_mojo.linker import MOJO  # noqa: E402
+from pytensor_mojo.eight_schools_ref import J, build_model
+from pytensor_mojo.linker import MOJO
 
 
 @pytest.fixture(scope="module")

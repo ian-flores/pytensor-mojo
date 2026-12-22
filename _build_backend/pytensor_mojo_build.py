@@ -46,7 +46,7 @@ def _glibc_version() -> tuple[int, int] | None:
 def _apple_silicon_hardware() -> bool:
     """True on an Apple silicon Mac, even when this Python runs under Rosetta."""
     try:
-        out = subprocess.run(["sysctl", "-n", "hw.optional.arm64"], capture_output=True,
+        out = subprocess.run(["sysctl", "-n", "hw.optional.arm64"], check=False, capture_output=True,
                              text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return False

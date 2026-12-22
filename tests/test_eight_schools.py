@@ -1,4 +1,6 @@
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pytest
 
@@ -7,8 +9,14 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "mojo_src"))
 
 import eight_schools as es  # noqa: E402  (Mojo extension)
+
 from pytensor_mojo.eight_schools_ref import (  # noqa: E402
-    J, SIGMA, Y, build_model, compile_flat, point_to_dict,
+    SIGMA,
+    J,
+    Y,
+    build_model,
+    compile_flat,
+    point_to_dict,
 )
 
 RNG = np.random.default_rng(20261126)

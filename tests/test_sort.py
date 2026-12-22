@@ -120,8 +120,9 @@ def _order_stat_model():
 
 
 def test_order_statistics_model_matches_pymc():
-    from pytensor_mojo.ndlinker import compile_model_capi
     from sweep import check_vs_pymc, optimized_graph
+
+    from pytensor_mojo.ndlinker import compile_model_capi
     model = _order_stat_model()
     fg, _ = optimized_graph(model)
     assert missing_ops(fg) == ([], [])

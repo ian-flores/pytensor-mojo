@@ -17,6 +17,7 @@ Experimental; see issue #56. HMC with a fixed number of leapfrog steps, not NUTS
 """
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import re
 import sys
@@ -318,7 +319,7 @@ def _device_body(cg, body, dim, T, gdt, data):
     nin, nconst = len(cg.fg.inputs), len(cg.consts)
     if nin != 1 + len(data) or len(cg.fg.outputs) != 2 or cg.dyn_out:
         raise NotImplementedError("many-chain GPU: needs a flat input, static data and (logp, grad) outputs")
-    prelude = set(re.findall(r"^def (\w+)", nd.HEADER + mm.prelude(), flags=re.M)) - {"_p64", "_pi64"}
+    prelude = set(re.findall(r"^def (\w+)", nd.HEADER + mm.prelude(), flags=re.MULTILINE)) - {"_p64", "_pi64"}
     groups = len(data[0]) if data else 1
     if not groups or any(len(a) != groups for a in data):
         raise ValueError("all data inputs must have the same positive dataset count")
@@ -437,8 +438,8 @@ def build_chain_library(fgraph, name, dim, dtype="float64", *, target="gpu", dat
     so, srcf = gcg.build_library(src, f"{name}_mc", target)
     if not data:  # preserve the original single-dataset API
         fdata, idata = fdata[0], idata[0]
-    return so, dict(dim=dim, work=ws, fdata=fdata.astype(dtype), idata=idata, dtype=dtype, src_path=srcf,
-                    target=target)
+    return so, {"dim": dim, "work": ws, "fdata": fdata.astype(dtype), "idata": idata, "dtype": dtype, "src_path": srcf,
+                    "target": target}
 
 
 def _batch_inputs(model, datasets):
@@ -654,10 +655,9 @@ class ChainModel:
             self._mass = self._tuning = None
 
     def __del__(self):
-        try:
+        # Finalization can run after a constructor error or device shutdown.
+        with contextlib.suppress(AttributeError, RuntimeError, OSError):
             self.close()
-        except Exception:
-            pass
 
 
 def sample_chains(model, chains=1024, tune=300, draws=200, *, seed=1, dtype=None, target_accept=0.8,
@@ -791,21 +791,21 @@ def sample_chains(model, chains=1024, tune=300, draws=200, *, seed=1, dtype=None
         def per_dataset(values):
             return values if batched else values[0].item()
 
-        info = dict(chains=chains, tune=tune, draws=draws, dim=D, dtype=str(dt),
-                    step_size=per_dataset(eps), n_leapfrog=per_dataset(L),
-                    mean_accept=per_dataset(acc / max(len(range(0, draws, 10)), 1)), warmup_seconds=warm_s,
-                    warmup_transitions=warm_steps, warmup_leapfrog_steps=per_dataset(warm_leap + warm_steps - tune),
-                    sampling_seconds=draw_s, n_divergent=per_dataset(div.sum(axis=1)),
-                    divergent_per_chain=div if batched else div[0],
-                    inv_mass=(inv_mass if batched else inv_mass[0]).astype(np.float64).tolist())
+        info = {"chains": chains, "tune": tune, "draws": draws, "dim": D, "dtype": str(dt),
+                    "step_size": per_dataset(eps), "n_leapfrog": per_dataset(L),
+                    "mean_accept": per_dataset(acc / max(len(range(0, draws, 10)), 1)), "warmup_seconds": warm_s,
+                    "warmup_transitions": warm_steps, "warmup_leapfrog_steps": per_dataset(warm_leap + warm_steps - tune),
+                    "sampling_seconds": draw_s, "n_divergent": per_dataset(div.sum(axis=1)),
+                    "divergent_per_chain": div if batched else div[0],
+                    "inv_mass": (inv_mass if batched else inv_mass[0]).astype(np.float64).tolist()}
         if batched:
             return U, dict(info, datasets=groups)
         U, L = U[0], int(L[0])
         if not return_inferencedata:
             return U, info
-        raw = dict(dim=D, sample_seconds=draw_s,
-                   chains=[dict(draws=U[c], n_draws=draws, diverging=[False] * draws, n_steps=[L] * draws)
-                           for c in range(chains)])
+        raw = {"dim": D, "sample_seconds": draw_s,
+                   "chains": [{"draws": U[c], "n_draws": draws, "diverging": [False] * draws, "n_steps": [L] * draws}
+                           for c in range(chains)]}
         tree = raw_to_datatree(model, raw, source_model=source, tuning_steps=tune)
         tree.attrs["sampler"] = f"many-chain HMC on the {target.upper()} (pytensor_mojo.gpu_chains)"
         tree.attrs["device"] = f"{target} ({dt})"

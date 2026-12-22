@@ -17,7 +17,13 @@ the previous psi on its negative-x set:
 """
 from __future__ import annotations
 
-import argparse, json, math, os, pathlib, sys, time
+import argparse
+import json
+import math
+import os
+import pathlib
+import sys
+import time
 from concurrent.futures import ProcessPoolExecutor
 from decimal import Decimal
 
@@ -92,7 +98,9 @@ def _err_chunk(args):
 
 
 def compiled(name):
-    import pytensor, pytensor.tensor as pt
+    import pytensor
+    import pytensor.tensor as pt
+
     from pytensor_mojo.ndlinker import MOJO_ND
     x = pt.dvector("x")
     op = {"psi": pt.psi, "erf": pt.erf, "erfc": pt.erfc, "erfcx": pt.erfcx}[name]
@@ -113,9 +121,9 @@ def measure(name, n, workers=None, chunk=20000, only=None):
             u = np.concatenate([r[0] for r in res])
             rel = np.concatenate([r[1] for r in res])
             j = int(np.argmax(u))
-            rows.append(dict(func=name, set=label, n=len(xs), max_ulp=float(u[j]), mean_ulp=float(u.mean()),
-                             frac_le_half=float(np.mean(u <= 0.5)), frac_le_1=float(np.mean(u <= 1.0)),
-                             max_rel=float(rel.max()), worst_x=float(xs[j])))
+            rows.append({"func": name, "set": label, "n": len(xs), "max_ulp": float(u[j]), "mean_ulp": float(u.mean()),
+                             "frac_le_half": float(np.mean(u <= 0.5)), "frac_le_1": float(np.mean(u <= 1.0)),
+                             "max_rel": float(rel.max()), "worst_x": float(xs[j])})
     return rows
 
 
