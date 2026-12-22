@@ -169,7 +169,7 @@ def main():
     info = machine(a.note)
     (out / "machine.json").write_text(json.dumps(info, indent=1) + "\n")
     if not is_apple():
-        r = subprocess.run(["nvidia-smi"], capture_output=True, text=True)
+        r = subprocess.run(["nvidia-smi"], check=False, capture_output=True, text=True)
         (out / "nvidia-smi.txt").write_text(r.stdout + r.stderr)
 
     cmds = plan(a)

@@ -31,7 +31,15 @@ that file is not measured again, so an interrupted run resumes):
   python gpu/generated_check.py --sweep [--float64] [N ...] --out sweep.jsonl
   python gpu/generated_check.py --compare --dtypes float32,float64 --tune 1000 --draws 10000 1e6 --out compare.jsonl
 """
-import json, os, pathlib, platform, subprocess, sys, threading, time
+import json
+import os
+import pathlib
+import platform
+import subprocess
+import sys
+import threading
+import time
+
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -338,7 +346,7 @@ def compile_both(which, n, dtype, target="gpu"):
     name = f"gg_{tag}_{dtype}" + ("_cpu" if target == "cpu" else "")
     so, data, dim, info = gc.compile_model_gpu(m, name, dtype, target=target)
     cso, cdata = compile_model_capi(m, f"gc_{tag}")[:2]
-    return dict(model=m, dim=dim, info=info, gpu=(so, name, data), cpu=(cso, f"gc_{tag}", cdata))
+    return {"model": m, "dim": dim, "info": info, "gpu": (so, name, data), "cpu": (cso, f"gc_{tag}", cdata)}
 
 
 def run(which, n, dtype="float32", target="gpu"):
@@ -357,9 +365,9 @@ def run(which, n, dtype="float32", target="gpu"):
             lp_err = max(lp_err, abs(l2 - l1) / abs(l1))
             g_err = max(g_err, np.max(np.abs(g2 - g1)) / np.max(np.abs(g1)))
         k = b["info"]["gpu_kernels"]
-        return dict(model=which, n=n, dtype=dtype, lp_err=lp_err, grad_err=g_err,
-                    gpu_us=_time(g, q) * 1e6, cpu_us=_time(c, q) * 1e6,
-                    gpu_threads=[x["n_threads"] for x in k], values_per_row=[len(x["slots"]) for x in k])
+        return {"model": which, "n": n, "dtype": dtype, "lp_err": lp_err, "grad_err": g_err,
+                    "gpu_us": _time(g, q) * 1e6, "cpu_us": _time(c, q) * 1e6,
+                    "gpu_threads": [x["n_threads"] for x in k], "values_per_row": [len(x["slots"]) for x in k]}
     finally:
         g.close()
 
@@ -374,17 +382,17 @@ def sample(which, n, dtype="float32", chains=4, tune=500, draws=500, seed=1):
     G, C = g["draws"], c["draws"]                       # (chains, draws, dim)
     mg, mc = G.reshape(-1, dim).mean(0), C.reshape(-1, dim).mean(0)
     se = np.sqrt(np.asarray(az.mcse(G)) ** 2 + np.asarray(az.mcse(C)) ** 2)
-    return dict(model=which, n=n, dtype=dtype, chains=chains, tune=tune, draws=draws,
-                gpu_seconds=round(g["sample_seconds"], 3), cpu_seconds=round(c["sample_seconds"], 3),
+    return {"model": which, "n": n, "dtype": dtype, "chains": chains, "tune": tune, "draws": draws,
+                "gpu_seconds": round(g["sample_seconds"], 3), "cpu_seconds": round(c["sample_seconds"], 3),
                 # the two runs are independent estimates: their means should differ by a few
                 # Monte Carlo standard errors at most
-                max_mean_diff_in_mcse=round(float(np.max(np.abs(mg - mc) / se)), 2),
-                max_mean_diff_in_sd=round(float(np.max(np.abs(mg - mc) / C.reshape(-1, dim).std(0))), 4),
-                max_sd_ratio_off=round(float(np.max(np.abs(G.reshape(-1, dim).std(0) / C.reshape(-1, dim).std(0) - 1))), 4),
-                gpu_min_ess=round(float(np.min(az.ess(G)))), cpu_min_ess=round(float(np.min(az.ess(C)))),
-                gpu_max_rhat=round(float(np.max(az.rhat(G))), 4), cpu_max_rhat=round(float(np.max(az.rhat(C))), 4),
-                gpu_divergences=g["divergences"], cpu_divergences=c["divergences"],
-                gpu_steps=g["n_steps_total"], cpu_steps=c["n_steps_total"])
+                "max_mean_diff_in_mcse": round(float(np.max(np.abs(mg - mc) / se)), 2),
+                "max_mean_diff_in_sd": round(float(np.max(np.abs(mg - mc) / C.reshape(-1, dim).std(0))), 4),
+                "max_sd_ratio_off": round(float(np.max(np.abs(G.reshape(-1, dim).std(0) / C.reshape(-1, dim).std(0) - 1))), 4),
+                "gpu_min_ess": round(float(np.min(az.ess(G)))), "cpu_min_ess": round(float(np.min(az.ess(C)))),
+                "gpu_max_rhat": round(float(np.max(az.rhat(G))), 4), "cpu_max_rhat": round(float(np.max(az.rhat(C))), 4),
+                "gpu_divergences": g["divergences"], "cpu_divergences": c["divergences"],
+                "gpu_steps": g["n_steps_total"], "cpu_steps": c["n_steps_total"]}
 
 
 # ------------------------------------------------------------------ issue #56: the five models
@@ -420,14 +428,14 @@ def machine(note=""):
     else:
         try:
             r = subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"],
-                               capture_output=True, text=True, timeout=30)
+                               check=False, capture_output=True, text=True, timeout=30)
             gpu = r.stdout.strip().splitlines()[0] if r.returncode == 0 and r.stdout.strip() else None
         except (OSError, subprocess.TimeoutExpired):
             pass
-    git = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True)
-    return dict(cpu=cpu_name(), cpus=os.cpu_count(), gpu=gpu, os=platform.platform(),
-                load_1min=round(os.getloadavg()[0], 2), git=git.stdout.strip() or None,
-                when=time.strftime("%Y-%m-%dT%H:%M:%S"), note=note)
+    git = subprocess.run(["git", "rev-parse", "--short", "HEAD"], check=False, cwd=ROOT, capture_output=True, text=True)
+    return {"cpu": cpu_name(), "cpus": os.cpu_count(), "gpu": gpu, "os": platform.platform(),
+                "load_1min": round(os.getloadavg()[0], 2), "git": git.stdout.strip() or None,
+                "when": time.strftime("%Y-%m-%dT%H:%M:%S"), "note": note}
 
 
 class Records:
@@ -464,14 +472,14 @@ def _summ_tree(tree):
 
 def _diag(s):
     """Smallest bulk ESS, largest R-hat and largest MCSE / sd over the coordinates of a summary."""
-    return dict(min_ess_bulk=round(min(r["ess_bulk"] for r in s.values()), 1),
-                max_rhat=round(max(r["rhat"] for r in s.values()), 5),
-                max_mcse_sd=round(max(r["mcse"] / r["sd"] for r in s.values() if r["sd"] > 0), 5))
+    return {"min_ess_bulk": round(min(r["ess_bulk"] for r in s.values()), 1),
+                "max_rhat": round(max(r["rhat"] for r in s.values()), 5),
+                "max_mcse_sd": round(max(r["mcse"] / r["sd"] for r in s.values() if r["sd"] > 0), 5)}
 
 
 def _sample_kw(chains, tune, draws, seed):
-    return dict(chains=chains, cores=chains, tune=tune, draws=draws, random_seed=seed, progressbar=False,
-                quiet=True, compute_convergence_checks=False)
+    return {"chains": chains, "cores": chains, "tune": tune, "draws": draws, "random_seed": seed, "progressbar": False,
+                "quiet": True, "compute_convergence_checks": False}
 
 
 def match(key, n=None, dtype="float32", chains=4, tune=1000, draws=1000, seed=1,
@@ -495,21 +503,21 @@ def match(key, n=None, dtype="float32", chains=4, tune=1000, draws=1000, seed=1,
     try:
         g = sample(m, device="gpu", gpu_dtype=dtype, **_sample_kw(chains, tune, draws, seed))
         path, gdiv = "large-data", int(np.asarray(g["sample_stats"]["diverging"].values).sum())
-        gpu_run = dict(chains=chains, tune=tune, draws=draws, sampling_s=round(float(g.attrs["sampling_time"]), 3))
+        gpu_run = {"chains": chains, "tune": tune, "draws": draws, "sampling_s": round(float(g.attrs["sampling_time"]), 3)}
     except NotImplementedError as e:
         from pytensor_mojo import gpu_chains
         refused = str(e)
         g, info = gpu_chains.sample_chains(m, chains=many_chains, tune=many_tune, draws=many_draws, seed=seed,
                                            dtype=dtype, return_inferencedata=True)
         path, gdiv = "many-chain", info.get("n_divergent")
-        gpu_run = dict(chains=many_chains, tune=many_tune, draws=many_draws,
-                       sampling_s=round(info["sampling_seconds"], 3), warmup_s=round(info["warmup_seconds"], 3),
-                       n_leapfrog=info["n_leapfrog"])
+        gpu_run = {"chains": many_chains, "tune": many_tune, "draws": many_draws,
+                       "sampling_s": round(info["sampling_seconds"], 3), "warmup_s": round(info["warmup_seconds"], 3),
+                       "n_leapfrog": info["n_leapfrog"]}
     gpu_run["wall_s"] = round(time.perf_counter() - t0, 1)
     t0 = time.perf_counter()
     c = sample(m, **_sample_kw(chains, tune, draws, seed))
-    cpu_run = dict(chains=chains, tune=tune, draws=draws, sampling_s=round(float(c.attrs["sampling_time"]), 3),
-                   wall_s=round(time.perf_counter() - t0, 1))
+    cpu_run = {"chains": chains, "tune": tune, "draws": draws, "sampling_s": round(float(c.attrs["sampling_time"]), 3),
+                   "wall_s": round(time.perf_counter() - t0, 1)}
     sg, sc = _summ_tree(g), _summ_tree(c)
     gpu_run.update(_diag(sg), divergences=gdiv)
     cpu_run.update(_diag(sc), divergences=int(np.asarray(c["sample_stats"]["diverging"].values).sum()))
@@ -529,9 +537,9 @@ def match_summaries(sg, sc, alpha=None, sd_rtol=0.2):
     sdr = {k: abs(sg[k]["sd"] / sc[k]["sd"] - 1) for k in sc}
     worst = max(z, key=lambda k: abs(z[k]))
     bad = [k for k in sc if not (abs(z[k]) < lim and sdr[k] < sd_rtol)]
-    return dict(coords=len(sc), z_limit=round(lim, 3), alpha=alpha, max_abs_z=round(abs(z[worst]), 3),
-                worst_coord=worst, max_mean_diff_sd=round(max(dsd.values()), 4),
-                max_sd_rel_diff=round(max(sdr.values()), 4), passed=not bad, failing=bad[:10])
+    return {"coords": len(sc), "z_limit": round(lim, 3), "alpha": alpha, "max_abs_z": round(abs(z[worst]), 3),
+                "worst_coord": worst, "max_mean_diff_sd": round(max(dsd.values()), 4),
+                "max_sd_rel_diff": round(max(sdr.values()), 4), "passed": not bad, "failing": bad[:10]}
 
 
 def match_from_compare(g, c):
@@ -584,7 +592,7 @@ def sweep_point(key, n, dtype="float32", threads=(1, 4), repeats=5, min_s=0.2):
     from pytensor_mojo import gpucodegen as gc
     from pytensor_mojo.ndlinker import CapiModel
     mk = FIVE[key][0]
-    rec = dict(kind="sweep", key=f"sweep|{key}|{n}|{dtype}", model=key, n=n, dtype=dtype, repeats=repeats)
+    rec = {"kind": "sweep", "key": f"sweep|{key}|{n}|{dtype}", "model": key, "n": n, "dtype": dtype, "repeats": repeats}
     t0 = time.perf_counter()
     try:
         b = compile_both(mk, n, dtype)
@@ -634,13 +642,13 @@ def crossover(rows, cpu="cpu1", stat="min"):
     lr = [np.log(r[f"{cpu}_us_{stat}"] / r[f"gpu_us_{stat}"]) for r in rows]
     losing = [i for i, v in enumerate(lr) if v <= 0]
     if not losing:
-        return dict(below=rows[0]["n"])
+        return {"below": rows[0]["n"]}
     i = losing[-1]
     if i == len(rows) - 1:
-        return dict(above=rows[-1]["n"])
+        return {"above": rows[-1]["n"]}
     a, b = np.log(rows[i]["n"]), np.log(rows[i + 1]["n"])
     x = float(np.exp(a + (0 - lr[i]) * (b - a) / (lr[i + 1] - lr[i])))
-    return dict(n=int(float(f"{x:.2g}")), between=[rows[i]["n"], rows[i + 1]["n"]])
+    return {"n": int(float(f"{x:.2g}")), "between": [rows[i]["n"], rows[i + 1]["n"]]}
 
 
 def _blas_env(setting):
@@ -656,6 +664,7 @@ def nutpie_run(key, n, chains, tune, draws, seed):
     """nutpie (numba backend) on one of ``FIVE``: the same model and data as the GPU run. Run in
     a child process so the BLAS thread setting takes effect before numpy loads its BLAS."""
     import nutpie
+
     from nuts_bench.runners import summarize
     m = MODELS[FIVE[key][0]](n)
     t0 = time.perf_counter()
@@ -682,7 +691,7 @@ def compare(key, n, dtypes, impls, blas, chains, tune, draws, seed, out, max_dra
     from pytensor_mojo.sample import sample
     m = MODELS[FIVE[key][0]](n)
     dim = sum(int(np.prod(v.type.shape)) for v in m.value_vars)
-    base = dict(kind="compare", model=key, n=n, dim=dim, chains=chains, tune=tune, draws=draws, seed=seed)
+    base = {"kind": "compare", "model": key, "n": n, "dim": dim, "chains": chains, "tune": tune, "draws": draws, "seed": seed}
     if chains * draws * dim * 8 > max_draw_bytes:
         # the Beta-Binomial has one parameter per group: its draws alone would not fit in memory
         k = f"compare|{key}|{n}|skipped|{tune}|{draws}"
@@ -706,7 +715,7 @@ def compare(key, n, dtypes, impls, blas, chains, tune, draws, seed, out, max_dra
         rec = dict(base, key=k, impl=impl)
         if impl == "nutpie":
             r = subprocess.run([sys.executable, __file__, "--nutpie-worker", key, str(n), str(chains), str(tune),
-                                str(draws), str(seed)], env=_blas_env(opt), capture_output=True, text=True)
+                                str(draws), str(seed)], check=False, env=_blas_env(opt), capture_output=True, text=True)
             if r.returncode != 0:
                 rec.update(blas_threads=opt, error=r.stderr[-2000:])
             else:
@@ -714,7 +723,7 @@ def compare(key, n, dtypes, impls, blas, chains, tune, draws, seed, out, max_dra
         else:
             t0 = time.perf_counter()
             try:
-                kw = dict(device="gpu", gpu_dtype=opt) if impl == "gpu" else {}
+                kw = {"device": "gpu", "gpu_dtype": opt} if impl == "gpu" else {}
                 tree = sample(m, **kw, **_sample_kw(chains, tune, draws, seed))
             except NotImplementedError as e:
                 out.write(dict(rec, dtype=opt, refused=str(e)))

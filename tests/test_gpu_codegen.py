@@ -2,7 +2,9 @@
 generated from the PyMC model, against the generated CPU kernel. Skipped when no supported GPU,
 except the ``float64-cpu_target`` cases: the same kernels built with ``target="cpu"`` and run on
 the CPU (tests/conftest.py), which need only ``mojo``."""
-import pathlib, subprocess, sys
+import pathlib
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -17,7 +19,7 @@ CASES = [pytest.param("float32", 2e-5, "gpu", id="float32-gpu"),
 
 @pytest.fixture(scope="module")
 def gpu():
-    r = subprocess.run(["mojo", "run", str(ROOT / "gpu" / "vec_add.mojo")], capture_output=True, text=True)
+    r = subprocess.run(["mojo", "run", str(ROOT / "gpu" / "vec_add.mojo")], check=False, capture_output=True, text=True)
     if r.returncode != 0:
         pytest.skip(f"Mojo GPU unavailable: {(r.stdout + r.stderr)[-300:]}")
 
@@ -98,6 +100,7 @@ def test_stored_arrays_stay_on_the_device_unless_the_host_reads_them(target):
 def test_group_lookups_with_too_few_rows_per_group_stay_on_cpu(gpu):
     sys.path.insert(0, str(ROOT / "gpu"))
     import generated_check as gcheck
+
     from pytensor_mojo import gpucodegen as gc
     with pytest.raises(NotImplementedError, match="rows per GPU thread"):
         gc.compile_model_gpu(gcheck.groups(4000, G=1000), "tg_sparse_groups", "float32")
@@ -105,6 +108,7 @@ def test_group_lookups_with_too_few_rows_per_group_stay_on_cpu(gpu):
 
 def test_model_without_a_long_loop_is_refused(gpu):
     import phase4_sampling as p4
+
     from pytensor_mojo import gpucodegen as gc
     with pytest.raises(NotImplementedError, match="no loop can run on the GPU"):
         gc.compile_model_gpu(p4.beta_binomial(), "tg_betabin", "float32")
@@ -115,6 +119,7 @@ def test_nuts_samples_a_generated_gpu_library(gpu):
     if not BIN.exists():
         pytest.skip("build sampler: pixi run build-sampler")
     import phase4_sampling as p4
+
     from pytensor_mojo import gpucodegen as gc
     from pytensor_mojo.ndlinker import compile_model_capi
     dtype = "float32" if sys.platform == "darwin" else "float64"
@@ -135,9 +140,10 @@ def test_sample_with_device_gpu_matches_cpu(gpu):
         pytest.skip("build sampler: pixi run build-sampler")
     sys.path.insert(0, str(ROOT / "gpu"))
     import generated_check as gcheck
+
     from pytensor_mojo.sample import sample
     model = gcheck.groups(6000)
-    kw = dict(chains=2, tune=300, draws=400, random_seed=3, compute_convergence_checks=False)
+    kw = {"chains": 2, "tune": 300, "draws": 400, "random_seed": 3, "compute_convergence_checks": False}
     g = sample(model, device="gpu", **kw)
     c = sample(model, **kw)
     assert g.attrs["device"].startswith("gpu") and c.attrs["device"] == "cpu"

@@ -13,7 +13,13 @@ Usage: python bench/incomplete_accuracy.py [--n 40000] [--funcs gammainc,gammain
 """
 from __future__ import annotations
 
-import argparse, json, math, os, pathlib, sys, time
+import argparse
+import json
+import math
+import os
+import pathlib
+import sys
+import time
 from concurrent.futures import ProcessPoolExecutor
 from decimal import Decimal
 
@@ -98,7 +104,9 @@ def _err_chunk(args):
 
 
 def compiled(name):
-    import pytensor, pytensor.tensor as pt
+    import pytensor
+    import pytensor.tensor as pt
+
     from pytensor_mojo.ndlinker import MOJO_ND
     if name == "betainc":
         a, b, x = pt.dvectors("a", "b", "x")
@@ -124,11 +132,11 @@ def measure(name, n, workers=None, chunk=500):
             srel = np.concatenate([r[1] for r in res[len(parts):]])
             j = int(np.argmax(u))
             bulk = np.abs(ys) >= 1e-20     # below that the error grows like |ln result| eps
-            rows.append(dict(func=name, set=label, n=len(ys), max_ulp=float(u[j]), mean_ulp=float(u.mean()),
-                             max_ulp_bulk=float(u[bulk].max()) if bulk.any() else 0.0,
-                             frac_le_1=float(np.mean(u <= 1.0)), max_rel=float(rel.max()),
-                             scipy_max_rel=float(srel[np.isfinite(srel)].max()) if np.isfinite(srel).any() else math.inf,
-                             worst=[float(c[j]) for c in cols]))
+            rows.append({"func": name, "set": label, "n": len(ys), "max_ulp": float(u[j]), "mean_ulp": float(u.mean()),
+                             "max_ulp_bulk": float(u[bulk].max()) if bulk.any() else 0.0,
+                             "frac_le_1": float(np.mean(u <= 1.0)), "max_rel": float(rel.max()),
+                             "scipy_max_rel": float(srel[np.isfinite(srel)].max()) if np.isfinite(srel).any() else math.inf,
+                             "worst": [float(c[j]) for c in cols]})
     return rows
 
 

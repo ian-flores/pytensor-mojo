@@ -1,11 +1,15 @@
 """C-ABI Mojo models (mojo_capi/lib*.dylib or .so) vs PyMC logp/dlogp at rtol 1e-10."""
-import ctypes, pathlib, sys
+import ctypes
+import pathlib
+import sys
+
 import numpy as np
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pytensor_mojo import eight_schools_ref as es8, hlr_ref  # noqa: E402
+from pytensor_mojo import eight_schools_ref as es8  # noqa: E402
+from pytensor_mojo import hlr_ref  # noqa: E402
 from pytensor_mojo._paths import lib_name  # noqa: E402
 
 P = ctypes.c_void_p
@@ -50,7 +54,7 @@ def test_hlr_handles_group_sizes_not_multiple_of_simd_width():
     m = hlr_ref.build_model(d); lpf, dlf = m.compile_logp(), m.compile_dlogp()
     mj = hlr_ref.MojoHLR(hlr_ref.pack(d))
     x = np.random.default_rng(0).normal(size=mj.dim)
-    rc, lp, g = mj(x)
+    _rc, lp, g = mj(x)
     p = hlr_ref.point_to_dict(x, d["G"], d["K"])
     np.testing.assert_allclose(lp, lpf(p), rtol=1e-10)
     np.testing.assert_allclose(g, dlf(p), rtol=1e-10, atol=1e-9)

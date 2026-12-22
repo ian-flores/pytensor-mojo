@@ -50,6 +50,7 @@ its region through a ``BranchFence`` identity, so fusion stays within one region
 from __future__ import annotations
 
 import itertools
+from typing import ClassVar
 
 from pytensor.graph.basic import Apply, Constant
 from pytensor.graph.fg import Output
@@ -62,8 +63,16 @@ try:   # PyTensor 3
 except ImportError:  # pragma: no cover  (PyTensor 2)
     from pytensor.ifelse import IfElse
 
-__all__ = ["IfElse", "BranchFence", "regions", "emit_nodes", "missing", "fence_branches", "register",
-           "TENSOR_NOTES"]
+__all__ = [
+    "TENSOR_NOTES",
+    "BranchFence",
+    "IfElse",
+    "emit_nodes",
+    "fence_branches",
+    "missing",
+    "regions",
+    "register",
+]
 FENCE_TAG = "mojo_ifelse_fence"
 
 TENSOR_NOTES = {
@@ -82,7 +91,7 @@ class BranchFence(Op):
     """
 
     __props__ = ("region",)
-    view_map = {0: [0]}
+    view_map: ClassVar[dict] = {0: [0]}
 
     def __init__(self, region=0):
         self.region = region

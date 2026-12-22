@@ -1,5 +1,7 @@
 """pytensor_mojo.sample: PyMC model -> generated Mojo -> mojo-nuts -> ArviZ DataTree."""
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pymc as pm
 import pytest
@@ -60,6 +62,7 @@ def test_transformed_value_without_static_shape():
     sys.path.insert(0, str(ROOT / "bench" / "posteriordb"))
     import sweep
     from pymc.model.transform.optimization import freeze_dims_and_data
+
     from pytensor_mojo.ndlinker import compile_model_capi, value_shapes
     rng = np.random.default_rng(2)
     X, y = rng.normal(size=(40, 3)), rng.normal(size=40)
@@ -86,19 +89,20 @@ def test_deterministic_wrapping_a_named_variable_keeps_its_own_name():
     # freeze_dims_and_data the deterministic's output is named "rho_stds", like the variable
     # it wraps, so naming outputs by .name collected both under one key and the reshape broke.
     from pymc.model.transform.optimization import freeze_dims_and_data
+
     from pytensor_mojo.sample import raw_to_datatree
 
     with pm.Model() as m:
         pm.Normal("alpha", 0, 1)
-        chol, corr, stds = pm.LKJCholeskyCov("rho", eta=2, n=2, sd_dist=pm.Exponential.dist(1))
+        _chol, corr, stds = pm.LKJCholeskyCov("rho", eta=2, n=2, sd_dist=pm.Exponential.dist(1))
         pm.Deterministic("corrcoef_T", corr[0, 1])
         pm.Deterministic("std_T", stds)
     fm = freeze_dims_and_data(m)
     nc, nd, dim = 2, 3, 4
     rng = np.random.default_rng(0)
-    raw = dict(dim=dim, sample_seconds=0.0,
-               chains=[dict(draws=rng.normal(size=nd * dim).tolist(), n_draws=nd,
-                            diverging=[False] * nd, n_steps=[1] * nd) for _ in range(nc)])
+    raw = {"dim": dim, "sample_seconds": 0.0,
+               "chains": [{"draws": rng.normal(size=nd * dim).tolist(), "n_draws": nd,
+                            "diverging": [False] * nd, "n_steps": [1] * nd} for _ in range(nc)]}
     post = raw_to_datatree(fm, raw)["posterior"]
     assert set(post.data_vars) == {"alpha", "rho", "rho_corr", "rho_stds", "corrcoef_T", "std_T"}
     assert post["std_T"].shape == (nc, nd, 2) and post["rho_stds"].shape == (nc, nd, 2)
@@ -162,8 +166,8 @@ def test_default_settings_unchanged_and_new_options_reach_the_sampler():
     assert max(max(c["stats"]["tree_depth"]) for c in lr["chains"]) <= 3
     idata = sample(m, chains=2, tune=300, draws=200, seed=9, mass_matrix="low_rank")
     assert abs(float(idata["posterior"]["opt::mu"].mean()) - 1.0) < 0.8
-    for bad in (dict(mass_matrix="dense"), dict(maxdepth=0), dict(maxdepth=2.5),
-                dict(max_energy_error=0.0)):
+    for bad in ({"mass_matrix": "dense"}, {"maxdepth": 0}, {"maxdepth": 2.5},
+                {"max_energy_error": 0.0}):
         with pytest.raises(ValueError):
             sample(m, chains=1, tune=10, draws=10, **bad)
 

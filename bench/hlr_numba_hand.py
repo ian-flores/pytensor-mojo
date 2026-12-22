@@ -2,12 +2,15 @@
 
 Separates "Mojo vs numba" from "hand-written fused kernel vs PyTensor-generated graph".
 """
-import pathlib, sys, timeit
+import pathlib
+import sys
+import timeit
+
 import numba as nb
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from pytensor_mojo import hlr_ref  # noqa: E402
+from pytensor_mojo import hlr_ref
 
 HL2P = 0.91893853320467274178
 LS2P = -0.22579135264472743236

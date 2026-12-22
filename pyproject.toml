@@ -62,3 +62,8 @@ exclude = [
     "pytensor_mojo/**/*.so",
     "pytensor_mojo/**/*.dylib",
 ]
+
+[tool.ruff.lint]
+# The command-line benchmarks add the repository to sys.path before local imports.
+# Keep those exceptions explicit across Ruff versions.
+extend-select = ["E402", "E731"]

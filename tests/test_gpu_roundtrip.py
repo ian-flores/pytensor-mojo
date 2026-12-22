@@ -3,7 +3,9 @@ and the many-chain path's mass-matrix upload. Skipped when no supported GPU, exc
 ``float64-cpu_target`` cases of the two result checks: the same kernels and copy options built with
 ``target="cpu"`` and run on the CPU (tests/conftest.py). They check the generated code (device
 reduction, profiled and plain-memory variants), not copies, timing or the device itself."""
-import pathlib, subprocess, sys
+import pathlib
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -14,7 +16,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "bench"), str(ROOT / "gpu")]
 
 @pytest.fixture(scope="module")
 def gpu():
-    r = subprocess.run(["mojo", "run", str(ROOT / "gpu" / "vec_add.mojo")], capture_output=True, text=True)
+    r = subprocess.run(["mojo", "run", str(ROOT / "gpu" / "vec_add.mojo")], check=False, capture_output=True, text=True)
     if r.returncode != 0:
         pytest.skip(f"Mojo GPU unavailable: {(r.stdout + r.stderr)[-300:]}")
 
@@ -35,11 +37,11 @@ def _target_dtype(target):
 
 
 OPTIONS = {
-    "plain": dict(device_reduce=False, host_buffers=False),
-    "device_reduce": dict(device_reduce=True, host_buffers=False),
-    "host_buffers": dict(device_reduce=False),
-    "both": dict(device_reduce=True),
-    "profile": dict(profile=True, device_reduce=True),
+    "plain": {"device_reduce": False, "host_buffers": False},
+    "device_reduce": {"device_reduce": True, "host_buffers": False},
+    "host_buffers": {"device_reduce": False},
+    "both": {"device_reduce": True},
+    "profile": {"profile": True, "device_reduce": True},
 }
 
 
@@ -51,6 +53,7 @@ OPTIONS = {
 @pytest.mark.parametrize("which", ["poisson", "row_effects", "groups", "gamma_glm_groups", "centered_groups"])
 def test_copy_options_match_cpu_kernel(target, which, opt):
     import generated_check as gcheck
+
     from pytensor_mojo import gpucodegen as gc
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
     model = gcheck.MODELS[which](6000)
@@ -88,6 +91,7 @@ def test_device_reduction_reports_an_invalid_point(target):
     """A point the model rejects (a NaN parameter fails the row checks, reduced with all()) is
     still reported when the partial results are added on the device."""
     import generated_check as gcheck
+
     from pytensor_mojo import gpucodegen as gc
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
     model = gcheck.MODELS["poisson"](6000)
@@ -109,6 +113,7 @@ def test_device_reduction_reports_an_invalid_point(target):
 
 def test_profile_times_every_stage(gpu):
     import generated_check as gcheck
+
     from pytensor_mojo import gpucodegen as gc
     model = gcheck.MODELS["row_effects"](6000)
     name = f"trt_prof_{_dtype()}"
@@ -159,6 +164,7 @@ def test_device_reduction_folds_more_partial_sums_than_one_block(target, dtype, 
     ... (the fold stride), which the loops of the other tests, with fewer threads than BLOCK,
     never reach."""
     import generated_check as gcheck
+
     from pytensor_mojo import gpucodegen as gc
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
     model = gcheck.MODELS["poisson"](200_000)
@@ -182,9 +188,10 @@ def test_device_reduction_folds_more_partial_sums_than_one_block(target, dtype, 
 
 def test_device_reduction_by_default_only_for_many_partial_sums(gpu):
     import generated_check as gcheck
+
     from pytensor_mojo import gpucodegen as gc
     for n, want in ((6000, False), (200_000, True)):
-        so, data, dim, info = gc.compile_model_gpu(gcheck.MODELS["poisson"](n), f"trt_auto_{n}", _dtype())
+        _so, _data, _dim, info = gc.compile_model_gpu(gcheck.MODELS["poisson"](n), f"trt_auto_{n}", _dtype())
         k = info["gpu_kernels"][0]
         assert (k["n_threads"] * k["n_partials"] >= gc.DEVICE_REDUCE_MIN) == want
         assert bool(k["device_reduce"]) == want
@@ -195,6 +202,7 @@ def test_unchanged_mass_matrix_is_not_resent(gpu):
     """Skipping the upload of an unchanged inverse mass matrix gives the same chains, and a
     changed one is still sent."""
     import chains_check
+
     from pytensor_mojo import gpu_chains as gch
     from pytensor_mojo.sample import initial_point
     model = chains_check.models()["eight_schools"]()
@@ -231,6 +239,7 @@ def test_device_reduction_keeps_the_absolute_logp_error_at_a_million_rows(gpu):
     one float32 ulp is 0.125: the device must not add the partial sums into one float32 total.
     The error with the device reduction stays that of the host reduction."""
     import generated_check as gcheck
+
     from pytensor_mojo import gpucodegen as gc
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
     n = 1_000_000

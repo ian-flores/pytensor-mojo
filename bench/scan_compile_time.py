@@ -32,6 +32,7 @@ def once(name):
     import models as M
     import pytensor
     from pytensor.compile.mode import Mode
+
     from pytensor_mojo import ndcodegen
     from pytensor_mojo.ndlinker import QUERY, _Capture, flat_logp_grad
     t0 = time.perf_counter()
@@ -48,7 +49,7 @@ def once(name):
         finally:
             ndcodegen.CACHE = was
     t3 = time.perf_counter()
-    return dict(graph=t1 - t0, rewrites=t2 - t1, mojo=t3 - t2, total=t3 - t0), info["source"].count("\n")
+    return {"graph": t1 - t0, "rewrites": t2 - t1, "mojo": t3 - t2, "total": t3 - t0}, info["source"].count("\n")
 
 
 def main():
@@ -65,8 +66,8 @@ def main():
             r, lines = once(name)
             runs.append(r)
             loads.append(round(os.getloadavg()[0], 1))
-        res[name] = {k: dict(median_s=round(statistics.median(x[k] for x in runs), 2),
-                             runs_s=[round(x[k], 2) for x in runs]) for k in runs[0]}
+        res[name] = {k: {"median_s": round(statistics.median(x[k] for x in runs), 2),
+                             "runs_s": [round(x[k], 2) for x in runs]} for k in runs[0]}
         res[name].update(source_lines=lines, load_avg_1m=loads)
         print(name, json.dumps({k: v["median_s"] if isinstance(v, dict) else v for k, v in res[name].items()}),
               flush=True)

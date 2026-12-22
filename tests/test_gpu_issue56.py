@@ -10,13 +10,13 @@ import generated_check as gcheck  # noqa: E402
 
 
 def _rows(pairs):
-    return [dict(n=n, gpu_us_min=g, cpu1_us_min=c) for n, g, c in pairs]
+    return [{"n": n, "gpu_us_min": g, "cpu1_us_min": c} for n, g, c in pairs]
 
 
 def test_crossover_interpolates_in_log_rows():
     # CPU/GPU = 0.5 at 10k and 2 at 1M: log ratio crosses zero halfway in log(rows), at 100k
     c = gcheck.crossover(_rows([(10_000, 2.0, 1.0), (1_000_000, 1.0, 2.0)]))
-    assert c == dict(n=100_000, between=[10_000, 1_000_000])
+    assert c == {"n": 100_000, "between": [10_000, 1_000_000]}
 
 
 def test_crossover_uses_last_losing_point():
@@ -26,14 +26,14 @@ def test_crossover_uses_last_losing_point():
 
 
 def test_crossover_outside_the_measured_range():
-    assert gcheck.crossover(_rows([(10_000, 1, 2), (20_000, 1, 3)])) == dict(below=10_000)
-    assert gcheck.crossover(_rows([(10_000, 2, 1), (20_000, 2, 1)])) == dict(above=20_000)
+    assert gcheck.crossover(_rows([(10_000, 1, 2), (20_000, 1, 3)])) == {"below": 10_000}
+    assert gcheck.crossover(_rows([(10_000, 2, 1), (20_000, 2, 1)])) == {"above": 20_000}
     assert gcheck.crossover([]) is None
 
 
 def test_records_resume(tmp_path):
     p = tmp_path / "r.jsonl"
-    p.write_text(json.dumps(dict(key="sweep|hlr|10000|float32")) + "\n")
+    p.write_text(json.dumps({"key": "sweep|hlr|10000|float32"}) + "\n")
     r = gcheck.Records(p)
     assert r.has("sweep|hlr|10000|float32") and not r.has("sweep|hlr|20000|float32")
 

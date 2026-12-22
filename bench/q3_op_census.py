@@ -4,7 +4,10 @@ Compiles each model's logp+grad with backend-neutral fast_run rewrites and count
 (a) tensor-level Op classes in the optimized FunctionGraph and
 (b) scalar Ops inside Elemwise / Composite nodes (what a codegen must emit).
 """
-import collections, pathlib, sys
+import collections
+import pathlib
+import sys
+
 import numpy as np
 import pymc as pm
 import pytensor
@@ -13,7 +16,7 @@ from pytensor.scalar.basic import Composite
 from pytensor.tensor.elemwise import Elemwise
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from pytensor_mojo.eight_schools_ref import build_model as eight_schools  # noqa: E402
+from pytensor_mojo.eight_schools_ref import build_model as eight_schools
 
 rng = np.random.default_rng(0)
 
@@ -21,6 +24,7 @@ rng = np.random.default_rng(0)
 # minus the numba-specific scalarization passes (what a new linker would see).
 from pytensor.compile.mode import Mode  # noqa: E402
 from pytensor.graph.rewriting.db import RewriteDatabaseQuery  # noqa: E402
+
 MODE = Mode(linker="py", optimizer=RewriteDatabaseQuery(
     include=["fast_run"], exclude=["cxx_only", "BlasOpt", "inplace", "numba"]))
 
@@ -67,8 +71,8 @@ def mvn_lkj():
     return m
 
 
-MODELS = dict(eight_schools=eight_schools, linreg=linreg, logistic=logistic,
-              hier_poisson=hier_poisson, robust_studentt=robust_gamma_studentt, mvn_lkj=mvn_lkj)
+MODELS = {"eight_schools": eight_schools, "linreg": linreg, "logistic": logistic,
+              "hier_poisson": hier_poisson, "robust_studentt": robust_gamma_studentt, "mvn_lkj": mvn_lkj}
 
 
 def scalar_ops(op, acc):

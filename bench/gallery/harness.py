@@ -21,6 +21,7 @@ without per-element summaries, is written to ``bench/gallery_pilot.jsonl``.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import pathlib
@@ -65,7 +66,7 @@ def fetch(dest: pathlib.Path = EXAMPLES, sha: str = NB.PINNED_SHA, repo: str = N
         subprocess.run(["git", "clone", "--depth", "1", "--filter=blob:none", "--no-checkout", repo, str(dest)],
                        check=True)
     git = ["git", "-C", str(dest)]
-    have = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    have = subprocess.run(git + ["rev-parse", "HEAD"], check=False, capture_output=True, text=True).stdout.strip()
     if have != sha:
         subprocess.run(git + ["fetch", "--depth", "1", "origin", sha], check=True)
     subprocess.run(git + ["sparse-checkout", "set", "--no-cone", *sparse], check=True)
@@ -145,7 +146,7 @@ def prepare(nb, config: dict):
         if c.cell_type == "code":
             c.outputs, c.execution_count = [], None
     nb2.cells.insert(0, nbformat.v4.new_code_cell(setup_source(cfg)))
-    nb2.metadata["kernelspec"] = dict(name="python3", display_name="Python 3", language="python")
+    nb2.metadata["kernelspec"] = {"name": "python3", "display_name": "Python 3", "language": "python"}
     return nb2, cfg
 
 
@@ -159,14 +160,14 @@ def run_nbclient(nb, cwd: pathlib.Path, budget: float):
         client.execute()
         return nb, None
     except CellTimeoutError as e:
-        return nb, dict(status="timeout", error=str(e)[:500])
+        return nb, {"status": "timeout", "error": str(e)[:500]}
     except CellExecutionError as e:
         # the cell whose error output matches the raised exception (display-formatter errors
         # also leave error outputs but do not stop the run); -1 for the setup cell
         hits = [i - 1 for i, c in enumerate(nb.cells) if c.cell_type == "code"
                 for o in c.get("outputs", []) if o.get("output_type") == "error" and o.get("ename") == e.ename]
         cell = hits[-1] if hits else None
-        return nb, dict(status="error", error_class=e.ename, error=f"{e.ename}: {e.evalue}"[:500], cell=cell)
+        return nb, {"status": "error", "error_class": e.ename, "error": f"{e.ename}: {e.evalue}"[:500], "cell": cell}
 
 
 def strip_magics(src: str) -> str | None:
@@ -205,9 +206,9 @@ def run_inprocess(nb, config: dict, cwd: pathlib.Path | None = None):
             intercept.set_cell(i)
             try:
                 exec(compile(src, f"<cell {i}>", "exec"), ns)  # noqa: S102 (the harness's purpose)
-            except Exception as e:
-                err = dict(status="error", error_class=type(e).__name__, error=f"{type(e).__name__}: {e}"[:500],
-                           cell=i)
+            except Exception as e:  # noqa: BLE001 - record individual failures and continue the survey
+                err = {"status": "error", "error_class": type(e).__name__, "error": f"{type(e).__name__}: {e}"[:500],
+                           "cell": i}
                 break
         records = list(intercept.STATE.get("records", []))
     finally:
@@ -226,19 +227,19 @@ def run_one(nbid: str, out: pathlib.Path, budget: float, backends: list[str], re
     # notebook record goes to ``out``
     rec_out = WORK / "plain" / f"{nbd.id}.jsonl" if plain else out
     rec_out.parent.mkdir(parents=True, exist_ok=True)
-    config = dict(notebook=nbd.id, out=str(rec_out), backends=backends, rep=rep,
-                  data_cache=str(WORK / "data"), examples_root=str(EXAMPLES), pinned_sha=NB.PINNED_SHA,
-                  offline=offline, plain=plain, mojo_chains=mojo_chains,
-                  timing_reps=timing_reps, as_written_only=as_written_only)
-    nb, cfg = prepare(read_notebook(path), config)
+    config = {"notebook": nbd.id, "out": str(rec_out), "backends": backends, "rep": rep,
+                  "data_cache": str(WORK / "data"), "examples_root": str(EXAMPLES), "pinned_sha": NB.PINNED_SHA,
+                  "offline": offline, "plain": plain, "mojo_chains": mojo_chains,
+                  "timing_reps": timing_reps, "as_written_only": as_written_only}
+    nb, _cfg = prepare(read_notebook(path), config)
     t = time.perf_counter()
     nb_out, err = run_nbclient(nb, path.parent, budget)
     wall = time.perf_counter() - t
     (WORK / "runs").mkdir(parents=True, exist_ok=True)
     nbformat.write(nb_out, str(WORK / "runs" / f"{nbd.id}.rep{rep}{'.plain' if plain else ''}.ipynb"))
-    rec = dict(type="notebook", mode="plain" if plain else "intercepted", notebook=nbd.id, path=nbd.path,
-               section=nbd.section, rep=rep,
-               status="ok" if err is None else err["status"], wall_s=wall, budget_s=budget)
+    rec = {"type": "notebook", "mode": "plain" if plain else "intercepted", "notebook": nbd.id, "path": nbd.path,
+               "section": nbd.section, "rep": rep,
+               "status": "ok" if err is None else err["status"], "wall_s": wall, "budget_s": budget}
     if err:
         rec.update({k: v for k, v in err.items() if k != "status"})
     with open(out, "a") as f:
@@ -271,29 +272,32 @@ def run_child(nbd: NB.Notebook, out: pathlib.Path, budget: float, backends, rep,
             p.wait(timeout=budget + 120)
         except subprocess.TimeoutExpired:
             _kill_tree(p)
-            rec = dict(type="notebook", mode=mode, notebook=nbd.id, path=nbd.path, section=nbd.section, rep=rep,
-                       status="timeout", wall_s=time.perf_counter() - t, budget_s=budget,
-                       error=f"wall-clock budget {budget:.0f} s exceeded")
+            rec = {"type": "notebook", "mode": mode, "notebook": nbd.id, "path": nbd.path, "section": nbd.section, "rep": rep,
+                       "status": "timeout", "wall_s": time.perf_counter() - t, "budget_s": budget,
+                       "error": f"wall-clock budget {budget:.0f} s exceeded"}
             with open(out, "a") as f:
                 f.write(json.dumps(rec) + "\n")
             return rec
     if p.returncode != 0:
-        rec = dict(type="notebook", mode=mode, notebook=nbd.id, path=nbd.path, section=nbd.section, rep=rep,
-                   status="harness-error", wall_s=time.perf_counter() - t, budget_s=budget,
-                   error=f"child exited {p.returncode}; see the log under .cache/gallery/logs")
+        rec = {"type": "notebook", "mode": mode, "notebook": nbd.id, "path": nbd.path, "section": nbd.section, "rep": rep,
+                   "status": "harness-error", "wall_s": time.perf_counter() - t, "budget_s": budget,
+                   "error": f"child exited {p.returncode}; see the log under .cache/gallery/logs"}
         with open(out, "a") as f:
             f.write(json.dumps(rec) + "\n")
         return rec
-    return dict(status="done")
+    return {"status": "done"}
 
 
 def _kill_tree(p):
     try:
         import psutil
-        for c in psutil.Process(p.pid).children(recursive=True):
-            c.kill()
-    except Exception:
-        pass
+    except ImportError:
+        pass  # The process group below still covers the notebook worker.
+    else:
+        with contextlib.suppress(psutil.NoSuchProcess):
+            for c in psutil.Process(p.pid).children(recursive=True):
+                with contextlib.suppress(psutil.NoSuchProcess, psutil.AccessDenied):
+                    c.kill()
     try:
         os.killpg(p.pid, signal.SIGKILL)
     except ProcessLookupError:
@@ -319,7 +323,7 @@ def published_checks(nbid: str, records: list[dict], nb_json) -> list[dict]:
         prior = [c for c in calls if c[0] <= t["cell"]]
         if not prior:
             continue
-        cell, call = prior[-1]
+        _cell, call = prior[-1]
         for r in records:
             if (r.get("type") == "call" and r.get("notebook") == nbid and r["call"] == call
                     and r.get("backend") in ("pymc", "mojo", "notebook") and r.get("summary")):
@@ -533,8 +537,7 @@ def main():
             nb_json = json.loads(path_of(nbd).read_text())
             pubs = published_checks(nbd.id, recs, nb_json)
             with open(out, "a") as f:
-                for p in pubs:
-                    f.write(json.dumps(p) + "\n")
+                f.writelines(json.dumps(p) + "\n" for p in pubs)
             print(f"{nbd.id}: {st.get('status')} {st.get('failure_class') or ''} {st.get('error', '')[:120]} "
                   f"({time.perf_counter() - t:.0f}s)",
                   flush=True)

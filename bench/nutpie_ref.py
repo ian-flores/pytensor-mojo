@@ -1,8 +1,12 @@
 """Reference only: nutpie (Rust NUTS + numba-compiled logp, no Python in the loop) on eight schools."""
-import pathlib, sys, time
+import pathlib
+import sys
+import time
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-import nutpie  # noqa: E402
-from pytensor_mojo.eight_schools_ref import build_model  # noqa: E402
+import nutpie
+
+from pytensor_mojo.eight_schools_ref import build_model
 
 t0 = time.perf_counter()
 cm = nutpie.compile_pymc_model(build_model())

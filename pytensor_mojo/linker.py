@@ -13,9 +13,9 @@ each call crosses the Python->Mojo boundary with exactly one argument.
 """
 from __future__ import annotations
 
-import os
 import importlib.util
 import math
+import os
 import subprocess
 import sys
 
@@ -28,7 +28,14 @@ from pytensor.scalar import basic as ps
 from pytensor.tensor.elemwise import CAReduce, DimShuffle, Elemwise
 from pytensor.tensor.math import Sum
 
-from ._paths import atomic_write_text, build_hint, default_cache_dir, find_mojo, mojo_env, source_digest
+from ._paths import (
+    atomic_write_text,
+    build_hint,
+    default_cache_dir,
+    find_mojo,
+    mojo_env,
+    source_digest,
+)
 
 CACHE_DIR = default_cache_dir()
 
@@ -279,7 +286,7 @@ def build_module(src: str, mod: str):
         mojo = find_mojo()
         tmp = so.with_name(f"{so.name}.{os.getpid()}.tmp")
         r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(tmp)],
-                           capture_output=True, text=True, env=mojo_env(mojo))
+                           check=False, capture_output=True, text=True, env=mojo_env(mojo))
         if r.returncode == 0 and tmp.exists():
             os.replace(tmp, so)
         if r.returncode != 0 or not so.exists():

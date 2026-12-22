@@ -13,7 +13,9 @@ Accuracy thresholds (max over each grid; measured values are in docs/FINDINGS.md
   * negative x (psi by reflection, gammaln by libm): <= 2e-13 relative, at least 1e-3 from
     the poles; the problem's condition number there is ~ 1 / distance-to-pole.
 """
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pytensor
 import pytensor.tensor as pt
@@ -22,6 +24,7 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
 import phase4_accuracy  # noqa: E402
+
 from pytensor_mojo.ndlinker import MOJO_ND  # noqa: E402
 
 

@@ -73,24 +73,24 @@ def load_runs(base=None):
         rows = r["runs"]["4"]
         gen = [x for x in rows if x["impl"] == "generated-mojo+nuts-rs"]
         nut = [x for x in rows if x["impl"].startswith("nutpie")]
-        models.append(dict(key=r["model"], dim=DIMS[r["model"]],
-                           mojo_s=[x["seconds"] for x in gen], nut_s=[x["seconds_raw_trace"] for x in nut],
-                           mojo_ess=[x["min_ess_bulk"] for x in gen], nut_ess=[x["min_ess_bulk"] for x in nut],
-                           mojo_grad=[x["grad_evals"] for x in gen], nut_grad=[x["grad_evals"] for x in nut],
-                           mojo_rhat=[x["max_rhat"] for x in gen], mojo_div=[x["divergences"] for x in gen],
-                           nut_div=[x["divergences"] for x in nut],
-                           gen_kernel_us=r["gen_kernel_us"], numba_kernel_us=r["numba_kernel_us"]))
+        models.append({"key": r["model"], "dim": DIMS[r["model"]],
+                           "mojo_s": [x["seconds"] for x in gen], "nut_s": [x["seconds_raw_trace"] for x in nut],
+                           "mojo_ess": [x["min_ess_bulk"] for x in gen], "nut_ess": [x["min_ess_bulk"] for x in nut],
+                           "mojo_grad": [x["grad_evals"] for x in gen], "nut_grad": [x["grad_evals"] for x in nut],
+                           "mojo_rhat": [x["max_rhat"] for x in gen], "mojo_div": [x["divergences"] for x in gen],
+                           "nut_div": [x["divergences"] for x in nut],
+                           "gen_kernel_us": r["gen_kernel_us"], "numba_kernel_us": r["numba_kernel_us"]})
     p4 = json.loads((base / "phase4_results.json").read_text())
     for r in p4:
         gen = [x for x in r["rows"] if x["impl"] == "generated-mojo+nuts-rs"]
         nut = [x for x in r["rows"] if x["impl"] == "nutpie-numba"]
-        models.append(dict(key=r["model"], dim=r["dim"],
-                           mojo_s=[x["seconds"] for x in gen], nut_s=[x["seconds"] for x in nut],
-                           mojo_ess=[x["min_ess"] for x in gen], nut_ess=[x["min_ess"] for x in nut],
-                           mojo_grad=[x["grad_evals"] for x in gen], nut_grad=[x["grad_evals"] for x in nut],
-                           mojo_rhat=[x["max_rhat"] for x in gen], mojo_div=[x["divergences"] for x in gen],
-                           nut_div=[x["divergences"] for x in nut],
-                           gen_kernel_us=r["gen_kernel_us"], numba_kernel_us=r["numba_kernel_us"]))
+        models.append({"key": r["model"], "dim": r["dim"],
+                           "mojo_s": [x["seconds"] for x in gen], "nut_s": [x["seconds"] for x in nut],
+                           "mojo_ess": [x["min_ess"] for x in gen], "nut_ess": [x["min_ess"] for x in nut],
+                           "mojo_grad": [x["grad_evals"] for x in gen], "nut_grad": [x["grad_evals"] for x in nut],
+                           "mojo_rhat": [x["max_rhat"] for x in gen], "mojo_div": [x["divergences"] for x in gen],
+                           "nut_div": [x["divergences"] for x in nut],
+                           "gen_kernel_us": r["gen_kernel_us"], "numba_kernel_us": r["numba_kernel_us"]})
     for m in models:
         m["speedups"] = [n / g for g, n in zip(m["mojo_s"], m["nut_s"])]
     order = ["hlr", "poisson_glm_N10000", "robust_studentt_N5000", "beta_binomial_G200", "es8"]
@@ -279,21 +279,21 @@ def _impl_of(fn, arity):
     for k, nm in (("sexpm1", "expm1"), ("slog1p", "log1p"), ("sexp", "exp"), ("slog", "log")):
         if k in e:
             return f"vectorized fdlibm-style {nm} (`mojo_math`, <= 1 ulp)" + (" (inside formula)" if not e.startswith(k) else "")
-    for k, nm in (("spsi", "psi: Horner kernel on [1, 2), compensated recurrence, asymptotic series; "
-                             "vectorized reflection for x <= 0"),
+    for k, nm in (("spsi", ("psi: Horner kernel on [1, 2), compensated recurrence, asymptotic series; "
+                             "vectorized reflection for x <= 0")),
                   ("serfcx", "erfcx: exp(x^2) erfc(x) below 0.25, fitted polynomial to 1.25, fdlibm erfc rationals with the x^2 terms cancelled, asymptotic series"),
                   ("serfc", "fdlibm erfc, pieces selected per lane, double-double where erfc is small"),
                   ("serf", "fdlibm erf, pieces selected per lane")):
         if k + "[" in e:
             return f"vectorized {nm} (`mojo_math`)"
-    for k, nm in (("sjv[", "Jv for constant integer orders -50..50 (checked at compile time): the vectorized J0 / J1 "
-                           "kernels for orders 0, +-1, otherwise per lane: series, recurrences and a continued fraction"),
-                  ("skve[", "vectorized Kve for constant integer or half-integer orders -50..50 (checked at compile time): "
-                            "upward recurrence from K0e, K1e or the closed forms of orders 1/2, 3/2"),
-                  ("sj0[", "vectorized J0: Taylor series below abs(x) = 1, five zeros factored out to 8, Hankel P, Q above "
-                           "(libm sin, cos per lane)"),
-                  ("sj1[", "vectorized J1: Taylor series below abs(x) = 1, five zeros factored out to 8, Hankel P, Q above "
-                           "(libm sin, cos per lane)")):
+    for k, nm in (("sjv[", ("Jv for constant integer orders -50..50 (checked at compile time): the vectorized J0 / J1 "
+                           "kernels for orders 0, +-1, otherwise per lane: series, recurrences and a continued fraction")),
+                  ("skve[", ("vectorized Kve for constant integer or half-integer orders -50..50 (checked at compile time): "
+                            "upward recurrence from K0e, K1e or the closed forms of orders 1/2, 3/2")),
+                  ("sj0[", ("vectorized J0: Taylor series below abs(x) = 1, five zeros factored out to 8, Hankel P, Q above "
+                           "(libm sin, cos per lane)")),
+                  ("sj1[", ("vectorized J1: Taylor series below abs(x) = 1, five zeros factored out to 8, Hankel P, Q above "
+                           "(libm sin, cos per lane)"))):
         if k in e:
             return f"{nm} (`mojo_bessel`)"
     for k, nm in (("sive[", "Ive for constant integer orders -2..2 (order checked at compile time), via the I0e / I1e / I2e kernels"),
@@ -306,18 +306,18 @@ def _impl_of(fn, arity):
                   ("serfinv", "erfinv: series or asymptotic guess and Halley steps on erf / erfc")):
         if k in e:
             return f"vectorized {nm} (`mojo_math`)"
-    for k, nm in (("vgammaincc", "Q(a, x): Cephes igamc branches (continued fraction, small-x series), "
-                                 "Stirling-remainder prefactor; NaN if not converged"),
-                  ("vgammainc", "P(a, x): Cephes igam branches (power series, 1 - continued fraction), "
-                                "Stirling-remainder prefactor; NaN if not converged"),
-                  ("vbetainc", "I_x(a, b): power series, DiDonato-Morris BFRAC for a, b > 1, Cephes continued "
-                               "fractions otherwise; exact x or 1 - x throughout")):
+    for k, nm in (("vgammaincc", ("Q(a, x): Cephes igamc branches (continued fraction, small-x series), "
+                                 "Stirling-remainder prefactor; NaN if not converged")),
+                  ("vgammainc", ("P(a, x): Cephes igam branches (power series, 1 - continued fraction), "
+                                "Stirling-remainder prefactor; NaN if not converged")),
+                  ("vbetainc", ("I_x(a, b): power series, DiDonato-Morris BFRAC for a, b > 1, Cephes continued "
+                               "fractions otherwise; exact x or 1 - x throughout"))):
         if k + "[" in e:
-            return f"own per-lane implementation, {nm} (`mojo_incomplete`)"
-    for k, nm in (("vowens_t", "Patefield-Tandy (SciPy / Boost owens_t): series T1-T4, Gauss rule T5 or T6 "
-                               "by a table on (h, a)"),
-                  ("vhyp2f1", "Cephes hyp2f1 with compensated direct and Pfaff series, recurrences "
-                              "and Euler and AMS 15.3.6 / 15.3.7 transformations")):
+            return f"uniform expansion for shapes ≥ 1e7, otherwise {nm} (`mojo_incomplete`)"
+    for k, nm in (("vowens_t", ("Patefield-Tandy (SciPy / Boost owens_t): series T1-T4, Gauss rule T5 or T6 "
+                               "by a table on (h, a)")),
+                  ("vhyp2f1", ("Cephes hyp2f1 with compensated direct and Pfaff series, recurrences "
+                              "and Euler and AMS 15.3.6 / 15.3.7 transformations"))):
         if k + "[" in e:
             return f"own per-lane implementation, {nm} (`mojo_owens_hyp`)"
     if "vpolygamma" in e:
@@ -351,8 +351,8 @@ def supported_ops():
     sys.path.insert(0, str(ROOT))
     from pytensor_mojo import ndcodegen as nd
     from pytensor_mojo import ndcodegen_ext as ext
-    from pytensor_mojo import ndcodegen_scan as scan
     from pytensor_mojo import ndcodegen_ifelse as ifelse
+    from pytensor_mojo import ndcodegen_scan as scan
     tbl = {**nd._sop_table("1"), **ext.scalar_table("1")}
     rows = []
     for cls, fn in tbl.items():
@@ -360,8 +360,8 @@ def supported_ops():
         if fn.__code__.co_flags & 0x04:  # *args
             ar = 2
         rows.append((cls.__name__, SCALAR_NOTES.get(cls.__name__) or _impl_of(fn, ar)))
-    rows += [("ScalarLoop", "per-lane while loop over the inner scalar graph (finished lanes keep their "
-                            "state); the gradients of GammaInc, GammaIncC, BetaInc and Hyp2F1 (Grad2F1Loop)")]
+    rows += [("ScalarLoop", ("per-lane while loop over the inner scalar graph (finished lanes keep their "
+                            "state); gradients of GammaInc, GammaIncC, BetaInc and Hyp2F1 (differentiated Pfaff series for eligible negative z)"))]
     rows.sort()
     tensor = sorted({c.__name__ for c in nd._TENSOR_OK} | {"Sum", "All"})
     missing = [t for t in tensor if t not in TENSOR_NOTES]
@@ -390,6 +390,7 @@ def posteriordb_tables():
 def distributions():
     sys.path[:0] = [str(ROOT), str(BENCH)]
     import phase4_census as pc
+
     from pytensor_mojo.ndcodegen import missing_ops
     out = ["| Distribution | Role | Default transform | Status |", "|---|---|---|---|"]
     for role, builders in (("likelihood (observed)", pc.obs_models()), ("prior", pc.prior_models())):
@@ -414,7 +415,7 @@ def fig_speedup(models):
     h = top + len(models) * (bh + gap) + 30
     sx = lambda v: left + (w - left - 30) * v / xmax  # noqa: E731
     b = []
-    for t in range(0, 8):
+    for t in range(8):
         x = sx(t)
         b.append(f'<line x1="{x:.1f}" y1="{top - 8}" x2="{x:.1f}" y2="{h - 40}" stroke="{RULE}" stroke-width="1"/>')
         b.append(f'<text x="{x:.1f}" y="{h - 24}" font-size="12" fill="{INK}" text-anchor="middle">{t}x</text>')
@@ -506,7 +507,7 @@ def gallery_speed():
             by.setdefault((r["notebook"], r["call"]), {})[r["backend"]] = r["sample_s"]
     full = [v for v in by.values() if {"pymc", "nutpie", "mojo"} <= set(v)]
     n = len(full)
-    out = [f"| Compared with | Median speedup | Faster on | About the same on | Slower on |", "|---|---:|---:|---:|---:|"]
+    out = ["| Compared with | Median speedup | Faster on | About the same on | Slower on |", "|---|---:|---:|---:|---:|"]
     for other, label in (("pymc", "PyMC's own sampler"), ("nutpie", "nutpie")):
         r = np.array([v[other] / v["mojo"] for v in full])
         out.append(f"| {label} | **{np.median(r):.1f}x** | {int((r >= 1.25).sum())} of {n} | "
@@ -690,15 +691,16 @@ def gpu5_match_tables():
                      f"| {'' if g.get('divergences') is None else g['divergences']} / {c['divergences']} "
                      f"| {_sec(g_s)} / {_sec(c['sampling_s'])} "
                      f"| {'yes' if r['passed'] else '**no**'} |")
-    note = lambda k: ("\nSize: rows, or groups for the Beta-Binomial. z is the difference of the two posterior means "
-            "divided by their combined Monte Carlo standard error, per coordinate; the limit is the Bonferroni "
-            "bound for 1 false alarm in 10,000 checks over all coordinates. The mean difference is in CPU "
-            "posterior standard deviations. \"Agree\": every |z| under the limit and every sd within 20%. "
-            "Many-chain divergences (`n_divergent`): transitions that left the support or had an energy "
-            "error that was not finite or above 1,000. Seconds: sampling time with warmup, without "
-            "compilation; for many chains the two runs have different numbers of draws."
-            + (" \"Timing run\": the GPU and CPU runs of the sampling-time comparison against nutpie, "
-               "checked from their posterior summaries." if k in timing else "") + "\n")
+    def note(k):
+        return ("\nSize: rows, or groups for the Beta-Binomial. z is the difference of the two posterior means "
+                "divided by their combined Monte Carlo standard error, per coordinate; the limit is the Bonferroni "
+                "bound for 1 false alarm in 10,000 checks over all coordinates. The mean difference is in CPU "
+                "posterior standard deviations. \"Agree\": every |z| under the limit and every sd within 20%. "
+                "Many-chain divergences (`n_divergent`): transitions that left the support or had an energy "
+                "error that was not finite or above 1,000. Seconds: sampling time with warmup, without "
+                "compilation; for many chains the two runs have different numbers of draws."
+                + (" \"Timing run\": the GPU and CPU runs of the sampling-time comparison against nutpie, "
+                   "checked from their posterior summaries." if k in timing else "") + "\n")
     return {k: ("\n".join(v) + "\n" + note(k) if len(v) > 2 else "") for k, v in tables.items()}
 
 
@@ -717,7 +719,7 @@ def gpu5_crossover_tables():
     machine and precision; gpu_sweep.md: the times it comes from."""
     sys.path[:0] = [p for p in (str(ROOT / "gpu"),) if p not in sys.path]
     from generated_check import crossover
-    cols, sweep = [], []
+    cols = []
     for label, recs in _gpu5_records("sweep"):
         for dt in ("float32", "float64"):
             by = {}

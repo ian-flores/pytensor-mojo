@@ -1,14 +1,23 @@
 """Phase 4: three representative models compiled by ndcodegen, checked vs PyMC and nutpie."""
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
-from nuts_bench.runners import BIN, assert_posteriors_agree, compile_nutpie, run_mojo, summarize  # noqa: E402
 from phase4_sampling import MODELS, nutpie_unconstrained, run_nutpie_u  # noqa: E402
-from pytensor_mojo.ndlinker import CapiModel, compile_model_capi  # noqa: E402
 from pymc.blocking import DictToArrayBijection, RaveledVars  # noqa: E402
+
+from nuts_bench.runners import (  # noqa: E402
+    BIN,
+    assert_posteriors_agree,
+    compile_nutpie,
+    run_mojo,
+    summarize,
+)
+from pytensor_mojo.ndlinker import CapiModel, compile_model_capi  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not BIN.exists(), reason="build sampler: cargo build --release")
 
@@ -23,7 +32,7 @@ def compiled(request):
 
 
 def test_logp_grad_match_pymc(compiled):
-    name, model, sym, so, data, dim = compiled
+    _name, model, sym, so, data, dim = compiled
     cm = CapiModel(so, sym, data)
     lpf, dlf = model.compile_logp(), model.compile_dlogp()
     ip = model.initial_point()
@@ -40,7 +49,7 @@ def test_logp_grad_match_pymc(compiled):
 
 
 def test_posterior_matches_nutpie(compiled):
-    name, model, sym, so, data, dim = compiled
+    name, model, sym, so, data, _dim = compiled
     cmn, _ = compile_nutpie(model)
 
     def run(seed):

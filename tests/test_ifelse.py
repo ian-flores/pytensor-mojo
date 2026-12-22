@@ -1,5 +1,7 @@
 """IfElse (lazy conditional) in generated Mojo code vs the C backend, and in a PyMC model."""
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pymc as pm
 import pytensor
@@ -8,10 +10,11 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pytensor_mojo.ndlinker import MOJO_ND, CapiModel, compile_model_capi  # noqa: E402
+from pymc.blocking import DictToArrayBijection, RaveledVars  # noqa: E402
+
 from pytensor_mojo.ndcodegen import missing_ops  # noqa: E402
 from pytensor_mojo.ndcodegen_ifelse import IfElse, regions  # noqa: E402
-from pymc.blocking import DictToArrayBijection, RaveledVars  # noqa: E402
+from pytensor_mojo.ndlinker import MOJO_ND, CapiModel, compile_model_capi  # noqa: E402
 
 try:
     from pytensor.conditional.op import ifelse
@@ -199,6 +202,7 @@ def test_ifelse_in_scan_body_with_vector_state():
 
 def test_missing_ops_accepts_ifelse_and_reports_int_outputs():
     from pytensor.compile.mode import Mode
+
     from pytensor_mojo.ndlinker import QUERY
     x = pt.dvector("x")
     a = pt.dscalar("a")
@@ -260,6 +264,6 @@ def test_planner_keeps_branch_sum_out_of_shared_loop():
     e = pt.exp(x)
     y = ifelse(a > 0, e.sum(), x[0] * 2.0)
     f = same_as_c([x, a], [y, e], [(rng.normal(size=24), 1.0), (rng.normal(size=24), -1.0)])
-    then, els, outside = _if_blocks(_src(f))
+    then, _els, outside = _if_blocks(_src(f))
     assert not any(ln.strip().startswith("acc") for ln in outside), "\n".join(outside)
     assert any("+=" in ln for ln in then), "\n".join(then)

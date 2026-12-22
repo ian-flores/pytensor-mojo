@@ -5,7 +5,11 @@ function from the same random and edge-case sets, against the 40-digit Decimal r
 Limits: <= 1 ulp for exp, log, log1p, expm1 (fdlibm algorithms, documented < 1 ulp; measured
 max 0.87 ulp over 10M points); <= 4 ulp for lgamma at x > 0 (measured max about 3 ulp).
 """
-import os, pathlib, subprocess, sys
+import os
+import pathlib
+import subprocess
+import sys
+
 import numpy as np
 import pytensor
 import pytensor.tensor as pt
@@ -14,6 +18,7 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
 import phase7_accuracy as p7  # noqa: E402
+
 from pytensor_mojo.ndlinker import MOJO_ND  # noqa: E402
 
 LIMIT = {"exp": 1.0, "log": 1.0, "log1p": 1.0, "expm1": 1.0, "gammaln": 4.0}
@@ -49,10 +54,10 @@ def test_libm_fallback_flag_switches_generated_source():
             "from pytensor_mojo import mojo_math as mm;"
             "print(mm.LIBM, mm.call('exp', 'W', 'x'), mm.call('gammaln', 'W', 'x'))")
     env = dict(os.environ, PYTENSOR_MOJO_LIBM="1")
-    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True).stdout
+    out = subprocess.run([sys.executable, "-c", code], check=False, cwd=ROOT, env=env, capture_output=True, text=True).stdout
     assert out.split()[0] == "True" and "vexp" in out and "vlgamma" in out
     env["PYTENSOR_MOJO_LIBM"] = "0"
-    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True).stdout
+    out = subprocess.run([sys.executable, "-c", code], check=False, cwd=ROOT, env=env, capture_output=True, text=True).stdout
     assert out.split()[0] == "False" and "sexp" in out and "slgamma" in out
 
 

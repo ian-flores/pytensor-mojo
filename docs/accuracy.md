@@ -176,19 +176,31 @@ bench/incomplete_accuracy.py`; raw data in `bench/incomplete_accuracy.json`) aga
 P and Q, the Lentz continued fraction for I_x; more digits for tiny parameters, where 1 - P
 cancels). SciPy's error on the same points is shown for comparison.
 
-- **P, Q** (`mojo_incomplete`, per lane): SciPy's Cephes `igam` / `igamc` branch layout,
-  without Temme's asymptotic expansion: the power series of P, the continued fraction of Q,
-  and for x <= 1.1 Cephes' small-x series of Q with lgamma(1 + a) from its Taylor series in
-  zeta values. The prefactor x^a e^-x / Gamma(a) is formed with Stirling's remainder and
+- **P, Q** use a uniform expansion for a ≥ 1e7. For smaller a the kernels follow
+  SciPy's Cephes `igam` / `igamc` branch layout. They use the power series of P, the
+  continued fraction of Q, and for x <= 1.1 the small-x series of Q with lgamma(1 + a)
+  from its Taylor series in zeta values. The prefactor x^a e^-x / Gamma(a) is
+  formed with Stirling's remainder and
   log1pmx for a >= 7 (and by pow in the far lower tail), so it does not cancel for large a.
-- **I_x(a, b)** (per lane): the Cephes power series for b x <= 1; for a, b > 1 the continued
-  fraction BFRAC of DiDonato and Morris (as Boost's `ibeta_fraction2`), with a y - b x formed by
-  FMA from the exact x and 1 - x; otherwise Cephes' two continued fractions. The prefactor
+- **I_x(a, b)** uses the uniform expansion when both shapes are at least 1e7. Below
+  that threshold the kernel uses the Cephes power series for b x <= 1, the BFRAC
+  continued fraction of DiDonato and Morris for a, b > 1, or one of the two Cephes
+  continued fractions for smaller shapes. BFRAC computes a y − b x with FMA. The prefactor
   x^a (1 - x)^b / B(a, b) uses Stirling's remainder and log1pmx (pow in the far tails), or pow
   and libm `tgamma` for parameters below 7. Of x and 1 - x, the kernel always uses the exact one.
-- **Gradients**: PyTensor builds d/da and d/db as `ScalarLoop` ops (series and continued
-  fractions, its own algorithm), which the code generator emits as per-lane while loops, so
-  they match PyTensor's own values; d/dx is ordinary elementwise code.
+- **Large shapes.** A change of variables turns each density into a Gaussian
+  times a smooth factor. For gamma the new coordinate is the signed square root
+  of `2 (x − a − a log(x/a))`. For beta, with m = a / (a + b), it is the signed
+  square root of `2 (a log(m/x) + b log((1−m)/(1−x)))`. Both are negative below
+  the mean. The kernels expand the smooth factor through degree six, integrate
+  each term by parts and evaluate the smaller tail directly with `erfc`.
+  The beta kernel retains the rounding error of a + b when forming (a + b)x − a.
+  At a = 1e20 and b = 2e20, for instance, the nearest float64 to 1/3 lies enough below
+  the mean to give a CDF of 0.49999972877654963.
+- **Gradients.** PyTensor builds d/da and d/db as `ScalarLoop` ops. The code generator
+  emits per-lane while loops for these derivatives and ordinary elementwise code for
+  d/dx. The uniform expansion applies only to values. PyTensor's parameter derivatives
+  retain their own convergence and precision limits.
 
 <div class="ds-spec" markdown>
 
@@ -200,10 +212,12 @@ cancels). SciPy's error on the same points is shown for comparison.
 - **Far tails.** Where the result is tiny the error grows like |ln result| eps: the exponent
   of x^a e^-x (or x^a (1 - x)^b) is a large number rounded to double before `exp`. The
   "result >= 1e-20" column excludes those points; SciPy's errors there are of the same size.
-- **a above about 1e8 with x near a** (P, Q), or a and b above about 1e10 near the mean
-  (I_x): the series and continued fractions would need more than their iteration cap, and the
-  result is NaN rather than a wrong number. SciPy switches to an asymptotic expansion there
-  (P(1e300, 1e300) = 0.5 in SciPy, NaN here).
+- **Large shapes.** `tests/test_incomplete.py::test_large_gamma_and_beta` checks
+  the expansion against 70-digit quadrature, including tails down to 2.9e−253.
+  The central cases require 4e−15 relative accuracy and the tails 5e−13. Where the
+  distribution becomes narrower than a float64 spacing, the tests check the mean
+  and its neighbors directly, up to a = 1e300 for gamma and a = b = 1e308 for beta.
+  These cases previously exceeded the iteration caps and returned NaN.
 - **SciPy differs** where it underflows early: `gammainc(1e-310, 0.5)` is 0 in SciPy (the
   exact value is about 1, which is returned here). SciPy's own maximum relative error is 1.0
   on some sets because it returns 0 for results near the bottom of the double range.
@@ -269,40 +283,64 @@ starting points. The table compares 20,000 Owen's T values and 28,947 values of
 
 ### Parameter gradient cancellation
 
-**Check parameter gradients separately when z is negative and a + b − c is large.**
-PyTensor's `Grad2F1Loop` accumulates the derivatives of the original power series
-in float64. The ratio of consecutive terms is
-`z (a+k) (b+k) / ((c+k) (k+1))`. When z is close to −1 the terms can grow very
-large before they decay and alternate in sign. The derivative with respect to a
-multiplies each term by the running sum of `1/(a+j)` for j < k. Even a tiny
-rounding error in one term can exceed the final derivative. The loop's stopping
-test checks the size of the latest increment, so it cannot detect digits lost earlier.
+PyTensor's `Grad2F1Loop` differentiates the original power series. Consecutive
+terms have ratio `z (a+k) (b+k) / ((c+k) (k+1))`. Near z = −1 the terms can
+grow very large before decaying and alternate in sign. For (a, b, c, z) =
+(3.87, 3.11, −7.72, −0.878), the absolute d/da terms sum to 6.35e18 times
+the magnitude of the derivative. The 50-digit reference gives −2.884415811364158.
+On macOS arm64, PyTensor 3.3.8 returned −2849.4 and the original Mojo loop
+returned −3254.0. The transformed Mojo series returns −2.8844158113641574.
 
-At (a, b, c, z) = (3.87, 3.11, −7.72, −0.878) the absolute d/da terms sum to 6.35e18
-times the magnitude of the answer. The 50-digit reference gives −2.8844.
-PyTensor 3.3.8 returned −2849.4 and Mojo returned −3254.0 on macOS arm64.
-The z derivative avoids this loop and is tested separately.
+For negative z, Mojo differentiates Pfaff's identity with p = min(a, b),
+q = c − max(a, b) and w = z / (z − 1). The series for
+`(1 − z)^(-p) 2F1(p, q; c; w)` has 0 < w ≤ 1/2. Each term carries its three
+derivatives and a second float64 for rounding errors. The product rule keeps
+the derivative in q even if q is a negative integer and the value series
+terminates. The derivative in c includes both the q and c contributions.
 
-[Issue #94](https://github.com/ian-flores/pytensor-mojo/issues/94) is reproducible with
-`pixi run python bench/hyp2f1_grad.py`. The script checks five (a, b) pairs against
-four values of c and ten values of z. A point counts if any parameter derivative
-differs from a high-precision central difference by more than
-`1e-6 × max(1, abs(reference))`. Both backends failed at the same 46 of 200 points.
+[Issue #94](https://github.com/ian-flores/pytensor-mojo/issues/94) has a
+reproducible grid of five (a, b) pairs, four c values and ten z values.
+Run `pixi run python bench/hyp2f1_grad.py --check` to verify all 200 points.
+The table shows the largest error divided by `max(1, abs(reference))`
+across a, b and c against 50-digit central differences. At the 1e−6 threshold
+PyTensor missed 46 points and Mojo missed none.
 
-| (a, b) | c = 1.3 | c = −0.5 | c = −3.3 | c = −7.72 |
-|---|---:|---:|---:|---:|
-| (0.7, 1.2) | 0 | 0 | 0 | 3 |
-| (1.5, 2.5) | 0 | 0 | 2 | 4 |
-| (3.87, 3.11) | 0 | 2 | 4 | 5 |
-| (8, 7) | 5 | 5 | 6 | 6 |
-| (−2.2, 5.5) | 0 | 0 | 1 | 3 |
+| z | PyTensor failures / 20 | Largest PyTensor error | Largest Mojo error |
+|---:|---:|---:|---:|
+| −0.970 | 12 | 3.68e28 | 2.08e−16 |
+| −0.900 | 11 | 3.45e16 | 4.50e−16 |
+| −0.878 | 9 | 1.09e15 | 6.05e−16 |
+| −0.800 | 7 | 1.92e9 | 2.69e−16 |
+| −0.700 | 5 | 3.05e4 | 1.74e−16 |
+| −0.500 | 2 | 3.79e−3 | 2.01e−16 |
+| −0.300 | 0 | 5.41e−9 | 3.82e−16 |
+| 0.400 | 0 | 1.98e−14 | 1.52e−14 |
+| 0.800 | 0 | 1.35e−13 | 1.23e−13 |
+| 0.900 | 0 | 4.68e−13 | 4.68e−13 |
 
-Each count covers the first that many z values in the ordered grid
-−0.97, −0.9, −0.878, −0.8, −0.7, −0.5, −0.3, 0.4, 0.8, 0.9.
-The grid gives examples rather than a safe boundary. We keep PyTensor's behavior
-and document the risk. A NaN guard based on negative c would reject 109 accurate
-points and miss five failures at positive c. For models that reach this region,
-compare parameter derivatives with a high-precision reference before sampling.
+**Cancellation guard.** A blanket rule for negative c would miss five failures
+with positive c and reject many accurate derivatives. Instead the kernel compares
+the largest term of each transformed derivative to `max(1, abs(derivative))`.
+If the ratio exceeds 1e24, cancellation may consume 24 of the roughly 31 digits
+available. For |z| < 1 the kernel retries that derivative using the original
+series with compensated arithmetic. If neither series resolves the derivative
+the kernel returns NaN for that derivative alone. For example, at (47, 60, −31.5,
+−0.30) only the derivative in c passes. At (−57.4, −49.5, 34, −0.75) the retry
+recovers all three.
+
+Run `pixi run python bench/hyp2f1_grad.py --check --wide` for an additional
+800 points with z in (−0.999, −0.01). The largest scaled error among returned
+derivatives was 6.67e−10 on macOS arm64. Six points triggered the guard, all in
+the widest set with parameters in (−64, 64). The check counts guarded points
+separately and tests every finite derivative, including those alongside NaNs.
+
+**Limits.** The transformed path applies to active nonterminating series with
+−1 ≤ z < 0, finite parameters of magnitude at most 64 and no poles in c.
+PyTensor determines the domain and which derivatives to compute. Outside this
+range or when the transformed series overflows or fails to converge within
+2,048 terms, the original loop runs and can still lose accuracy. Rounding in
+the supplied log(abs(z)) and proximity to poles can also cost precision. The
+guard estimates loss in the series and gives no uniform accuracy guarantee.
 
 ## All special functions
 
@@ -354,7 +392,7 @@ compare parameter derivatives with a high-precision reference before sampling.
   is less accurate than that: d/da of P and Q for large a (the series derivative cancels; both
   backends are about 1e-12 from an 80-digit finite difference) at 2e-11, and the beta
   gradients, whose loop stops at a relative change of 1e-12, at 1e-10.
-- **Owen's T and 2F1 gradients** (`tests/test_owens_hyp.py`) match the Python backend at rtol
-  1e-12 (Owen's T) and 1e-11 (2F1); 1e-9 near z = 1 and 1e-8 near z = -1, where
-  `Grad2F1Loop`'s stopping step moves with ulp-level input differences (both backends are
-  about 1.5e-9 from an mpmath derivative there).
+- **Owen's T and 2F1 gradients** (`tests/test_owens_hyp.py`) match the Python backend at
+  rtol 1e−12 (Owen's T) and 1e−11 (2F1), or 1e−9 near z = 1. Near z = −1 the tests
+  compare parameter derivatives against 50-digit central differences, including
+  graphs where PyTensor prunes unused derivatives.

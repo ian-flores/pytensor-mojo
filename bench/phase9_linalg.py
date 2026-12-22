@@ -11,7 +11,11 @@ points, and the per-eval logp + gradient time of the Mojo kernel (Rust driver, -
 against PyTensor's numba backend (Phase 2 methodology). No sampling: that is in
 tests/test_linalg_models.py. Usage: python bench/phase9_linalg.py [--no-timing]
 """
-import argparse, json, pathlib, sys
+import argparse
+import json
+import pathlib
+import sys
+
 import numpy as np
 import pymc as pm
 import pytensor.tensor as pt
@@ -76,7 +80,7 @@ def gp_latent(N=30, seed=3):
     return m
 
 
-MODELS = dict(mvn_fixed=mvn_fixed, mvn_lkj=mvn_lkj, gp_marginal=gp_marginal, gp_latent=gp_latent)
+MODELS = {"mvn_fixed": mvn_fixed, "mvn_lkj": mvn_lkj, "gp_marginal": gp_marginal, "gp_latent": gp_latent}
 
 # logp / dlogp tolerance against PyMC (CONTRIBUTING: 1e-10 unless justified).
 # gp_latent: pm.gp.Latent adds jitter 1e-6, so cond(K) is about 1e7 and the Cholesky factor
@@ -84,18 +88,19 @@ MODELS = dict(mvn_fixed=mvn_fixed, mvn_lkj=mvn_lkj, gp_marginal=gp_marginal, gp_
 # factor and the Mojo factor are both off by 1e-11 to 1e-10 (relative, worst entry), and
 # PyMC's own logp / gradient move by 8e-11 / 2e-8 when the inputs are nudged by 1 ulp. Mojo
 # agrees with PyMC to 7e-10 / 4e-8, so the check uses 1e-8.
-RTOL = dict(mvn_fixed=1e-10, mvn_lkj=1e-10, gp_marginal=1e-10, gp_latent=1e-8)
+RTOL = {"mvn_fixed": 1e-10, "mvn_lkj": 1e-10, "gp_marginal": 1e-10, "gp_latent": 1e-8}
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--no-timing", action="store_true")
     a = ap.parse_args()
+    from phase2_nuts import mojo_kernel_us, numba_kernel_us
     from sweep import check_vs_pymc, optimized_graph
+
     from pytensor_mojo import ndcodegen_ext
     from pytensor_mojo.ndcodegen import missing_ops
     from pytensor_mojo.ndlinker import compile_model_capi
-    from phase2_nuts import mojo_kernel_us, numba_kernel_us
     rows = []
     for name, build in MODELS.items():
         model = build()
@@ -107,10 +112,10 @@ def main():
         sym = f"p9_{name}"
         so, data, dim, _ = compile_model_capi(model, sym)
         chk = check_vs_pymc(model, so, sym, data, dim, rtol=RTOL[name])
-        r = dict(model=name, dim=dim, missing_without_ext=before[0] + before[1], missing=after[0] + after[1],
-                 pymc_check=chk)
+        r = {"model": name, "dim": dim, "missing_without_ext": before[0] + before[1], "missing": after[0] + after[1],
+                 "pymc_check": chk}
         if not a.no_timing:
-            r["kernel_us"] = dict(mojo=mojo_kernel_us(so, sym, data), numba=numba_kernel_us(model))
+            r["kernel_us"] = {"mojo": mojo_kernel_us(so, sym, data), "numba": numba_kernel_us(model)}
         rows.append(r)
         print(json.dumps(r, default=float), flush=True)
 

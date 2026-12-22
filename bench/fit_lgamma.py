@@ -4,7 +4,9 @@ All arithmetic is in 40+ digit Decimal (bench/hiprec_ref.py), so the float64 coe
 correctly rounded. Writes pytensor_mojo/_lgamma_cheb.py.
 Usage: python bench/fit_lgamma.py [--n 48] [--check]
 """
-import argparse, pathlib, sys
+import argparse
+import pathlib
+import sys
 from decimal import Decimal, getcontext
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]

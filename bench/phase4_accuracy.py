@@ -8,7 +8,9 @@ Reference: a 40-digit Decimal implementation (bench/hiprec_ref.py) for gammaln a
 x, negative x via reflection) and erfc (continued fraction / Taylor series), because scipy.special.gammaln loses relative accuracy near its zeros x = 1, 2 (shown in
 the "scipy vs hi-prec" column). scipy.special / numpy for everything else.
 """
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pytensor
 import pytensor.tensor as pt
@@ -18,6 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "bench"))
 from hiprec_ref import erfc_dec_any, lgamma_dec_any, psi_dec_any  # noqa: E402
+
 from pytensor_mojo.ndlinker import MOJO_ND  # noqa: E402
 
 PSI_ROOT = 1.4616321449683622

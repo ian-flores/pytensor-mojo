@@ -24,11 +24,11 @@ from pytensor.compile.mode import Mode
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
-import owens_hyp_accuracy as acc
-from pymc.blocking import DictToArrayBijection, RaveledVars
+import owens_hyp_accuracy as acc  # noqa: E402
+from pymc.blocking import DictToArrayBijection, RaveledVars  # noqa: E402
 
-from pytensor_mojo.ndcodegen import missing_ops
-from pytensor_mojo.ndlinker import MOJO_ND, CapiModel, compile_model_capi
+from pytensor_mojo.ndcodegen import missing_ops  # noqa: E402
+from pytensor_mojo.ndlinker import MOJO_ND, CapiModel, compile_model_capi  # noqa: E402
 
 PY = Mode(linker="py", optimizer="fast_compile")
 
@@ -223,8 +223,8 @@ def test_owens_t_gradients_vs_python_backend(kind):
 
 @pytest.mark.parametrize("kind", ["inside", "negative z", "near 1", "polynomial", "outside"])
 def test_hyp2f1_gradients_vs_python_backend(kind):
-    """d/dz = (a b / c) 2F1(a + 1, b + 1; c + 1; z); d/da, d/db, d/dc are the Grad2F1Loop series
-    (NaN where PyTensor's convergence check fails: |z| >= 1, poles in c; 0 at z = 0)."""
+    """Test the shifted d/dz formula and d/da, d/db, d/dc, including PyTensor's
+    convergence check and terminating series convention."""
     A, B, C, Z = pt.dvectors("a", "b", "c", "z")
     n = 37
     rng = np.random.default_rng(10)
@@ -245,11 +245,16 @@ def test_hyp2f1_gradients_vs_python_backend(kind):
     outs = [cost, *pytensor.grad(cost, [A, B, C, Z])]
     got = pytensor.function([A, B, C, Z], outs, mode=MOJO_ND)(a, b, c, z)
     ref = pytensor.function([A, B, C, Z], outs, mode=PY)(a, b, c, z)
-    # the loop stops when an increment drops below 1e-14 (absolute), so the last step can
-    # differ with ulp-level differences in its inputs. Near z = -1 the alternating series
-    # cancels: at (2.60, 2.92, 0.933, -0.936) both backends are ~1.5e-9 relative from an
-    # mpmath derivative (d/da 0.01482137877; MOJO_ND ...8566, Python ...8543)
-    rtol = {"near 1": 1e-9, "negative z": 1e-8}.get(kind, 1e-11)
+    if kind == "negative z":
+        # PyTensor misses the 50-digit reference by up to 1.26e-8 relative
+        # on this set. Keep its value and d/dz, but check the three
+        # transformed parameter derivatives against the Decimal reference.
+        from hyp2f1_grad import reference
+
+        partials = np.array([reference(p) for p in zip(a, b, c, z)]).T
+        ref[1:4] = partials * np.arange(1, n + 1)
+    # Near positive 1 the loop stopping step depends on input rounding.
+    rtol = 1e-9 if kind == "near 1" else 1e-11
     for g, r in zip(got, ref):
         np.testing.assert_allclose(g, r, rtol=rtol, atol=1e-300)
 
@@ -262,12 +267,45 @@ def test_hyp2f1_gradient_cancellation():
     ref = reference(point)
     np.testing.assert_allclose(ref, [-2.884415811364158, -3.492689040084792, 22.012163518646254], rtol=1e-14)
     assert np.all(absolute_sums(point) / np.abs(ref) > 1e18)
-    # Negative c alone does not warrant a NaN guard. Both controls are accurate.
-    controls = [(0.7, 1.2, -0.5, -0.3), (1.5, 2.5, -3.3, 0.4)]
+
+
+@pytest.mark.parametrize("indices", [(0, 1, 2), (0,), (1,), (2,), (0, 2)])
+def test_hyp2f1_parameter_gradients(indices):
+    """Pruned Grad2F1Loops, mixed-lane fallback, scalar tail and c-b a negative integer."""
+    from hyp2f1_grad import reference
+
+    points = [
+        (3.87, 3.11, -7.72, -0.878),
+        (0.7, 1.2, -0.5, -0.3),
+        (1.5, 2.5, -3.3, 0.4),
+        (8.0, 7.0, 1.3, -0.97),
+        (8.0, 7.0, -7.72, -0.97),
+        (1.5, 2.5, -3.5, -0.9),
+        (0.7, 1.2, 2.3, 0.0),
+        (-2.2, 5.5, -7.72, -0.9),
+        (3.11, 3.87, -7.72, -0.99999),
+    ]
     inputs = pt.dvectors("a", "b", "c", "z")
-    grads = pytensor.grad(pt.hyp2f1(*inputs).sum(), inputs[:3])
-    got = pytensor.function(inputs, grads, mode=MOJO_ND)(*np.array(controls).T)
-    np.testing.assert_allclose(np.array(got).T, [reference(p) for p in controls], rtol=1e-12)
+    grads = pytensor.grad(pt.hyp2f1(*inputs).sum(), [inputs[i] for i in indices])
+    fn = pytensor.function(inputs, grads, mode=MOJO_ND)
+    got = fn(*np.array(points).T)
+    expected = np.array([reference(p) for p in points])[:, indices]
+    np.testing.assert_allclose(np.array(got).T, expected, rtol=1e-12, atol=1e-14)
+
+    # At the 1e24 cancellation guard the first case is still resolvable.
+    # In the second only dc survives. In the third all partials lose too
+    # many digits. In the last the compensated direct series rescues all three.
+    boundary = [
+        (47.0, 60.0, -31.5, -0.28),
+        (47.0, 60.0, -31.5, -0.30),
+        (47.0, 60.0, -31.5, -0.80),
+        (-57.4, -49.5, 34.0, -0.75),
+    ]
+    expected = np.array([reference(p) for p in boundary])
+    expected[1, :2] = np.nan
+    expected[2, :] = np.nan
+    got = fn(*np.array(boundary).T)
+    np.testing.assert_allclose(np.array(got).T, expected[:, indices], rtol=1e-7, equal_nan=True)
 
 
 def test_missing_ops_none_for_owens_t_and_hyp2f1_gradients():

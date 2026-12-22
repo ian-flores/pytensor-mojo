@@ -2,7 +2,9 @@
 logp-and-gradient function against the CPU kernel, and the HMC posterior against NUTS on the CPU.
 Skipped when no supported GPU, except the ``float64-cpu_target`` cases: the same kernels built with
 ``target="cpu"`` and run on the CPU (tests/conftest.py), which need only ``mojo``."""
-import pathlib, subprocess, sys
+import pathlib
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -19,7 +21,7 @@ FIVE = ["eight_schools", "hierarchical_logistic", "robust_studentt", "poisson_gl
 
 @pytest.fixture(scope="module")
 def gpu():
-    r = subprocess.run(["mojo", "run", str(ROOT / "gpu" / "vec_add.mojo")], capture_output=True, text=True)
+    r = subprocess.run(["mojo", "run", str(ROOT / "gpu" / "vec_add.mojo")], check=False, capture_output=True, text=True)
     if r.returncode != 0:
         pytest.skip(f"Mojo GPU unavailable: {(r.stdout + r.stderr)[-300:]}")
 
@@ -90,7 +92,7 @@ def _hmc_reference(f, Q, minv, eps0, n_leap, iterations, seed):
         lp = lp if rc == 0 else np.nan
         div = 0
         for it in iterations:
-            bad = lp != lp
+            bad = np.isnan(lp)
             eps = eps0 * (0.8 + 0.4 * _uniform(seed, it, c, D))
             pk = np.array([_std_normal(_uniform(seed, it, c, k)) for k in range(D)]) / np.sqrt(minv)
             h0 = -lp + 0.5 * np.sum(pk * pk * minv)
@@ -102,7 +104,7 @@ def _hmc_reference(f, Q, minv, eps0, n_leap, iterations, seed):
                 p = p + gx * (eps if i + 1 < n_leap else 0.5 * eps)
             dh = h0 - (-lx + 0.5 * np.sum(p * p * minv))
             a = 0.0
-            if not bad and dh == dh:
+            if not bad and not np.isnan(dh):
                 a = 1.0 if dh >= 0 else np.exp(dh)
             div += bool(bad or not dh > -1000)
             if _uniform(seed, it, c, D + 1) < a:
@@ -119,6 +121,7 @@ def test_hmc_transition_matches_a_reference(target, dtype):
     reference of the transition on the CPU kernel: the momentum draw, the leapfrog steps with a
     diagonal mass matrix, the accept decision and the stored gradient carried between steps."""
     import chains_check
+
     from pytensor_mojo import gpu_chains as gc
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
     from pytensor_mojo.sample import initial_point
@@ -144,6 +147,7 @@ def test_hmc_transition_matches_a_reference(target, dtype):
 
 def test_invalid_points_are_reported_and_rejected(gpu):
     import pymc as pm
+
     from pytensor_mojo import gpu_chains as gc
     with pm.Model() as m:
         # no transform: negative values are outside the support
@@ -154,7 +158,7 @@ def test_invalid_points_are_reported_and_rejected(gpu):
         assert np.isfinite(lp[0]) and not np.isfinite(lp[1])
     finally:
         cm.close()
-    x, info = gc.sample_chains(m, chains=512, tune=200, draws=100, dtype=_dtype(), name="tmc_invalid_s")
+    x, _info = gc.sample_chains(m, chains=512, tune=200, draws=100, dtype=_dtype(), name="tmc_invalid_s")
     assert x.shape == (512, 100, 1) and (x > 0).all()
     assert abs(x.mean() - np.sqrt(2 / np.pi)) < 0.03
 
@@ -162,7 +166,9 @@ def test_invalid_points_are_reported_and_rejected(gpu):
 def test_divergences_are_counted_on_the_device(gpu):
     """Centered eight schools diverges in the neck of its funnel; a normal mean model does not."""
     import pymc as pm
-    from pytensor_mojo import eight_schools_ref as es, gpu_chains as gc
+
+    from pytensor_mojo import eight_schools_ref as es
+    from pytensor_mojo import gpu_chains as gc
     with pm.Model() as centered:
         mu = pm.Normal("mu", np.float64(0), np.float64(5))
         tau = pm.HalfCauchy("tau", np.float64(5))
@@ -183,6 +189,7 @@ def test_divergences_are_counted_on_the_device(gpu):
 def test_small_multivariate_model_runs_on_the_device(target):
     """An LKJ prior and a multivariate normal likelihood: small matrices are unrolled to scalars."""
     import pymc as pm
+
     from pytensor_mojo import gpu_chains as gc
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
     dtype = _dtype() if target == "gpu" else "float64"
@@ -206,6 +213,7 @@ def test_small_multivariate_model_runs_on_the_device(target):
 
 def test_model_needing_a_function_without_a_device_version_is_refused(gpu):
     import pymc as pm
+
     from pytensor_mojo import gpu_chains as gc
     with pm.Model() as m:
         k = pm.HalfNormal("k", np.float64(2))
@@ -216,8 +224,9 @@ def test_model_needing_a_function_without_a_device_version_is_refused(gpu):
 
 
 def test_sample_chains_returns_a_datatree_on_request(gpu):
-    from pytensor_mojo import eight_schools_ref as es, gpu_chains as gc
-    tree, info = gc.sample_chains(es.build_model(), chains=64, tune=200, draws=50, dtype=_dtype(),
+    from pytensor_mojo import eight_schools_ref as es
+    from pytensor_mojo import gpu_chains as gc
+    tree, _info = gc.sample_chains(es.build_model(), chains=64, tune=200, draws=50, dtype=_dtype(),
                                   name="tmc_es8_tree", return_inferencedata=True)
     post = tree["posterior"]
     assert post.sizes["chain"] == 64 and post.sizes["draw"] == 50

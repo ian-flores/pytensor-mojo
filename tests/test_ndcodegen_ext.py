@@ -4,7 +4,9 @@ These ops were added for the posteriordb sweep: IncSubtensor / SetSubtensor with
 indices, stepped Subtensor, CumOp, AllocEmpty, SpecifyShape, max / min reductions, N-d All
 and the scalar op Second. Model-level checks against PyMC are in tests/test_posteriordb.py.
 """
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pytensor
 import pytensor.tensor as pt

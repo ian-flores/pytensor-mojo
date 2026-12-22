@@ -3,11 +3,12 @@
 The gradient of exp(X @ b).sum() w.r.t. b contains X.T @ r; with X an input the transpose is
 a graph node feeding the fused column-dot path. Compared against PyTensor's default mode.
 """
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pytensor
 import pytensor.tensor as pt
-import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))

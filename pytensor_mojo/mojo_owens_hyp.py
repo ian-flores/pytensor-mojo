@@ -572,6 +572,125 @@ def _hy_series_dd(a: Float64, b: Float64, c: Float64, x: Float64,
     return NAN
 
 
+# Differentiate Pfaff's identity term by term. In Grad2F1Loop, z is provided
+# only as log(abs(z)) and its sign. The transformed argument is at most 1/2
+# and the original alternating terms can be 10^44 times the final derivative.
+# The transformed sum can still cancel, so keep the residuals of each operation.
+comptime _HyPair = Tuple[Float64, Float64]
+
+
+@always_inline
+def _hy_add(x: _HyPair, y: _HyPair) -> _HyPair:
+    var t = _two_sum[1](x[0], y[0])
+    return _two_sum[1](t[0], t[1] + (x[1] + y[1]))
+
+
+@always_inline
+def _hy_mul(x: _HyPair, y: _HyPair) -> _HyPair:
+    var t = x[0] * y[0]
+    return _two_sum[1](t, x[0].fma(y[0], -t) + x[0] * y[1] + x[1] * y[0])
+
+
+@always_inline
+def _hy_div(x: _HyPair, y: _HyPair) -> _HyPair:
+    var t = x[0] / y[0]
+    return _two_sum[1](t, ((-t).fma(y[0], x[0]) + x[1] - t * y[1]) / y[0])
+
+
+comptime _HyGrad = Tuple[Float64, Float64, Float64, Bool]
+
+
+def _hy_grad_series(a: Float64, b: Float64, c: Float64, z: Float64, direct: Bool) -> _HyGrad:
+    var p = a if direct else min(a, b)
+    var q = _two_sum[1](b, 0.0) if direct else _two_sum[1](c, -max(a, b))
+    var den = _two_sum[1](1.0, z)
+    var w = _two_sum[1](-z, 0.0) if direct else _hy_div((z, 0.0), den)
+    var pref = 1.0 if direct else _hy_pow(den[0], -p)
+    var logden = 0.0 if direct else _ig_log1p(z)
+    var peak_p = logden
+    var peak_q = 0.0
+    var peak_c = 0.0
+    var u: _HyPair = (1.0, 0.0)
+    var up: _HyPair = (0.0, 0.0)
+    var uq = up
+    var uc = up
+    var s = u
+    var sp = up
+    var sq = up
+    var sc = up
+    # As in _hy_series_dd, pass all sign changes and the vertex of the
+    # quadratic bounding the ratio. The derivatives can outlive the value
+    # series if q is a nonpositive integer, so test all four increments.
+    var x = abs(w[0])
+    var bound = 0.5 * (1.0 + x)
+    var start = max(0.0, max(-p, max(-q[0], -c)))
+    start = max(start, (x * (p + q[0]) - bound * (c + 1.0)) / (1.0 - x))
+    var k = 0.0
+    while k < 2048.0:
+        var pk = _two_sum[1](p, k)
+        var qk = _hy_add(q, (k, 0.0))
+        var ck = _two_sum[1](c, k)
+        k += 1.0
+        var f = _hy_div(w, _hy_mul(ck, (k, 0.0)))
+        var r = _hy_mul(f, _hy_mul(pk, qk))
+        var uf = _hy_mul(u, f)
+        up = _hy_add(_hy_mul(up, r), _hy_mul(uf, qk))
+        uq = _hy_add(_hy_mul(uq, r), _hy_mul(uf, pk))
+        u = _hy_mul(u, r)
+        uc = _hy_add(_hy_mul(uc, r), _hy_div(u, (-ck[0], -ck[1])))
+        s = _hy_add(s, u)
+        sp = _hy_add(sp, up)
+        sq = _hy_add(sq, uq)
+        sc = _hy_add(sc, uc)
+        peak_p = max(peak_p, max(abs(up[0]), abs(u[0]) * logden))
+        peak_q = max(peak_q, abs(uq[0]))
+        peak_c = max(peak_c, abs(uc[0]))
+        if k > start + 2.0 and abs(r[0]) < bound:
+            var tail = max(max(abs(u[0]), abs(up[0])), max(abs(uq[0]), abs(uc[0])))
+            if tail * pref < 1.0e-20:
+                # F = (1-z)^(-p) F(p, c-max(a,b); c; w). The derivative
+                # in c acts on both the second and the third parameter.
+                var dp = pref * _hy_add(sp, _hy_mul(s, (-logden, 0.0)))[0]
+                var dm = sq[0] if direct else -pref * sq[0]
+                var dc = sc[0] if direct else pref * _hy_add(sc, sq)[0]
+                if not (abs(dp) < POS_INF and abs(dm) < POS_INF and abs(dc) < POS_INF):
+                    break
+                # A double-double carries about 31 digits. If a term is
+                # 10^24 times the result (unit scale for small answers),
+                # fewer than eight digits may survive the summation.
+                if peak_p * pref > 1.0e24 * max(1.0, abs(dp)):
+                    dp = NAN
+                if peak_q * pref > 1.0e24 * max(1.0, abs(dm)):
+                    dm = NAN
+                if not direct:
+                    peak_c = max(peak_c, peak_q)
+                if peak_c * pref > 1.0e24 * max(1.0, abs(dc)):
+                    dc = NAN
+                if direct or a <= b:
+                    return (dp, dm, dc, True)
+                return (dm, dp, dc, True)
+    return (NAN, NAN, NAN, False)
+
+
+def _hy_grad_neg(a: Float64, b: Float64, c: Float64, logz: Float64) -> _HyGrad:
+    # Defer terminating series to PyTensor: it stops differentiating at the first
+    # zero factor. Also defer poles, nonfinite inputs and very large parameters.
+    if not (logz <= 0.0 and abs(a) <= 64.0 and abs(b) <= 64.0 and abs(c) <= 64.0):
+        return (NAN, NAN, NAN, False)
+    if _hy_is_pole(a) or _hy_is_pole(b) or _hy_is_pole(c):
+        return (NAN, NAN, NAN, False)
+    var z = _ig_exp(logz)
+    var g = _hy_grad_series(a, b, c, z, False)
+    if not g[3] or z >= 1.0 or (g[0] == g[0] and g[1] == g[1] and g[2] == g[2]):
+        return g
+    # The original series can be better conditioned, especially when both
+    # numerators are negative. Retry it with compensation, keeping each
+    # successful Pfaff partial and marking only unresolved losses as NaN.
+    var h = _hy_grad_series(a, b, c, z, True)
+    return (g[0] if g[0] == g[0] else h[0], g[1] if g[1] == g[1] else h[1],
+            g[2] if g[2] == g[2] else h[2], True)
+
+
 def _hy_pfaff_dd(a: Float64, b: Float64, c: Float64, x: Float64) -> Float64:
     # Use the smaller exponent first so the transformed series has c - a - (c - b)
     # = b - a >= 0. It converges even for integer b - a, without singular Gamma ratios.

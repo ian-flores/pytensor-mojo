@@ -21,7 +21,7 @@ import subprocess
 import sys
 import sysconfig
 
-__all__ = ["PACKAGE_DIR", "REPO", "LIB_SUFFIX", "lib_name", "host_tag", "source_digest", "gpu_target", "gpu_build_flags", "gpu_source_digest", "in_checkout", "default_cache_dir", "find_mojo", "mojo_env", "build_hint", "atomic_write_text", "find_sampler"]
+__all__ = ["LIB_SUFFIX", "PACKAGE_DIR", "REPO", "atomic_write_text", "build_hint", "default_cache_dir", "find_mojo", "find_sampler", "gpu_build_flags", "gpu_source_digest", "gpu_target", "host_tag", "in_checkout", "lib_name", "mojo_env", "source_digest"]
 
 PACKAGE_DIR = pathlib.Path(__file__).resolve().parent
 REPO = PACKAGE_DIR.parent
@@ -53,7 +53,7 @@ def host_tag() -> str:
     try:
         if sys.platform == "darwin":
             r = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"],
-                               capture_output=True, text=True, timeout=10)
+                               check=False, capture_output=True, text=True, timeout=10)
             parts.append(r.stdout.strip())
         else:
             # first processor only: its model and its instruction-set flags

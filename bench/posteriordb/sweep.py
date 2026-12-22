@@ -18,6 +18,7 @@ Usage::
     python bench/posteriordb/sweep.py --fetch          # shallow sparse clone at PINNED_SHA into .cache/posteriordb
     python bench/posteriordb/sweep.py                  # full sweep (about 25 minutes; diamonds alone is about 10)
     python bench/posteriordb/sweep.py --no-sample      # coverage and PyMC checks only
+    python bench/posteriordb/sweep.py --resume --out run.json  # continue a compatible local sweep
     python bench/posteriordb/sweep.py --tables-only    # regenerate tables from the JSON
 """
 from __future__ import annotations
@@ -29,6 +30,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 from collections import Counter
@@ -89,6 +91,7 @@ def symbol(name: str) -> str:
 def optimized_graph(model):
     import pytensor
     from pytensor.compile.mode import Mode
+
     from pytensor_mojo.ndlinker import QUERY, _Capture, flat_logp_grad
     q, lp, g, dim = flat_logp_grad(model)
     _Capture.sink.clear()
@@ -104,9 +107,10 @@ def check_vs_pymc(model, so, sym, data, dim, n_points=20, seed=42, rtol=RTOL, re
     ``rtol`` (RTOL unless the port documents a looser one, see ``models.Port.rtol``).
     """
     from pymc.blocking import DictToArrayBijection, RaveledVars
+
     from pytensor_mojo.ndlinker import CapiModel
     cm = CapiModel(so, sym, data)
-    kw = {} if ref_mode is None else dict(mode=ref_mode)
+    kw = {} if ref_mode is None else {"mode": ref_mode}
     lpf, dlf = model.compile_logp(**kw), model.compile_dlogp(**kw)
     ip = model.initial_point()
     rv = DictToArrayBijection.map({v.name: ip[v.name] for v in model.value_vars})
@@ -152,9 +156,9 @@ def check_vs_pymc(model, so, sym, data, dim, n_points=20, seed=42, rtol=RTOL, re
             bad = np.flatnonzero(~np.isclose(g, g_ref, rtol=rtol, atol=10 * rtol * scale, equal_nan=True))
             why.append(f"scale {s}: logp rel err {e_lp:.2e}, gradient coords {bad[:5].tolist()}"
                        + ("" if same_nonfinite else " (non-finite entries differ)"))
-    return dict(match=bool(ok and n_finite > 0), n_points=len(scales), n_finite=n_finite, rtol=rtol,
-                max_rel_err_logp=worst_lp, max_rel_err_grad=worst_g, n_nonfinite_grad=n_nonfinite_grad,
-                mismatch=why[:3])
+    return {"match": bool(ok and n_finite > 0), "n_points": len(scales), "n_finite": n_finite, "rtol": rtol,
+                "max_rel_err_logp": worst_lp, "max_rel_err_grad": worst_g, "n_nonfinite_grad": n_nonfinite_grad,
+                "mismatch": why[:3]}
 
 
 def _summ(post: dict) -> dict:
@@ -163,8 +167,8 @@ def _summ(post: dict) -> dict:
     out = {}
     for k, x in post.items():
         x = np.asarray(x, dtype=float)
-        out[k] = dict(mean=float(x.mean()), sd=float(x.std(ddof=1)), mcse=float(azs.mcse(x)),
-                      ess_bulk=float(azs.ess(x, method="bulk")), rhat=float(azs.rhat(x)))
+        out[k] = {"mean": float(x.mean()), "sd": float(x.std(ddof=1)), "mcse": float(azs.mcse(x)),
+                      "ess_bulk": float(azs.ess(x, method="bulk")), "rhat": float(azs.rhat(x))}
     return out
 
 
@@ -177,9 +181,9 @@ def compare_reference(post: dict, ref_summ: dict) -> dict:
         den = np.hypot(s[k]["mcse"], r["mcse"])
         zs[k] = float(abs(s[k]["mean"] - r["mean"]) / den) if den > 0 else float("inf")
     worst = max(zs, key=zs.get) if zs else None
-    st = dict(n_params=len(zs), missing_params=sorted(set(ref_summ) - set(s)),
-              max_z=zs[worst] if worst else None, worst_param=worst,
-              max_rhat=max(v["rhat"] for v in s.values()), min_ess_bulk=min(v["ess_bulk"] for v in s.values()))
+    st = {"n_params": len(zs), "missing_params": sorted(set(ref_summ) - set(s)),
+              "max_z": zs[worst] if worst else None, "worst_param": worst,
+              "max_rhat": max(v["rhat"] for v in s.values()), "min_ess_bulk": min(v["ess_bulk"] for v in s.values())}
     return set_match(st)
 
 
@@ -207,8 +211,8 @@ def sample_mojo(model, sym, chains, tune, draws, seed, reps, init="jitter+adapt_
                      return_raw=True)
         secs.append(float(raw["sample_seconds"]))
     div = int(np.asarray(dt["sample_stats"]["diverging"].values).sum())
-    return _post_from_tree(dt), dict(sampler_s=float(np.median(secs)), sampler_s_runs=secs, wall_s=wall,
-                                     divergences=div)
+    return _post_from_tree(dt), {"sampler_s": float(np.median(secs)), "sampler_s_runs": secs, "wall_s": wall,
+                                     "divergences": div}
 
 
 def sample_nutpie(model, chains, tune, draws, seed, reps):
@@ -227,16 +231,19 @@ def sample_nutpie(model, chains, tune, draws, seed, reps):
                       return_raw_trace=True)
         secs.append(time.perf_counter() - t)
     div = int(np.asarray(tr["sample_stats"]["diverging"].values).sum())
-    return _post_from_tree(tr), dict(sampler_s=float(np.median(secs)), sampler_s_runs=secs, wall_s=full,
-                                     compile_s=compile_s, divergences=div)
+    return _post_from_tree(tr), {"sampler_s": float(np.median(secs)), "sampler_s_runs": secs, "wall_s": full,
+                                     "compile_s": compile_s, "divergences": div}
 
 
 # ------------------------------------------------------------------ one model
-def run_one(name, do_sample=True, chains=4, tune=1000, draws=1000, seed=1, reps=3):
+def run_one(name, do_sample=True, chains=4, tune=1000, draws=1000, seed=1, reps=3, *, port=None):
     from pytensor_mojo.ndcodegen import missing_ops
     from pytensor_mojo.ndlinker import compile_model_capi
-    port = M.MODELS[name]
-    res = dict(posterior=name, family=port.family, notes=port.notes, symbol=symbol(name))
+    if port is None:
+        port = M.MODELS[name]
+    elif do_sample:
+        raise ValueError("Supplemental ports require do_sample=False because they lack reference draws")
+    res = {"posterior": name, "family": port.family, "notes": port.notes, "symbol": symbol(name)}
     model = port.build(M.load_data(name))
     fg, dim = optimized_graph(model)
     mt, ms = missing_ops(fg)
@@ -256,7 +263,7 @@ def run_one(name, do_sample=True, chains=4, tune=1000, draws=1000, seed=1, reps=
         t = time.perf_counter()
         so, data, dim2, _ = compile_model_capi(model, sym)
         res["build_s"] = time.perf_counter() - t
-    except Exception as e:     # codegen gap not visible to missing_ops
+    except Exception as e:     # codegen gap not visible to missing_ops  # noqa: BLE001 - record individual failures and continue the survey
         res["compile_error"] = f"{type(e).__name__}: {e}"[:400]
         return res
     res["compiles"] = True
@@ -268,21 +275,21 @@ def run_one(name, do_sample=True, chains=4, tune=1000, draws=1000, seed=1, reps=
     # driver's --bench-evals, numba via PyTensor's jit_fn from Python (Phase 2 methodology)
     sys.path.insert(0, str(ROOT / "bench"))
     from phase2_nuts import mojo_kernel_us, numba_kernel_us
-    res["kernel_us"] = dict(mojo=mojo_kernel_us(so, sym, data), numba=numba_kernel_us(model))
+    res["kernel_us"] = {"mojo": mojo_kernel_us(so, sym, data), "numba": numba_kernel_us(model)}
     ref = M.load_reference(name)
     ref_summ = _summ(ref)
     try:
         post, st = sample_mojo(model, sym, chains, tune, draws, seed, reps, init=port.init)
         st.update(compare_reference(post, ref_summ))
         res["mojo"] = st
-    except Exception as e:
-        res["mojo"] = dict(error=f"{type(e).__name__}: {e}"[:400])
+    except Exception as e:  # noqa: BLE001 - record individual failures and continue the survey
+        res["mojo"] = {"error": f"{type(e).__name__}: {e}"[:400]}
     try:
         post, st = sample_nutpie(model, chains, tune, draws, seed, reps)
         st.update(compare_reference(post, ref_summ))
         res["nutpie"] = st
-    except Exception as e:
-        res["nutpie"] = dict(error=f"{type(e).__name__}: {e}"[:400])
+    except Exception as e:  # noqa: BLE001 - record individual failures and continue the survey
+        res["nutpie"] = {"error": f"{type(e).__name__}: {e}"[:400]}
     if "sampler_s" in res.get("mojo", {}) and "sampler_s" in res.get("nutpie", {}):
         res["speedup"] = res["nutpie"]["sampler_s"] / res["mojo"]["sampler_s"]
         res["matches_reference"] = bool(res["mojo"]["match"])
@@ -371,26 +378,65 @@ def write_tables(results, out=OUT_JSON):
     prefix.with_name(prefix.name + "_ranking.md").write_text(ranking(results))
 
 
+def _write_json(path, doc):
+    """Keep the last complete checkpoint intact if writing its replacement fails."""
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        tmp = pathlib.Path(directory) / path.name
+        tmp.write_text(json.dumps(doc, indent=1))
+        tmp.replace(path)
+
+
+def _completed(path, meta, names):
+    """Keep finished measurements, including legitimate reference mismatches."""
+    doc = json.loads(path.read_text())
+    if doc.get("meta") != meta:
+        raise ValueError(f"{path} has incompatible sweep metadata. Choose a different --out.")
+    rows = doc["results"]
+    saved = {r["posterior"]: r for r in rows}
+    if len(saved) != len(rows):
+        raise ValueError(f"{path} contains duplicate posterior records")
+    if not saved.keys() <= set(names):
+        raise ValueError(f"{path} contains other posteriors. Use the original --models or --merge.")
+    completed = {}
+    for name, row in saved.items():
+        if (row.get("error") or row.get("compile_error") or not row.get("compiles")
+                or not row.get("matches_pymc") or not row.get("pymc_check", {}).get("match")):
+            continue
+        if meta["sampled"]:
+            if row.get("matches_reference") is None or "speedup" not in row:
+                continue
+            stats = [row.get(side, {}) for side in ("mojo", "nutpie")]
+            if any("sampler_s" not in s or "error" in s or len(s.get("sampler_s_runs", [])) != meta["reps"]
+                   for s in stats):
+                continue
+        completed[name] = row
+    return completed
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--fetch", action="store_true", help="clone posteriordb into .cache/posteriordb and exit")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--fetch", action="store_true", help="clone posteriordb into .cache/posteriordb and exit")
     ap.add_argument("--models", default="", help="comma-separated posterior names (default: all)")
     ap.add_argument("--no-sample", action="store_true")
-    ap.add_argument("--tables-only", action="store_true")
+    mode.add_argument("--tables-only", action="store_true")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--reps", type=int, default=3, help="timing runs per sampler (median reported)")
     ap.add_argument("--out", default=str(OUT_JSON))
-    ap.add_argument("--merge", action="store_true",
-                    help="replace only the --models entries in the existing --out JSON (keeps the others and their meta)")
+    mode.add_argument("--merge", action="store_true",
+                      help="replace the --models entries in the existing JSON, keeping the other rows and metadata")
+    mode.add_argument("--resume", action="store_true",
+                      help="reuse completed results in --out when the host and sweep settings match")
     a = ap.parse_args()
     if a.fetch:
         fetch(ROOT / ".cache" / "posteriordb")
         return
     if a.reps < 1:
         ap.error("--reps must be positive")
-    pathlib.Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+    path = pathlib.Path(a.out)
+    path.parent.mkdir(parents=True, exist_ok=True)
     if a.tables_only:
-        doc = json.loads(pathlib.Path(a.out).read_text())
+        doc = json.loads(path.read_text())
         results = doc["results"]
         for r in results:      # re-apply the current match rule to the stored statistics
             for side in ("mojo", "nutpie"):
@@ -399,43 +445,48 @@ def main():
             if "max_z" in r.get("mojo", {}):
                 r["matches_reference"] = r["mojo"]["match"]
         doc["meta"]["rhat_tol"] = RHAT_TOL
-        pathlib.Path(a.out).write_text(json.dumps(doc, indent=1))
+        _write_json(path, doc)
         write_tables(results, a.out)
         print(summary(results))
         return
-    names = [n for n in (a.models.split(",") if a.models else M.MODELS)]
-    missing = [n for n in names if not M.available(n)]
+    from nuts_bench.runners import cpu_name
+    meta = {"cpu": cpu_name(), "platform": sys.platform, "data_revision": PINNED_SHA,
+                "chains": 4, "tune": 1000, "draws": 1000, "seed": a.seed, "z_tol": Z_TOL, "rhat_tol": RHAT_TOL, "rtol": RTOL, "n_points": 20,
+                "reps": a.reps, "timing": "sampler only, median of reps: mojo-nuts sample_seconds vs nutpie.sample(return_raw_trace=True) wall time",
+                "sampled": not a.no_sample}
+    names = a.models.split(",") if a.models else list(M.MODELS)
+    if len(names) != len(set(names)) or set(names) - M.MODELS.keys():
+        ap.error("--models must list unique names from the reference-backed sweep")
+    rows = _completed(path, meta, names) if a.resume and path.exists() else {}
+    missing = [n for n in names if n not in rows and not M.available(n)]
     if missing:
         raise SystemExit(f"posteriordb data not found for {missing}; run with --fetch first")
-    results = []
     for n in names:
+        if n in rows:
+            print(f"{n}: reusing completed measurement", flush=True)
+            continue
         load = os.getloadavg()[0]
         t = time.perf_counter()
         try:
             r = run_one(n, do_sample=not a.no_sample, seed=a.seed, reps=a.reps)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - record individual failures and continue the survey
             traceback.print_exc()
-            r = dict(posterior=n, family=M.MODELS[n].family, dim=0, missing_tensor=[], missing_scalar=[],
-                     compiles=False, matches_pymc=False, error=f"{type(e).__name__}: {e}"[:400])
+            r = {"posterior": n, "family": M.MODELS[n].family, "dim": 0, "missing_tensor": [], "missing_scalar": [],
+                     "compiles": False, "matches_pymc": False, "error": f"{type(e).__name__}: {e}"[:400]}
         r["sweep_s"] = time.perf_counter() - t
         r.update(load_before=load, load_after=os.getloadavg()[0])
-        results.append(r)
+        rows[n] = r
+        if not a.merge:
+            _write_json(path, {"meta": meta, "results": [rows[k] for k in names if k in rows]})
         print(f"{n}: {status_of(r)} {r.get('missing_tensor', [])} {r.get('missing_scalar', [])} "
               f"{r.get('compile_error', '')} speedup={r.get('speedup', '-')} ({r['sweep_s']:.1f}s)", flush=True)
     if a.merge:
-        doc = json.loads(pathlib.Path(a.out).read_text())
-        new = {r["posterior"]: r for r in results}
-        doc["results"] = [new.pop(r["posterior"], r) for r in doc["results"]] + list(new.values())
-        pathlib.Path(a.out).write_text(json.dumps(doc, indent=1))
-        write_tables(doc["results"], a.out)
-        print(summary(doc["results"]))
-        return
-    from nuts_bench.runners import cpu_name
-    meta = dict(cpu=cpu_name(), platform=sys.platform, data_revision=PINNED_SHA,
-                chains=4, tune=1000, draws=1000, seed=a.seed, z_tol=Z_TOL, rhat_tol=RHAT_TOL, rtol=RTOL, n_points=20,
-                reps=a.reps, timing="sampler only, median of reps: mojo-nuts sample_seconds vs nutpie.sample(return_raw_trace=True) wall time",
-                sampled=not a.no_sample)
-    pathlib.Path(a.out).write_text(json.dumps(dict(meta=meta, results=results), indent=1))
+        doc = json.loads(path.read_text())
+        results = [rows.pop(r["posterior"], r) for r in doc["results"]] + list(rows.values())
+        doc["results"] = results
+        _write_json(path, doc)
+    else:
+        results = [rows[k] for k in names]
     write_tables(results, a.out)
     print(summary(results))
 

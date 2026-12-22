@@ -37,7 +37,6 @@ from __future__ import annotations
 import importlib  # noqa: F401
 import math
 import os
-import pathlib
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -48,15 +47,29 @@ from pytensor.raise_op import CheckAndRaise
 from pytensor.scalar import basic as ps
 from pytensor.scalar import math as psm
 from pytensor.scalar.loop import ScalarLoop
-
-from . import mojo_math as mm
-from ._paths import atomic_write_text, build_hint, default_cache_dir, find_mojo, lib_name, mojo_env, source_digest
-from pytensor.tensor.basic import Alloc, Join, MakeVector, ScalarFromTensor, TensorFromScalar
+from pytensor.tensor import subtensor as _st
+from pytensor.tensor.basic import (
+    Alloc,
+    Join,
+    MakeVector,
+    ScalarFromTensor,
+    TensorFromScalar,
+)
 from pytensor.tensor.elemwise import CAReduce, DimShuffle, Elemwise
 from pytensor.tensor.math import Dot, Sum
 from pytensor.tensor.shape import Reshape, Shape_i
-from pytensor.tensor import subtensor as _st
 from pytensor.tensor.subtensor import AdvancedIncSubtensor, AdvancedSubtensor, Subtensor
+
+from . import mojo_math as mm
+from ._paths import (
+    atomic_write_text,
+    build_hint,
+    default_cache_dir,
+    find_mojo,
+    lib_name,
+    mojo_env,
+    source_digest,
+)
 
 # PyTensor 3.x folded the *1 variants into the general ops; keep both names when present.
 AdvancedSubtensor1 = getattr(_st, "AdvancedSubtensor1", AdvancedSubtensor)
@@ -80,6 +93,36 @@ _F64_STORED = ("float64", "bool", "int8", "int16", "int32", "int64")
 DT = {"float64": "DType.float64", "int64": "DType.int64", "bool": "DType.bool"}
 
 
+def _hyp2f1_partials(sop):
+    """Match PyTensor's Grad2F1Loop even after unused derivatives were pruned.
+
+    Each retained partial uses a reciprocal of its parameter plus the step
+    counter. Leave unfamiliar graphs to the ordinary ScalarLoop implementation.
+    """
+    if not isinstance(sop, psm.Grad2F1Loop):
+        return ()
+    from pytensor.graph.traversal import ancestors
+
+    fg = sop.fgraph
+    n, rem = divmod(len(fg.outputs) - 5, 3)
+    if rem or not 1 <= n <= 3 or len(fg.inputs) != 3 * n + 9:
+        return ()
+    params = {v: i for i, v in enumerate(fg.inputs[-5:-2])}
+    indices = []
+    for out in fg.outputs[:n]:
+        idx = {
+            params[v]
+            for t in ancestors([out])
+            if t.owner and isinstance(t.owner.op, ps.Reciprocal)
+            for v in ancestors(t.owner.inputs)
+            if v in params
+        }
+        if len(idx) != 1:
+            return ()
+        indices.append(idx.pop())
+    return indices
+
+
 def _flit(v) -> str:
     v = float(v)
     if math.isnan(v):
@@ -96,7 +139,7 @@ def _static_int(e):
     if not re.fullmatch(r"(?:[0-9+\-*() ,<]|//|max|min|if|else)+", e):
         return None
     try:
-        return int(eval(e, {"__builtins__": {}, "max": max, "min": min}))  # noqa: S307  (literals and operators only)
+        return int(eval(e, {"__builtins__": {}, "max": max, "min": min}))
     except Exception:  # noqa: BLE001
         return None
 
@@ -419,8 +462,8 @@ def _kve_order_ok(val):
 _ORDER_OPS = {
     psm.Ive: (_order_ok, "Ive[order not a constant integer in -2..2]"),
     psm.Jv: (_jv_order_ok, f"Jv[order not a constant integer in -{mm.JV_MAX_ORDER}..{mm.JV_MAX_ORDER}]"),
-    psm.Kve: (_kve_order_ok, f"Kve[order not a constant integer or half-integer in "
-                             f"-{mm.KV_MAX_ORDER}..{mm.KV_MAX_ORDER}]"),
+    psm.Kve: (_kve_order_ok, (f"Kve[order not a constant integer or half-integer in "
+                             f"-{mm.KV_MAX_ORDER}..{mm.KV_MAX_ORDER}]")),
 }
 
 
@@ -1051,7 +1094,7 @@ class Codegen:
                     p.materialize.add(k)
                     _ = tgt
             self.plans[node] = p
-            for _, (kind, prods, _info) in p.inlined.items():
+            for (kind, prods, _info) in p.inlined.values():
                 self.skip.update(prods)
             for lst in p.sums.values():
                 self.done.update(lst)
@@ -1081,7 +1124,7 @@ class Codegen:
         if v.type.ndim == 0:
             s = self.fresh("s")
             self.emit(f"var {s} = {ptr}[unsafe_offset=0]")
-            return Scal(s if dt != "bool" else s, dt)
+            return Scal(s, dt)
         return b
 
     # ------------------------------------------------------------ main
@@ -1183,7 +1226,7 @@ class Codegen:
             self.emit(f"{h}.unsafe_free()")
         total = " + ".join(self.arena_sizes) if self.arena_sizes else "8"
         try:
-            static_total = int(eval(total, {"max": max}))  # noqa: S307  (only literals)
+            static_total = int(eval(total, {"max": max}))
         except NameError:
             static_total = None
         if static_total is not None and static_total <= 8192:
@@ -1226,16 +1269,15 @@ class Codegen:
     def ensure(self, v):
         if v in self.vals:
             return
-        if isinstance(v, Constant):
-            if v.type.ndim == 0:
-                dt = v.type.dtype
-                if dt == "bool":
-                    self.vals[v] = Scal("True" if v.data else "False", "bool")
-                else:
-                    # integer 0-d constants only ever feed float arithmetic here (index constants
-                    # are read from v.data directly by Subtensor), so render them as Float64
-                    self.vals[v] = Scal(f"Float64({_flit(v.data)})", "float64")
-                return
+        if isinstance(v, Constant) and v.type.ndim == 0:
+            dt = v.type.dtype
+            if dt == "bool":
+                self.vals[v] = Scal("True" if v.data else "False", "bool")
+            else:
+                # integer 0-d constants only ever feed float arithmetic here (index constants
+                # are read from v.data directly by Subtensor), so render them as Float64
+                self.vals[v] = Scal(f"Float64({_flit(v.data)})", "float64")
+            return
         raise RuntimeError(f"value not computed: {v} (owner {v.owner})")
 
     def shape_of(self, v):
@@ -1282,7 +1324,7 @@ class Codegen:
             if isinstance(self.vals.get(x), RowGather) and not lazy_ok:
                 self.vals[x] = self.materialize_rows(self.vals[x])
         if isinstance(op, _ifelse.IfElse):
-            raise RuntimeError("IfElse nodes are emitted by ndcodegen_ifelse.emit_nodes")
+            raise RuntimeError("IfElse nodes are emitted by ndcodegen_ifelse.emit_nodes")  # noqa: TRY004 - internal compiler invariant
         if isinstance(op, _ifelse.BranchFence):
             self.vals[node.outputs[0]] = self.vals[node.inputs[0]]
             return
@@ -1547,6 +1589,19 @@ class Codegen:
         if sop.is_while:
             done = self.fresh("ld")
             self.emit(f"var {done} = {B}(fill=False)")
+            if partials := _hyp2f1_partials(sop):
+                # Evaluate negative z in transformed coordinates. Retire only
+                # successful lanes, keeping PyTensor's skip and fallback cases.
+                g = self.fresh("hg")
+                inputs = ", ".join(f"{name}[l]" for name in names[-5:-1])
+                self.emit(f"comptime for l in range({w}):")
+                self.emit(f"    if {act}[l] and {names[-1]}[l] < 0.0:")
+                self.emit(f"        var {g} = _hy_grad_neg({inputs})")
+                self.emit(f"        if {g}[3]:")
+                for carry, idx in zip(carries, partials):
+                    self.emit(f"            {carry}[l] = {g}[{idx}]")
+                self.emit(f"            {done}[l] = True")
+                self.emit(f"            {act}[l] = False")
         self.emit(f"while {act}.reduce_or():")
         self.ind += 1
         outs = self.inner_graph(fg, dict(zip(fg.inputs, names)), w)
@@ -1630,7 +1685,6 @@ class Codegen:
 
     def fused_loop(self, p: Plan):
         node = p.node
-        fg = self.fg
         o0 = node.outputs[0]
         # loop length: first non-broadcast 1-D input or inlined producer
         n = None
@@ -1953,7 +2007,7 @@ class Codegen:
             srow = Buf(sbuf.ptr, "float64", [sbuf.shape[-1]], [sbuf.strides[-1]], soff)
         rrow = None
         if red is not None:
-            rnode, rptr, rbuf, raxes = red
+            _rnode, rptr, rbuf, raxes = red
             rkeep = [ix for ix, d in zip(outer, odims) if d not in raxes]
             if va in raxes:                  # last axis summed: accumulate, add to one output cell
                 acc = self.fresh("acc")
@@ -2035,7 +2089,6 @@ class Codegen:
         the base's pending ancestors before ``v``'s producer (when the base does not depend on
         it), so the row-scatter fusion finds the base computed. Phase 14."""
         from pytensor.graph.traversal import ancestors
-        fg = self.fg
         pos = {n: i for i, n in enumerate(order)}
         pull = {}                               # value producer -> nodes to emit before it
         for c in order:
@@ -2100,7 +2153,7 @@ class Codegen:
                 or len(c.inputs) != 3 or c in self.plans:
             return None
         base, _, idx = c.inputs
-        if getattr(c.op, "idx_list", None) not in (None, (0,)) and not str(getattr(c.op, "idx_list", "")) == "(0,)":
+        if getattr(c.op, "idx_list", None) not in (None, (0,)) and str(getattr(c.op, "idx_list", "")) != "(0,)":
             return None
         if not (isinstance(idx, Constant) and idx.type.ndim == 1 and idx.type.dtype.startswith(("int", "uint"))):
             return None
@@ -2175,7 +2228,7 @@ class Codegen:
             self.vals[o] = val if isinstance(val, Scal) else val.scal
             return
         if isinstance(val, Virtual):
-            raise RuntimeError("Sum of virtual value not fused")
+            raise RuntimeError("Sum of virtual value not fused")  # noqa: TRY004 - internal compiler invariant
         nd = val.ndim
         axes = tuple(range(nd)) if axis is None else tuple(a % nd for a in axis)
         if isinstance(val, Buf) and nd >= 1 and val.dtype == "float64" and val.strides[-1] == "1" \
@@ -2649,9 +2702,9 @@ def {name}_logp_grad(
 """
     so, srcf = _compile_source(name, src)
     consts = [(c, cg.const_order.get(c, "C"), cg.const_dtype[c]) for c in cg.consts]
-    info = dict(consts=consts, out_shapes=cg.output_shape_exprs, in_shape_names=cg.input_shape_names,
-                in_int_names=cg.input_int_names, dyn_out=cg.dyn_out,
-                source=src, src_path=srcf)
+    info = {"consts": consts, "out_shapes": cg.output_shape_exprs, "in_shape_names": cg.input_shape_names,
+                "in_int_names": cg.input_int_names, "dyn_out": cg.dyn_out,
+                "source": src, "src_path": srcf}
     return so, info
 
 
@@ -2666,7 +2719,7 @@ def _compile_source(name, src):
         mojo = find_mojo()
         tmp = so.with_name(f"{so.name}.{os.getpid()}.tmp")
         r = subprocess.run([mojo, "build", str(srcf), "--emit", "shared-lib", "-o", str(tmp)],
-                           capture_output=True, text=True, env=mojo_env(mojo))
+                           check=False, capture_output=True, text=True, env=mojo_env(mojo))
         if r.returncode == 0 and tmp.exists():
             os.replace(tmp, so)
         if r.returncode != 0 or not so.exists():
@@ -2837,5 +2890,5 @@ def missing_ops(fgraph, const_masks=True, inner=False):
 
 
 from . import ndcodegen_ext as _ext  # noqa: E402  (extension ops; imported last, it uses this module)
-from . import ndcodegen_scan as _scan  # noqa: E402  (Scan / Split / CAReduce[OR])
 from . import ndcodegen_ifelse as _ifelse  # noqa: E402  (IfElse: lazy if / else blocks)
+from . import ndcodegen_scan as _scan  # noqa: E402  (Scan / Split / CAReduce[OR])

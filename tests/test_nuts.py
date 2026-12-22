@@ -1,14 +1,28 @@
 """Phase 2: NUTS via nuts-rs + Mojo C ABI vs nutpie (numba), fixed seeds, MC-error tolerances."""
-import functools, pathlib, subprocess, sys
+import functools
+import pathlib
+import subprocess
+import sys
+
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "bench"))
-from nuts_bench.runners import (BIN, CAPI, assert_posteriors_agree, compile_nutpie,  # noqa: E402
-                                es8_constrained, es8_from_nutpie, nutpie_posterior, run_mojo, run_nutpie,
-                                summarize)
-from pytensor_mojo import eight_schools_ref as es8, hlr_ref  # noqa: E402
+from nuts_bench.runners import (  # noqa: E402
+    BIN,
+    CAPI,
+    assert_posteriors_agree,
+    compile_nutpie,
+    es8_constrained,
+    es8_from_nutpie,
+    nutpie_posterior,
+    run_mojo,
+    run_nutpie,
+    summarize,
+)
+from pytensor_mojo import eight_schools_ref as es8  # noqa: E402
+from pytensor_mojo import hlr_ref  # noqa: E402
 from pytensor_mojo._paths import lib_name  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not BIN.exists(), reason="build sampler: cargo build --release")
@@ -71,6 +85,7 @@ def hlr_run(lib, sym, data, model, d, nutpie_divergences=True):
 def test_settings_match_nutpie_defaults():
     """The Rust driver's nuts-rs settings equal nutpie's Diag settings (except chains/tune/draws/seed)."""
     import json
+
     from nutpie import _lib
     nut = _lib.PyNutsSettings.Diag(1).as_dict()["settings"]
     r = run_mojo(CAPI / lib_name("es8"), "es8", chains=1, tune=10, draws=10)
@@ -83,6 +98,7 @@ def test_settings_match_nutpie_defaults():
 def test_low_rank_settings_match_nutpie_defaults():
     """--mass-matrix low-rank gives nutpie's LowRank settings (except chains/tune/draws/seed)."""
     import json
+
     from nutpie import _lib
     nut = _lib.PyNutsSettings.LowRank(1).as_dict()["settings"]
     r = run_mojo(CAPI / lib_name("es8"), "es8", chains=1, tune=10, draws=10,
@@ -97,6 +113,7 @@ def test_rust_driver_draw_mass_matrix_is_nutpie_draw_diag():
     # --mass-matrix draw is nutpie's Diag settings with the gradient-based estimate off
     # (nutpie.sample(..., adaptation="draw_diag")); issue #29.
     import json
+
     from nutpie import _lib
     nut = _lib.PyNutsSettings.Diag(1).as_dict()["settings"]
     nut["adapt_options"]["mass_matrix_options"]["use_grad_based_estimate"] = False
@@ -111,7 +128,7 @@ def test_rust_driver_draw_mass_matrix_is_nutpie_draw_diag():
 def test_rust_driver_rejects_bad_mass_matrix_and_maxdepth():
     for args, msg in ((("--mass-matrix", "dense"), "diag, draw or low-rank"), (("--maxdepth", "0"), "maxdepth")):
         p = subprocess.run([str(BIN), "--lib", str(CAPI / lib_name("es8")), "--model", "es8", *args],
-                           capture_output=True, text=True)
+                           check=False, capture_output=True, text=True)
         assert p.returncode != 0 and msg in p.stderr, p.stderr
 
 
@@ -123,7 +140,7 @@ def es8_runs():
 
 
 def test_es8_posterior_matches_nutpie(es8_runs):
-    r, sm, sn, div_n = es8_runs
+    _r, sm, sn, _div_n = es8_runs
     print({k: (round(sm[k]["mean"], 3), round(sn[k]["mean"], 3), round(sm[k]["ess_bulk"])) for k in sm})
     compare(es8_run(CAPI / lib_name("es8"), "es8", first=(sm, sn)), "es8")
 
@@ -147,14 +164,14 @@ def test_hlr_posterior_matches_nutpie_and_truth():
 
 def test_rust_driver_rejects_bad_symbol():
     p = subprocess.run([str(BIN), "--lib", str(CAPI / lib_name("es8")), "--model", "nope"],
-                       capture_output=True, text=True)
+                       check=False, capture_output=True, text=True)
     assert p.returncode != 0 and "nope_dim" in p.stderr
 
 
 # ---------------------------------------------------------------- Phase 3: generated kernels
 def _gen(model, name):
     from pytensor_mojo.ndlinker import compile_model_capi
-    so, data, dim, _ = compile_model_capi(model, name)
+    so, data, _dim, _ = compile_model_capi(model, name)
     return so, data
 
 

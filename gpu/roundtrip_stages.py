@@ -46,17 +46,17 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "gpu"), str(ROOT / "bench")]
 
 VARIANTS = {
-    "baseline": dict(device_reduce=False, host_buffers=False),   # the generator before issue #63
-    "device_reduce": dict(device_reduce=True, host_buffers=False),
-    "host_buffers": dict(device_reduce=False, host_buffers=True),
-    "both": dict(device_reduce=True, host_buffers=True),
+    "baseline": {"device_reduce": False, "host_buffers": False},   # the generator before issue #63
+    "device_reduce": {"device_reduce": True, "host_buffers": False},
+    "host_buffers": {"device_reduce": False, "host_buffers": True},
+    "both": {"device_reduce": True, "host_buffers": True},
     "default": {},                                                # what sample(device="gpu") builds
 }
 
 
 def _stats(xs):
     xs = np.asarray(xs, float)
-    return dict(median=round(float(np.median(xs)), 2), min=round(float(np.min(xs)), 2))
+    return {"median": round(float(np.median(xs)), 2), "min": round(float(np.min(xs)), 2)}
 
 
 def _wall_us(f, reps, warm=5):
@@ -72,6 +72,7 @@ def _wall_us(f, reps, warm=5):
 
 def data_case(which, n, variant, dtype, reps):
     import generated_check as gcheck
+
     from pytensor_mojo import gpucodegen as gc
     model = gcheck.MODELS[which](n)
     opts = VARIANTS[variant]
@@ -80,7 +81,7 @@ def data_case(which, n, variant, dtype, reps):
     q = np.random.default_rng(0).normal(scale=0.3, size=dim)
     g = gc.GpuModel(so, name, data, dim)
     try:
-        rc, lp, grad = g(q)
+        rc, lp, _grad = g(q)
         assert rc == 0, rc
         plain = _wall_us(lambda: g(q), reps)
     finally:
@@ -117,17 +118,18 @@ def data_case(which, n, variant, dtype, reps):
     up = sum(k["n_scalars"] + k["rows"] * k["uploads"] for k in kerns) * itemsize
     down = sum((k["device_reduce"] * gc.BLOCK or k["n_threads"] * k["n_partials"])
                + k["rows"] * sum(k.get("readback", [])) for k in kerns) * itemsize
-    return dict(path="large_data", model=which, rows=n, dim=dim, dtype=dtype, variant=variant, options=info["options"],
-                device_reduce=[k["device_reduce"] for k in kerns],
-                gpu_loops=len(kerns), threads=[k["n_threads"] for k in kerns],
-                partials_per_thread=[k["n_partials"] for k in kerns],
-                bytes_up_per_call=up, bytes_down_per_call=down,
-                call_us=_stats(plain), profiled_call_us=_stats(prof_call), sync_empty_us=round(sync, 2),
-                stages_us=stages, logp_diff_profiled=float(abs(lp2 - lp)))
+    return {"path": "large_data", "model": which, "rows": n, "dim": dim, "dtype": dtype, "variant": variant, "options": info["options"],
+                "device_reduce": [k["device_reduce"] for k in kerns],
+                "gpu_loops": len(kerns), "threads": [k["n_threads"] for k in kerns],
+                "partials_per_thread": [k["n_partials"] for k in kerns],
+                "bytes_up_per_call": up, "bytes_down_per_call": down,
+                "call_us": _stats(plain), "profiled_call_us": _stats(prof_call), "sync_empty_us": round(sync, 2),
+                "stages_us": stages, "logp_diff_profiled": float(abs(lp2 - lp))}
 
 
 def chain_case(which, chains, dtype, reps, n_leap):
     import chains_check
+
     from pytensor_mojo import gpu_chains as gch
     from pytensor_mojo.sample import initial_point
     model = chains_check.models()[which]()
@@ -163,24 +165,24 @@ def chain_case(which, chains, dtype, reps, n_leap):
         res["sampling_transition_us"] = _wall_us(lambda: (step(False), cm.positions(pos)), reps)
     finally:
         cm.close()
-    return dict(path="many_chains", model=which, chains=chains, dim=D, dtype=dtype, n_leapfrog=n_leap,
-                bytes_mass=D * cm.dtype.itemsize, bytes_accept=chains * cm.dtype.itemsize,
-                bytes_positions=chains * D * cm.dtype.itemsize,
-                stages_us={k: _stats(v) for k, v in res.items()})
+    return {"path": "many_chains", "model": which, "chains": chains, "dim": D, "dtype": dtype, "n_leapfrog": n_leap,
+                "bytes_mass": D * cm.dtype.itemsize, "bytes_accept": chains * cm.dtype.itemsize,
+                "bytes_positions": chains * D * cm.dtype.itemsize,
+                "stages_us": {k: _stats(v) for k, v in res.items()}}
 
 
 def machine():
-    out = dict(platform=platform.platform(), processor=platform.processor() or platform.machine())
+    out = {"platform": platform.platform(), "processor": platform.processor() or platform.machine()}
     try:
         r = subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"],
-                           capture_output=True, text=True, timeout=10)
+                           check=False, capture_output=True, text=True, timeout=10)
         if r.returncode == 0:
             out["gpu"] = r.stdout.strip()
     except (OSError, subprocess.SubprocessError):
         pass
     if sys.platform == "darwin":
         try:
-            r = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True)
+            r = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], check=False, capture_output=True, text=True)
             out["gpu"] = r.stdout.strip() + " (integrated GPU, Metal)"
         except OSError:
             pass
@@ -223,9 +225,9 @@ def main():
             print(f"{a.chain_model:<12} chains={c:>7,} {_fmt(r['stages_us'])}", flush=True)
     if a.json:
         pathlib.Path(a.json).parent.mkdir(parents=True, exist_ok=True)
-        pathlib.Path(a.json).write_text(json.dumps(dict(
-            issue=63, dtype=dtype, reps=a.reps, statistic="median and min over reps, in microseconds",
-            machine=machine(), argv=sys.argv[1:], results=results), indent=1) + "\n")
+        pathlib.Path(a.json).write_text(json.dumps({
+            "issue": 63, "dtype": dtype, "reps": a.reps, "statistic": "median and min over reps, in microseconds",
+            "machine": machine(), "argv": sys.argv[1:], "results": results}, indent=1) + "\n")
 
 
 if __name__ == "__main__":

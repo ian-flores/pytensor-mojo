@@ -3,14 +3,20 @@ CPU Mojo reference.
 
 Usage: python gpu/run_gpu_check.py [--float64] [n ...]
 """
-import pathlib, subprocess, sys, tempfile, time
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
+
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "mojo_src")]
 import eight_schools as es  # noqa: E402
-from pytensor_mojo.eight_schools_ref import J, SIGMA, Y  # noqa: E402
+
 from pytensor_mojo._paths import lib_name  # noqa: E402
+from pytensor_mojo.eight_schools_ref import SIGMA, J, Y  # noqa: E402
 
 D = J + 2
 SRC = ROOT / "gpu" / "eight_schools_gpu.mojo"
@@ -41,7 +47,7 @@ class GpuBatch:
         lib = pathlib.Path(tempfile.gettempdir()) / lib_name(f"pytensor_mojo_es8gpu_{dtype}")
         if not lib.exists() or lib.stat().st_mtime < CAPI_SRC.stat().st_mtime:
             r = subprocess.run(["mojo", "build", str(src), "--emit", "shared-lib", "-o", str(lib)],
-                               capture_output=True, text=True)
+                               check=False, capture_output=True, text=True)
             if r.returncode != 0 or not lib.exists():
                 raise RuntimeError(f"mojo build failed:\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
         self.lib, self.n, self.dtype = ctypes.CDLL(str(lib)), n, np.dtype(dtype)
@@ -91,9 +97,9 @@ def run(n, scale=1.0, seed=0, dtype="float32"):
     L, G, cpu_s = cpu_ref(Q32.astype(np.float64))
     lp_rel = np.abs(L32 - L) / np.abs(L)
     g_rel = np.max(np.abs(G32 - G), axis=1) / np.maximum(np.max(np.abs(G), axis=1), 1e-300)
-    return dict(n=n, scale=scale, dtype=dtype, gpu=out, cpu_ns_per_point=cpu_s / n * 1e9,
-                lp_max_rel=float(lp_rel.max()), lp_median_rel=float(np.median(lp_rel)),
-                g_max_normrel=float(g_rel.max()), finite=bool(np.isfinite(L32).all() and np.isfinite(G32).all()))
+    return {"n": n, "scale": scale, "dtype": dtype, "gpu": out, "cpu_ns_per_point": cpu_s / n * 1e9,
+                "lp_max_rel": float(lp_rel.max()), "lp_median_rel": float(np.median(lp_rel)),
+                "g_max_normrel": float(g_rel.max()), "finite": bool(np.isfinite(L32).all() and np.isfinite(G32).all())}
 
 
 if __name__ == "__main__":

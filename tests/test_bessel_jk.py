@@ -13,7 +13,11 @@ maxima in docs/accuracy.md:
   * exp(x) K_v(x): orders 0, 1, 2, +-0.5 <= 5 ulp (3.9), +-2.5, +-4.5 <= 6 (4.6), 7 <= 9 (6.9),
     49.5, 50 <= 35 ulp (28.9): the upward recurrence rounds once per unit of order.
 """
-import os, pathlib, subprocess, sys
+import os
+import pathlib
+import subprocess
+import sys
+
 import numpy as np
 import pytensor
 import pytensor.tensor as pt
@@ -24,6 +28,7 @@ from pytensor.compile.mode import Mode
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
 import bessel_jk_accuracy as acc  # noqa: E402
+
 from pytensor_mojo.ndcodegen import missing_ops  # noqa: E402
 from pytensor_mojo.ndlinker import MOJO_ND  # noqa: E402
 
@@ -130,5 +135,5 @@ def test_kernels_are_the_same_under_libm_flag():
             "from pytensor_mojo import mojo_math as mm;"
             "print(mm.LIBM, mm.call('j0', 'W', 'x'), mm.call('j1', 'W', 'x'))")
     env = dict(os.environ, PYTENSOR_MOJO_LIBM="1")
-    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True).stdout
+    out = subprocess.run([sys.executable, "-c", code], check=False, cwd=ROOT, env=env, capture_output=True, text=True).stdout
     assert out.split() == ["True", "sj0[W](x)", "sj1[W](x)"]

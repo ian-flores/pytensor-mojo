@@ -1,9 +1,12 @@
 """Q1: per-call overhead and throughput of Python -> Mojo calls vs NumPy/C-ext baselines."""
-import sys, timeit, pathlib
+import pathlib
+import sys
+import timeit
+
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "mojo_src"))
-import q1_mod  # noqa: E402
+import q1_mod
 
 
 def t(stmt, number, g, repeat=7):
@@ -15,7 +18,7 @@ def main():
     addr = x.ctypes.data
     def pyfunc(a):
         return a
-    g = dict(q1_mod=q1_mod, x=x, addr=addr, np=np, pyfunc=pyfunc, math=__import__("math"))
+    g = {"q1_mod": q1_mod, "x": x, "addr": addr, "np": np, "pyfunc": pyfunc, "math": __import__("math")}
     N = 200_000
     rows = [
         ("python def f(x): return x", t("pyfunc(x)", N, g)),
@@ -45,9 +48,9 @@ def main():
         assert np.isclose(q1_mod.sum_ptr(aa, n), a.sum(), rtol=1e-9)
         out[:] = 0; q1_mod.axpy_ptr(2.0, aa, ba, oa, n)
         assert np.allclose(out, 2.0 * a + b)
-        def np_axpy():
+        def np_axpy(a=a, b=b, out=out):
             np.multiply(a, 2.0, out=out); np.add(out, b, out=out)
-        g2 = dict(q1_mod=q1_mod, a=a, b=b, out=out, np_axpy=np_axpy, aa=aa, ba=ba, oa=oa, n=n)
+        g2 = {"q1_mod": q1_mod, "a": a, "b": b, "out": out, "np_axpy": np_axpy, "aa": aa, "ba": ba, "oa": oa, "n": n}
         num = max(3, int(2e6 // max(n, 1)))
         r = [t("a.sum()", num, g2, 5), t("q1_mod.sum_span(a)", num, g2, 5), t("q1_mod.sum_ptr(aa, n)", num, g2, 5),
              t("np_axpy()", num, g2, 5), t("q1_mod.axpy_span(2.0, a, b, out)", num, g2, 5),

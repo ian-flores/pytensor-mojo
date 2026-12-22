@@ -9,6 +9,7 @@ them with ``python bench/posteriordb/sweep.py --fetch``. Tests skip when they ar
 no network access is needed at test time.
 """
 import importlib.util
+import json
 import os
 import pathlib
 import sys
@@ -73,6 +74,108 @@ def test_fast_subset_matches_pymc(name):
 @pytest.mark.parametrize("name", SCAN)
 def test_scan_posteriors_match_pymc(name):
     test_fast_subset_matches_pymc(name)
+
+
+def test_hierarchical_excluded_from_reference_sampling():
+    assert len(M.HIERARCHICAL) == 10 and M.HIERARCHICAL.keys().isdisjoint(M.MODELS)
+    name, port = next(iter(M.HIERARCHICAL.items()))
+    with pytest.raises(ValueError, match="lack reference draws"):
+        sweep.run_one(name, port=port)
+
+
+@pytest.fixture
+def pilot(tmp_path, monkeypatch):
+    """Exercise checkpointing without fitting models or downloading data."""
+    path = tmp_path / "pilot.json"
+    calls = []
+
+    def run_one(name, *, do_sample, seed, reps):
+        calls.append(name)
+        row = {"posterior": name, "family": "test", "dim": 1, "compiles": True, "missing_tensor": [], "missing_scalar": [],
+                   "matches_pymc": True, "pymc_check": {"match": True}}
+        if do_sample:
+            timing = {"sampler_s": 1, "sampler_s_runs": [1] * reps}
+            row.update(mojo=timing, nutpie=timing, speedup=1, matches_reference=False)
+        return row
+
+    def run(*args, names=FAST[:2]):
+        monkeypatch.setattr(sys, "argv", ["sweep.py", "--models", ",".join(names), "--out", str(path), *args])
+        sweep.main()
+        return json.loads(path.read_text())
+
+    monkeypatch.setattr(M, "available", lambda name: True)
+    monkeypatch.setattr(sweep, "run_one", run_one)
+    return run, path, calls
+
+
+def test_resume_after_interruption(pilot, monkeypatch):
+    run, path, calls = pilot
+    run_one = sweep.run_one
+
+    def interrupt(name, **kwargs):
+        if name == FAST[1]:
+            raise KeyboardInterrupt
+        return run_one(name, **kwargs)
+
+    monkeypatch.setattr(sweep, "run_one", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        run()
+    saved = json.loads(path.read_text())["results"]
+    assert [r["posterior"] for r in saved] == FAST[:1]
+    monkeypatch.setattr(sweep, "run_one", run_one)
+    assert run("--resume")["results"][0] == saved[0]
+    assert calls == FAST[:2]  # a complete measurement can disagree with the reference
+    run()
+    assert calls == FAST[:2] * 2  # a fresh invocation replaces previous records
+
+
+def test_resume_retries_failed_records_without_losing_later_rows(pilot):
+    run, path, calls = pilot
+    doc = run("--resume")
+    doc["results"][0]["mojo"] = {"error": "interrupted"}
+    path.write_text(json.dumps(doc))
+    rows = run("--resume")["results"]
+    assert calls == FAST[:2] + FAST[:1]
+    assert rows[1] == doc["results"][1] and "error" not in rows[0]["mojo"]
+
+
+def test_resume_rejects_incompatible_metadata_and_preserves_checkpoint(pilot):
+    run, path, calls = pilot
+    run("--no-sample")
+    run("--no-sample", "--resume")
+    original = path.read_bytes()
+    for args in [[], ["--no-sample", "--seed", "2"], ["--no-sample", "--reps", "1"]]:
+        with pytest.raises(ValueError, match="incompatible"):
+            run("--resume", *args)
+    with pytest.raises(ValueError, match="other posteriors"):
+        run("--resume", "--no-sample", names=FAST[:1])
+    with pytest.raises(TypeError):
+        sweep._write_json(path, {"not_json": object()})
+    assert calls == FAST[:2] and path.read_bytes() == original
+
+
+def test_merge_remains_an_explicit_partial_replacement(pilot):
+    run, _, calls = pilot
+    before = run()
+    after = run("--merge", "--no-sample", names=FAST[:1])
+    assert after["meta"] == before["meta"]
+    assert "mojo" not in after["results"][0] and after["results"][1] == before["results"][1]
+    with pytest.raises(SystemExit):
+        run("--merge", "--resume")
+    assert calls == FAST[:2] + FAST[:1]
+
+
+@pytest.mark.parametrize("name", list(M.HIERARCHICAL))
+def test_hierarchical_radon_matches_pymc(name):
+    if not (M.pdb_root() / "data" / "data" / "radon_mn.json.zip").exists():
+        pytest.skip("Minnesota radon data not cached (python bench/posteriordb/sweep.py --fetch)")
+    info = M.posterior_info(name)
+    assert info["reference_posterior_name"] is None
+    result = sweep.run_one(name, do_sample=False, port=M.HIERARCHICAL[name])
+    assert result["dim"] == sum(info["dimensions"].values())
+    assert result["matches_pymc"], result
+    chk = result["pymc_check"]
+    assert chk["n_points"] == chk["n_finite"] == 20 and chk["n_nonfinite_grad"] == 0, chk
 
 
 @pytest.mark.skipif(not FULL, reason="set PYTENSOR_MOJO_POSTERIORDB_FULL=1 for the full sweep")

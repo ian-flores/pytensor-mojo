@@ -1,5 +1,8 @@
 """Docs: generated tables and figures match the code and results; documented examples run."""
-import pathlib, subprocess, sys
+import pathlib
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
@@ -8,7 +11,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 def test_generated_docs_are_up_to_date():
     r = subprocess.run([sys.executable, str(ROOT / "docs" / "gen" / "build_assets.py"), "--check"],
-                       cwd=ROOT, capture_output=True, text=True)
+                       check=False, cwd=ROOT, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
 
 
@@ -26,6 +29,7 @@ def test_home_page_example_runs():
     """The example on docs/index.md, verbatim apart from smaller tune/draws."""
     sys.path.insert(0, str(ROOT))
     import pymc as pm
+
     from pytensor_mojo.sample import sample
     y = np.random.default_rng(0).normal(3.0, 2.0, size=200)
     with pm.Model() as model:

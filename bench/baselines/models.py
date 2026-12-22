@@ -49,7 +49,7 @@ def _poisson_data(N, K, seed=0):
     X = r.normal(scale=0.3, size=(N, K))
     beta = r.normal(scale=0.5, size=K)
     y = r.poisson(np.exp(1.0 + X @ beta))
-    return dict(N=N, K=K, X=X, y=y.astype(int))
+    return {"N": N, "K": K, "X": X, "y": y.astype(int)}
 
 
 def _robust_data(N, K, seed=0):
@@ -57,7 +57,7 @@ def _robust_data(N, K, seed=0):
     X = r.normal(size=(N, K))
     beta = r.normal(size=K)
     y = 0.5 + X @ beta + 0.7 * r.standard_t(3, size=N)
-    return dict(N=N, K=K, X=X, y=y)
+    return {"N": N, "K": K, "X": X, "y": y}
 
 
 def _beta_binomial_data(G, seed=0):
@@ -65,13 +65,13 @@ def _beta_binomial_data(G, seed=0):
     n = r.integers(5, 60, size=G)
     p = r.beta(2.0, 5.0, size=G)
     y = r.binomial(n, p)
-    return dict(G=G, n=n.astype(int), y=y.astype(int))
+    return {"G": G, "n": n.astype(int), "y": y.astype(int)}
 
 
 def _hier_data(N, G, K, seed=0):
     from pytensor_mojo import hlr_ref
     d = hlr_ref.make_data(N=N, G=G, K=K, seed=seed)
-    return d, dict(N=N, G=G, K=K, X=d["X"], y=d["y"], g=(d["g"] + 1).astype(int))
+    return d, {"N": N, "G": G, "K": K, "X": d["X"], "y": d["y"], "g": (d["g"] + 1).astype(int)}
 
 
 def _mmm_stan_data(G, T, C, L, seed=0):
@@ -80,8 +80,8 @@ def _mmm_stan_data(G, T, C, L, seed=0):
     # xl[g, t, l, c] -> xl[c][(g, t) row, l], rows region-major as in the Stan program
     xl = np.ascontiguousarray(d["xl"].transpose(3, 0, 1, 2).reshape(C, G * T, L))
     gi, ti = np.meshgrid(np.arange(G), np.arange(T), indexing="ij")
-    return dict(G=G, T=T, C=C, L=L, xl=xl, F=d["F"], trend=d["trend"], y=d["y"].reshape(G * T),
-                gi=(gi.reshape(-1) + 1).astype(int), ti=(ti.reshape(-1) + 1).astype(int))
+    return {"G": G, "T": T, "C": C, "L": L, "xl": xl, "F": d["F"], "trend": d["trend"], "y": d["y"].reshape(G * T),
+                "gi": (gi.reshape(-1) + 1).astype(int), "ti": (ti.reshape(-1) + 1).astype(int)}
 
 
 # ---------------------------------------------------------------- the eight models
@@ -108,7 +108,7 @@ def beta_binomial(G=200):
 
 def eight_schools():
     from pytensor_mojo import eight_schools_ref as es8
-    return es8.build_model(), "eight_schools.stan", dict(J=es8.J, y=es8.Y, sigma=es8.SIGMA)
+    return es8.build_model(), "eight_schools.stan", {"J": es8.J, "y": es8.Y, "sigma": es8.SIGMA}
 
 
 def poisson_glm_large(N=1_000_000, K=10):
@@ -132,8 +132,8 @@ MODELS = {f.__name__: f for f in (hier_regression, poisson_glm, robust_studentt,
 SMALL = ["hier_regression", "poisson_glm", "robust_studentt", "beta_binomial", "eight_schools"]
 LARGE = ["poisson_glm_large", "hier_regression_large", "geo_mmm_large"]
 # reduced sizes for checking the large Stan programs quickly (launch_models' "small" sizes)
-REDUCED = {"poisson_glm_large": dict(N=10_000, K=10), "hier_regression_large": dict(N=10_000, G=200, K=10),
-           "geo_mmm_large": dict(G=5, T=104, C=4, L=8)}
+REDUCED = {"poisson_glm_large": {"N": 10_000, "K": 10}, "hier_regression_large": {"N": 10_000, "G": 200, "K": 10},
+           "geo_mmm_large": {"G": 5, "T": 104, "C": 4, "L": 8}}
 
 
 def build(name, **size):

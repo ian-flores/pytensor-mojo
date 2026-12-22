@@ -8,14 +8,20 @@ Models (all compiled from the PyMC model by ndcodegen; nothing hand-written):
 Posteriors are compared in the unconstrained space (nutpie store_unconstrained=True), so no
 per-model back-transforms are needed. Usage: python bench/phase4_sampling.py [--reps 5]
 """
-import argparse, json, pathlib, sys, time
+import argparse
+import json
+import pathlib
+import sys
+import time
+
 import numpy as np
 import pymc as pm
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
-from nuts_bench.runners import compile_nutpie, run_mojo, summarize  # noqa: E402
 from phase2_nuts import mojo_kernel_us, numba_kernel_us  # noqa: E402
+
+from nuts_bench.runners import compile_nutpie, run_mojo, summarize  # noqa: E402
 from pytensor_mojo.ndlinker import compile_model_capi  # noqa: E402
 
 f64 = np.float64
@@ -95,23 +101,23 @@ def bench_one(name, reps, chains):
     gen_build = time.perf_counter() - t
     sym = "p4s_" + name.split("_")[0]
     cm, nut_compile = compile_nutpie(model)
-    res = dict(model=name, dim=dim, gen_build_s=gen_build, nutpie_compile_s=nut_compile,
-               gen_kernel_us=mojo_kernel_us(so, sym, data), numba_kernel_us=numba_kernel_us(model), rows=[])
+    res = {"model": name, "dim": dim, "gen_build_s": gen_build, "nutpie_compile_s": nut_compile,
+               "gen_kernel_us": mojo_kernel_us(so, sym, data), "numba_kernel_us": numba_kernel_us(model), "rows": []}
     for rep in range(reps):
         seed = 200 + rep
         r = run_mojo(so, sym, chains=chains, seed=seed, data=data)
         sm = summarize(as_post(r["draws"]))
-        res["rows"].append(dict(impl="generated-mojo+nuts-rs", seconds=r["sample_seconds"], grad_evals=r["n_steps_total"],
-                                min_ess=min(v["ess_bulk"] for v in sm.values()), max_rhat=max(v["rhat"] for v in sm.values()),
-                                divergences=r["divergences"]))
+        res["rows"].append({"impl": "generated-mojo+nuts-rs", "seconds": r["sample_seconds"], "grad_evals": r["n_steps_total"],
+                                "min_ess": min(v["ess_bulk"] for v in sm.values()), "max_rhat": max(v["rhat"] for v in sm.values()),
+                                "divergences": r["divergences"]})
         tr, sec = run_nutpie_u(cm, model, chains, seed)
         sn = summarize(as_post(nutpie_unconstrained(tr, model)))
         ss = tr["sample_stats"]; ws = tr["warmup_sample_stats"]
         _, sec_raw = run_nutpie_u(cm, model, chains, seed, raw=True)
-        res["rows"].append(dict(impl="nutpie-numba", seconds=sec_raw, seconds_full=sec,
-                                grad_evals=int(ss["n_steps"].values.sum() + ws["n_steps"].values.sum()),
-                                min_ess=min(v["ess_bulk"] for v in sn.values()), max_rhat=max(v["rhat"] for v in sn.values()),
-                                divergences=int(ss["diverging"].values.sum())))
+        res["rows"].append({"impl": "nutpie-numba", "seconds": sec_raw, "seconds_full": sec,
+                                "grad_evals": int(ss["n_steps"].values.sum() + ws["n_steps"].values.sum()),
+                                "min_ess": min(v["ess_bulk"] for v in sn.values()), "max_rhat": max(v["rhat"] for v in sn.values()),
+                                "divergences": int(ss["diverging"].values.sum())})
     return res
 
 

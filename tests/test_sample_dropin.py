@@ -78,8 +78,8 @@ def _assert_same_layout(ours, ref):
 @pytest.mark.parametrize("make", [_grouped_model, _matrix_model])
 def test_output_layout_matches_pm_sample(make):
     m = make()
-    kw = dict(draws=60, tune=80, chains=2, random_seed=4, progressbar=False,
-              idata_kwargs={"log_likelihood": True, "include_transformed": True})
+    kw = {"draws": 60, "tune": 80, "chains": 2, "random_seed": 4, "progressbar": False,
+              "idata_kwargs": {"log_likelihood": True, "include_transformed": True}}
     with m, warnings.catch_warnings():
         warnings.simplefilter("ignore", FutureWarning)     # pm.sample: log_likelihood deprecation
         ref = pm.sample(nuts_sampler="pymc", **kw)
@@ -162,7 +162,7 @@ def test_defaults_unchanged_for_existing_callers(monkeypatch):
 def test_random_seed_forms(monkeypatch):
     cap = _Capture(monkeypatch)
     m = _small_model("rs")
-    kw = dict(chains=1, tune=50, draws=20, return_raw=True)
+    kw = {"chains": 1, "tune": 50, "draws": 20, "return_raw": True}
     sample(m, random_seed=np.random.default_rng(5), **kw)
     sample(m, random_seed=np.random.default_rng(5), **kw)
     sample(m, random_seed=[1, 2], **kw)
@@ -214,7 +214,7 @@ def test_convergence_warnings_like_pm_sample(caplog):
     msgs = [r.getMessage() for r in caplog.records if r.name.startswith("pymc")]
     assert any("divergences after tuning" in s for s in msgs), msgs
     assert any("at least 4 chains" in s for s in msgs), msgs
-    for quiet_kw in (dict(quiet=True), dict(compute_convergence_checks=False)):
+    for quiet_kw in ({"quiet": True}, {"compute_convergence_checks": False}):
         caplog.clear()
         with caplog.at_level(logging.INFO, logger="pymc"):
             sample(m, chains=2, tune=100, draws=100, max_energy_error=0.01, **quiet_kw)
@@ -224,7 +224,7 @@ def test_convergence_warnings_like_pm_sample(caplog):
 @needs_sampler
 def test_nuts_options_ignored_and_rejected_arguments():
     m = _small_model("na")
-    kw = dict(chains=1, tune=30, draws=10, return_raw=True)
+    kw = {"chains": 1, "tune": 30, "draws": 10, "return_raw": True}
     ta = lambda r: r["settings"]["adapt_options"]["step_size_settings"]["target_accept"]  # noqa: E731
     assert ta(sample(m, nuts={"target_accept": 0.9}, **kw)) == 0.9
     assert ta(sample(m, nuts_sampler_kwargs={"target_accept": 0.7}, **kw)) == 0.7
@@ -233,8 +233,8 @@ def test_nuts_options_ignored_and_rejected_arguments():
     assert sample(m, max_treedepth=5, **kw)["settings"]["maxdepth"] == 5
     with pytest.warns(UserWarning, match="step_scale"):
         sample(m, nuts={"step_scale": 0.3}, **kw)
-    for k, v in dict(n_init=10, jitter_max_retries=3, mp_ctx="spawn", blas_cores=2, backend="numba",
-                     compile_kwargs={}, keep_warning_stat=True, progressbar_theme="x").items():
+    for k, v in {"n_init": 10, "jitter_max_retries": 3, "mp_ctx": "spawn", "blas_cores": 2, "backend": "numba",
+                     "compile_kwargs": {}, "keep_warning_stat": True, "progressbar_theme": "x"}.items():
         with pytest.warns(UserWarning, match=f"`{k}` is ignored"):
             sample(m, **kw, **{k: v})
     with pytest.warns(UserWarning, match="`step` argument is ignored"):
@@ -245,16 +245,16 @@ def test_nuts_options_ignored_and_rejected_arguments():
     with warnings.catch_warnings():
         warnings.simplefilter("error")                    # pm.sample's defaults warn about nothing
         sample(m, progressbar=False, quiet=True, n_init=200_000, blas_cores="auto", **kw)
-    bad = [(ValueError, dict(target_accept=0.8, nuts={"target_accept": 0.9})),
-           (ValueError, dict(nuts={}, nuts_sampler_kwargs={})),
-           (ValueError, dict(return_inferencedata=False)),
-           (ValueError, dict(discard_tuned_samples=False)),
-           (ValueError, dict(callback=lambda *a: None)),
-           (ValueError, dict(trace=object())),
-           (ValueError, dict(nuts_sampler="nutpie")),
-           (ValueError, dict(init="advi")),
-           (ValueError, dict(target_accept=1.5)),
-           (TypeError, dict(not_an_argument=1))]
+    bad = [(ValueError, {"target_accept": 0.8, "nuts": {"target_accept": 0.9}}),
+           (ValueError, {"nuts": {}, "nuts_sampler_kwargs": {}}),
+           (ValueError, {"return_inferencedata": False}),
+           (ValueError, {"discard_tuned_samples": False}),
+           (ValueError, {"callback": lambda *a: None}),
+           (ValueError, {"trace": object()}),
+           (ValueError, {"nuts_sampler": "nutpie"}),
+           (ValueError, {"init": "advi"}),
+           (ValueError, {"target_accept": 1.5}),
+           (TypeError, {"not_an_argument": 1})]
     for exc, b in bad:
         with pytest.raises(exc):
             sample(m, **kw, **b)
@@ -262,9 +262,8 @@ def test_nuts_options_ignored_and_rejected_arguments():
 
 def test_pymc_has_no_nuts_sampler_hook():
     """pm.sample dispatches nuts_sampler on fixed names: if this starts passing, revisit #30."""
-    with _small_model("hk"):
-        with pytest.raises(ValueError, match="Sampler mojo not found"):
-            pm.sample(nuts_sampler="mojo", draws=10, tune=10, chains=1, progressbar=False)
+    with _small_model("hk"), pytest.raises(ValueError, match="Sampler mojo not found"):
+        pm.sample(nuts_sampler="mojo", draws=10, tune=10, chains=1, progressbar=False)
 
 
 @needs_sampler

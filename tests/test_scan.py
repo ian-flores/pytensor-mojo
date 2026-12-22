@@ -1,5 +1,7 @@
 """Phase 11: Scan in generated Mojo code vs the C backend (rtol 1e-12), values and gradients."""
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pytensor
 import pytensor.tensor as pt
@@ -34,7 +36,7 @@ def test_ar2_mitsot_value_and_grad():
     a, b = pt.dscalar("a"), pt.dscalar("b")
     y0 = pt.dvector("y0", shape=(2,))
     ys, _ = pytensor.scan(lambda et, y2, y1, a, b: a * y1 + b * y2 + et,
-                          sequences=[e], outputs_info=[dict(initial=y0, taps=[-2, -1])], non_sequences=[a, b])
+                          sequences=[e], outputs_info=[{"initial": y0, "taps": [-2, -1]}], non_sequences=[a, b])
     cost = (ys ** 2).sum() + ys[-1]
     same_as_c([e, a, b, y0], [ys, cost, *pytensor.grad(cost, [e, a, b, y0])],
               [rng.normal(size=50), 0.5, -0.2, rng.normal(size=2)])
@@ -112,7 +114,7 @@ def test_runtime_length_ar2_mitsot_value_and_grad():
     a, b = pt.dscalar("a"), pt.dscalar("b")
     y0 = pt.dvector("y0", shape=(2,))
     ys = pytensor.scan(lambda et, y2, y1, a, b: a * y1 + b * y2 + et, sequences=[e],
-                       outputs_info=[dict(initial=y0, taps=[-2, -1])], non_sequences=[a, b], return_updates=False)
+                       outputs_info=[{"initial": y0, "taps": [-2, -1]}], non_sequences=[a, b], return_updates=False)
     cost = (ys ** 2).sum() + ys[-1]
     same_as_c_many([e, a, b, y0], [ys, cost, *pytensor.grad(cost, [e, a, b, y0])],
                    [[rng.normal(size=k), 0.5, -0.2, rng.normal(size=2)] for k in (1, 3, 33)])
@@ -132,8 +134,9 @@ def test_integer_input_n_steps_value_and_grad():
 
 def test_missing_ops_reports_unsupported_scan_variants():
     from pytensor.compile.mode import Mode
-    from pytensor_mojo.ndcodegen import missing_ops
     from pytensor.scan.utils import until
+
+    from pytensor_mojo.ndcodegen import missing_ops
     from pytensor_mojo.ndlinker import QUERY, _Capture
 
     def gaps(ins, outs):
@@ -191,6 +194,7 @@ def test_elemwise_on_length_one_view_typed_unknown():
 def test_latent_ar_model_logp_dlogp_match_pymc(order):
     """pm.AR as a free (latent) variable, with a likelihood on top, through the sampler C ABI."""
     import pymc as pm
+
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
     with pm.Model() as m:
         rho = pm.Normal("rho", 0, 0.3, shape=order)
@@ -219,6 +223,7 @@ def test_latent_ar_model_logp_dlogp_match_pymc(order):
 def test_latent_ar_issue_example_compiles():
     """The exact call from the 2026-12-03 distribution sweep (#26)."""
     import pymc as pm
+
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
     with pm.Model() as m:
         pm.AR("x", rho=[0.5], sigma=1.5, init_dist=pm.Normal.dist(0, 1), steps=10)
@@ -321,7 +326,8 @@ def test_untraced_sit_sot_in_while_loop():
 def test_untraced_sit_sot_from_pytensor_rewrite():
     """With output preallocation off PyTensor itself turns 1-slot sit-sots into untraced
     states (the config flag is fixed at import, so in a fresh interpreter)."""
-    import os, subprocess
+    import os
+    import subprocess
     code = (
         "import numpy as np, pytensor, pytensor.tensor as pt\n"
         "from pytensor.scan.op import Scan\n"
@@ -339,7 +345,7 @@ def test_untraced_sit_sot_from_pytensor_rewrite():
     flags = ",".join(f for f in (os.environ.get("PYTENSOR_FLAGS"), "scan__allow_output_prealloc=False") if f)
     env = dict(os.environ, PYTENSOR_FLAGS=flags,
                PYTHONPATH=str(ROOT) + os.pathsep + os.environ.get("PYTHONPATH", ""))
-    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=str(ROOT))
+    r = subprocess.run([sys.executable, "-c", code], check=False, capture_output=True, text=True, env=env, cwd=str(ROOT))
     assert r.returncode == 0 and "ok" in r.stdout, r.stderr[-3000:]
 
 
@@ -347,7 +353,11 @@ def test_scan_inner_rewrite_skips_greedy_distributor():
     """Scan bodies compiled for MojoND skip local_greedy_distributor (#26: it took most of the
     compile time of the RK4 ODE gradient bodies); other linkers keep PyTensor's rewrite."""
     from pytensor.link.vm import VMLinker
-    from pytensor.scan.rewriting.inner_graph import cvm_rewrite_scan_inner_graph, rewrite_scan_inner_graph
+    from pytensor.scan.rewriting.inner_graph import (
+        cvm_rewrite_scan_inner_graph,
+        rewrite_scan_inner_graph,
+    )
+
     from pytensor_mojo.ndlinker import INNER_EXCLUDE, MojoNDLinker, _Capture
     assert "local_greedy_distributor" in INNER_EXCLUDE
     for lk in (MojoNDLinker, _Capture):

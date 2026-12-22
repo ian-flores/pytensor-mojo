@@ -37,7 +37,7 @@ from pytensor.scan.op import Scan
 from pytensor.tensor.basic import Split
 from pytensor.tensor.elemwise import CAReduce
 
-__all__ = ["claims", "emit", "missing", "inner_graphs", "scan_reasons", "TENSOR_NOTES"]
+__all__ = ["TENSOR_NOTES", "claims", "emit", "inner_graphs", "missing", "scan_reasons"]
 
 TENSOR_NOTES = {
     "Scan": "n_steps static or read at run time from shapes / int64 inputs, float64 states: sequences, sit-sot, mit-sot, mit-mot (gradient scans), nit-sot, "

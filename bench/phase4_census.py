@@ -3,16 +3,19 @@
 Each distribution is built twice: as an observed likelihood (parameters with simple priors)
 and as a free prior with PyMC's default transform. Prints a markdown table.
 """
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pymc as pm
 import pytensor
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from pytensor.compile.mode import Mode  # noqa: E402
+
 from pytensor_mojo.ndcodegen import missing_ops  # noqa: E402
 from pytensor_mojo.ndlinker import QUERY, _Capture, flat_logp_grad  # noqa: E402
-from pytensor.compile.mode import Mode  # noqa: E402
 
 f64 = np.float64
 rng = np.random.default_rng(0)
@@ -119,7 +122,7 @@ def prior_models():
 
 
 def census_graph(model):
-    q, lp, g, dim = flat_logp_grad(model)
+    q, lp, g, _dim = flat_logp_grad(model)
     _Capture.sink.clear()
     pytensor.function([q], [lp, g], mode=Mode(_Capture(), QUERY))
     return _Capture.sink[-1]

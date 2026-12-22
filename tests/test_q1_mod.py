@@ -1,8 +1,10 @@
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "mojo_src"))
-import q1_mod  # noqa: E402
+import q1_mod
 
 
 def test_noops():

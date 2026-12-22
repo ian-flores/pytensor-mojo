@@ -132,12 +132,64 @@ fn es8_default_options_match_nutpie_like_settings_bitwise() {
         seed: 11,
         ..Default::default()
     };
-    let a = run_options(lib.clone(), &opts, 2, Init::Uniform).expect("run");
-    let b = run(lib, nutpie_like_settings(2, 200, 100, 11), 2).expect("run");
-    assert_eq!(a.settings, b.settings);
-    for (x, y) in a.chains.iter().zip(&b.chains) {
-        assert_eq!(x.draws, y.draws);
+    let b = run(lib.clone(), nutpie_like_settings(2, 200, 100, 11), 2).expect("reference");
+    for cores in [1, 2, 4] {
+        let a = run_options(lib.clone(), &opts, cores, Init::Uniform).expect("run");
+        assert_trace_matches(&a, &b);
     }
+    assert!(run_options(lib.clone(), &opts, 0, Init::Uniform).is_err());
+    let invalid = NutsOptions { tune: 0, ..opts };
+    assert!(run_options(lib, &invalid, 2, Init::Uniform).is_err());
+}
+
+fn assert_trace_matches(a: &mojo_nuts::RunOut, b: &mojo_nuts::RunOut) {
+    assert_eq!(a.settings, b.settings);
+    assert_eq!(a.dim, b.dim);
+    assert_eq!(a.grad_evals, b.grad_evals);
+    assert_eq!(
+        serde_json::to_vec(&a.mass_matrix_guard).unwrap(),
+        serde_json::to_vec(&b.mass_matrix_guard).unwrap()
+    );
+    assert_eq!(a.chains.len(), b.chains.len());
+    for (i, (x, y)) in a.chains.iter().zip(&b.chains).enumerate() {
+        // Compare serialized output too, including signed zeros and every diagnostic.
+        assert!(
+            serde_json::to_vec(x).unwrap() == serde_json::to_vec(y).unwrap(),
+            "trace or statistics differ for chain {i}"
+        );
+    }
+}
+
+#[test]
+fn es8_draw_estimate_matches_arrow_with_jitter() {
+    let Some(path) = lib_path() else { return };
+    let lib = Arc::new(MojoLib::load(&path, "es8", Vec::new()).expect("load"));
+    let opts = NutsOptions {
+        chains: 3,
+        tune: 200,
+        draws: 60,
+        seed: 713,
+        maxdepth: 4,
+        mass_matrix: MassMatrix::Draw,
+        guard: None,
+        ..Default::default()
+    };
+    let init = Init::Jitter {
+        point: vec![0.; lib.dim()],
+        jitter: 1.,
+        max_retries: 10,
+    };
+    let mut settings = nutpie_like_settings(opts.chains, opts.tune, opts.draws, opts.seed);
+    settings.maxdepth = opts.maxdepth;
+    settings
+        .adapt_options
+        .mass_matrix_options
+        .use_grad_based_estimate = false;
+    let a = run_options(lib.clone(), &opts, 2, init.clone()).unwrap();
+    let mut b = run_with_init(lib, settings, 2, init).unwrap();
+    // run_with_init always sets a default threshold, unused by Draw.
+    b.mass_matrix_guard.threshold = None;
+    assert_trace_matches(&a, &b);
 }
 
 #[test]
@@ -200,4 +252,52 @@ fn es8_draw_mass_matrix_turns_off_grad_based_estimate() {
     sa["adapt_options"]["mass_matrix_options"]["use_grad_based_estimate"] = false.into();
     sb["adapt_options"]["mass_matrix_options"]["use_grad_based_estimate"] = false.into();
     assert_eq!(sa, sb);
+}
+
+/// Run explicitly with cargo test --release --test es8 compare_collection -- --ignored --nocapture
+#[test]
+#[ignore = "timing comparison requires the built eight-schools library"]
+fn compare_collection() {
+    let lib = Arc::new(
+        MojoLib::load(
+            &lib_path().expect("run ./build.sh first"),
+            "es8",
+            Vec::new(),
+        )
+        .unwrap(),
+    );
+    let mut times = [Vec::new(), Vec::new()];
+    for seed in 0..=15 {
+        let opts = NutsOptions {
+            seed,
+            ..Default::default()
+        };
+        let arrow = || {
+            run(
+                lib.clone(),
+                nutpie_like_settings(opts.chains, opts.tune, opts.draws, seed),
+                4,
+            )
+            .unwrap()
+        };
+        let direct = || run_options(lib.clone(), &opts, 4, Init::Uniform).unwrap();
+        let (a, b) = if seed % 2 == 0 {
+            (arrow(), direct())
+        } else {
+            let b = direct();
+            (arrow(), b)
+        };
+        assert_trace_matches(&a, &b);
+        if seed != 0 {
+            times[0].push(a.sample_seconds * 1000.);
+            times[1].push(b.sample_seconds * 1000.);
+        }
+    }
+    for (method, mut v) in ["Arrow", "direct"].into_iter().zip(times) {
+        v.sort_by(f64::total_cmp);
+        println!(
+            "{method} median {:.2} ms, range {:.2}–{:.2} ms",
+            v[7], v[0], v[14]
+        );
+    }
 }

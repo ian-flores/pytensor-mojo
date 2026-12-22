@@ -68,7 +68,7 @@ class DataCache:
             return self.blobs / ent["sha256"]
         if self.offline:
             raise FileNotFoundError(f"offline and not cached: {url}")
-        with urllib.request.urlopen(url, timeout=120) as h:   # noqa: S310 (http(s) only, checked by caller)
+        with urllib.request.urlopen(url, timeout=120) as h:
             content = h.read()
         sha = _sha256(content)
         blob = self.blobs / sha
@@ -77,8 +77,8 @@ class DataCache:
             with os.fdopen(fd, "wb") as f:
                 f.write(content)
             os.replace(tmp, blob)
-        ent = dict(sha256=sha, bytes=len(content), source="url",
-                   fetched=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"))
+        ent = {"sha256": sha, "bytes": len(content), "source": "url",
+                   "fetched": _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds")}
         idx[url] = ent
         self._save_index(idx)
         self.on_record(dict(ent, url=url, cache="miss"))
@@ -90,9 +90,9 @@ class DataCache:
             p = self.examples_root / "examples" / "data" / filename
             if p.is_file():
                 content = p.read_bytes()
-                self.on_record(dict(url=base_url.format(filename=filename), source="pinned-checkout",
-                                    path=f"examples/data/{filename}", pinned_sha=self.pinned_sha,
-                                    sha256=_sha256(content), bytes=len(content), cache="pinned"))
+                self.on_record({"url": base_url.format(filename=filename), "source": "pinned-checkout",
+                                    "path": f"examples/data/{filename}", "pinned_sha": self.pinned_sha,
+                                    "sha256": _sha256(content), "bytes": len(content), "cache": "pinned"})
                 return io.BytesIO(content)
         return io.BytesIO(self.fetch_url(base_url.format(filename=filename)).read_bytes())
 

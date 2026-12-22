@@ -1,5 +1,7 @@
 """Phase 3: generated N-d / fused / SIMD Mojo code (pytensor_mojo.ndcodegen) vs C backend and PyMC."""
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pytensor
 import pytensor.tensor as pt
@@ -7,7 +9,8 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pytensor_mojo import eight_schools_ref as es8, hlr_ref  # noqa: E402
+from pytensor_mojo import eight_schools_ref as es8  # noqa: E402
+from pytensor_mojo import hlr_ref  # noqa: E402
 from pytensor_mojo.ndlinker import MOJO_ND, CapiModel, compile_model_capi  # noqa: E402
 
 rng = np.random.default_rng(123)
@@ -119,7 +122,7 @@ def test_softmax_categorical_gradient_is_stable_where_probabilities_underflow():
         b = pm.Normal("b", 0, 1)
         p = pm.math.softmax(b * X, axis=1)
         pm.Categorical("y", p=p, observed=obs)
-    so, data, dim, _ = compile_model_capi(m, "softmaxcat")
+    so, data, _dim, _ = compile_model_capi(m, "softmaxcat")
     cm = CapiModel(so, "softmaxcat", data)
     lpf, dlf = m.compile_logp(), m.compile_dlogp()
     for b in (0.01, 0.5, 1.0, -1.0):

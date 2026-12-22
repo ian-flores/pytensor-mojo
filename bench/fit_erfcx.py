@@ -8,7 +8,9 @@ rounding of erfc's rational is amplified relative to the product); the polynomia
 Writes pytensor_mojo/_erfcx_poly.py.
 Usage: python bench/fit_erfcx.py [--n 40] [--keep 1e-19]
 """
-import argparse, pathlib, sys
+import argparse
+import pathlib
+import sys
 from decimal import Decimal, getcontext
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]

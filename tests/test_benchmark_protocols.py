@@ -7,9 +7,9 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench"), str(ROOT / "bench" / "gallery")]
-import launch_bench as lb
-import simd_sweep
-import timing
+import launch_bench as lb  # noqa: E402
+import simd_sweep  # noqa: E402
+import timing  # noqa: E402
 
 
 def test_single_thread_measures_median_rate_and_reports_divergences():

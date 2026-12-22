@@ -10,7 +10,13 @@ Usage: python bench/phase7_accuracy.py [--n 10000000] [--funcs exp,log,log1p,exp
 """
 from __future__ import annotations
 
-import argparse, json, math, os, pathlib, sys, time
+import argparse
+import json
+import math
+import os
+import pathlib
+import sys
+import time
 from concurrent.futures import ProcessPoolExecutor
 from decimal import Decimal
 
@@ -97,7 +103,9 @@ def _ulps_chunk(args):
 
 
 def compiled(name):
-    import pytensor, pytensor.tensor as pt
+    import pytensor
+    import pytensor.tensor as pt
+
     from pytensor_mojo.ndlinker import MOJO_ND
     x = pt.dvector("x")
     op = {"exp": pt.exp, "log": pt.log, "log1p": pt.log1p, "expm1": pt.expm1, "gammaln": pt.gammaln}[name]
@@ -114,9 +122,9 @@ def measure(name, n, workers=None, chunk=20000):
             parts = [(name, xs[i:i + chunk], ys[i:i + chunk]) for i in range(0, len(xs), chunk)]
             u = np.concatenate(list(ex.map(_ulps_chunk, parts)))
             j = int(np.argmax(u))
-            rows.append(dict(func=name, set=label, n=len(xs), max_ulp=float(u[j]), mean_ulp=float(u.mean()),
-                             frac_le_half=float(np.mean(u <= 0.5)), frac_le_1=float(np.mean(u <= 1.0)),
-                             worst_x=float(xs[j])))
+            rows.append({"func": name, "set": label, "n": len(xs), "max_ulp": float(u[j]), "mean_ulp": float(u.mean()),
+                             "frac_le_half": float(np.mean(u <= 0.5)), "frac_le_1": float(np.mean(u <= 1.0)),
+                             "worst_x": float(xs[j])})
     return rows
 
 

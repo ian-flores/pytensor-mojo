@@ -21,7 +21,7 @@ def make_data(N=10_000, G=20, K=5, seed=0):
     beta = rng.normal(size=K)
     y = a[g] + X @ beta + 0.8 * rng.normal(size=N)
     offsets = np.searchsorted(g, np.arange(G + 1))
-    return dict(N=N, G=G, K=K, X=X, y=y, g=g, offsets=offsets)
+    return {"N": N, "G": G, "K": K, "X": X, "y": y, "g": g, "offsets": offsets}
 
 
 def pack(d):

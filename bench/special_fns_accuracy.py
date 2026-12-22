@@ -16,7 +16,13 @@ Usage: python bench/special_fns_accuracy.py [--n 200000] [--funcs i0e,i1e,...]
 """
 from __future__ import annotations
 
-import argparse, json, math, os, pathlib, sys, time
+import argparse
+import json
+import math
+import os
+import pathlib
+import sys
+import time
 from concurrent.futures import ProcessPoolExecutor
 from decimal import Decimal
 from functools import partial
@@ -113,8 +119,10 @@ def _err_chunk(args):
 
 
 def compiled(name):
-    import pytensor, pytensor.tensor as pt
+    import pytensor
+    import pytensor.tensor as pt
     from pymc.distributions.dist_math import i0e, i1e
+
     from pytensor_mojo.ndlinker import MOJO_ND
     x = pt.dvector("x")
     op = {"i0e": i0e, "i1e": i1e, "i0": pt.i0, "i1": pt.i1, "ive2": lambda v: pt.ive(2, v),
@@ -136,9 +144,9 @@ def measure(name, n, workers=None, chunk=5000):
             u = np.concatenate([r[0] for r in res])
             rel = np.concatenate([r[1] for r in res])
             j = int(np.argmax(u))
-            rows.append(dict(func=name, set=label, n=len(xs), max_ulp=float(u[j]), mean_ulp=float(u.mean()),
-                             frac_le_half=float(np.mean(u <= 0.5)), frac_le_1=float(np.mean(u <= 1.0)),
-                             max_rel=float(rel.max()), worst_x=float(xs[j])))
+            rows.append({"func": name, "set": label, "n": len(xs), "max_ulp": float(u[j]), "mean_ulp": float(u.mean()),
+                             "frac_le_half": float(np.mean(u <= 0.5)), "frac_le_1": float(np.mean(u <= 1.0)),
+                             "max_rel": float(rel.max()), "worst_x": float(xs[j])})
     return rows
 
 

@@ -107,3 +107,23 @@ counts `tree_depth` as completed doublings, so a draw can take up to `2^(tree_de
 leapfrog steps (the last, rejected doubling included), where PyMC's bound is
 `2^tree_depth - 1`. PyMC's `largest_eigval`, `smallest_eigval` and timing statistics have no
 nuts-rs counterpart and are not reported.
+
+## Measuring trace collection
+
+The default diagonal and draw-based mass matrices use the nuts-rs chain interface
+directly. Each chain has an independent seeded stream. The driver discards warmup
+positions, counts their leapfrog steps and writes each retained position and its
+diagnostics directly to the output buffers. Low-rank sampling still uses the
+nuts-rs Arrow trace collector.
+
+Compare both collectors on eight schools from the repository root.
+
+```bash
+pixi run --locked build
+cargo test --release --manifest-path sampler/Cargo.toml --test es8 compare_collection -- --ignored --nocapture
+```
+
+The test alternates execution order, discards a warmup pair, and compares all draws,
+statistics, guard counts and gradient counts on 15 seed pairs. It reports the median
+and range for four chains with 1,000 warmup and 1,000 retained draws per chain.
+The timer excludes JSON serialization and Python conversion.

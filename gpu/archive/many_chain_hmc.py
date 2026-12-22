@@ -5,12 +5,20 @@ mass matrix during warmup from statistics across chains; chain states stay on th
 
 Usage: python gpu/many_chain_hmc.py [--chains 4096] [--warmup 300] [--draws 200] [--float64]
 """
-import argparse, ctypes, pathlib, subprocess, sys, tempfile, time
+import argparse
+import ctypes
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
+
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "gpu")]
 from run_gpu_check import D, kernel_source  # noqa: E402
+
 from pytensor_mojo._paths import lib_name  # noqa: E402
 
 SRC = ROOT / "gpu" / "es8_hmc_gpu.mojo"
@@ -21,7 +29,7 @@ def load(dtype):
     lib = pathlib.Path(tempfile.gettempdir()) / lib_name(f"pytensor_mojo_es8hmc_{dtype}")
     if not lib.exists() or lib.stat().st_mtime < SRC.stat().st_mtime:
         r = subprocess.run(["mojo", "build", str(src), "--emit", "shared-lib", "-o", str(lib)],
-                           capture_output=True, text=True)
+                           check=False, capture_output=True, text=True)
         if r.returncode != 0 or not lib.exists():
             raise RuntimeError(f"mojo build failed:\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
     L = ctypes.CDLL(str(lib))
@@ -76,9 +84,9 @@ def sample(chains=4096, warmup=300, draws=200, seed=1, dtype="float32", target_a
         draw_s = time.perf_counter() - t0
         assert lib.es8hmc_get_accept(h, acc.ctypes.data) == 0
         acc_sum = float(acc.mean())
-        return out, dict(chains=chains, warmup=warmup, draws=draws, dtype=dtype, step_size=eps, n_leapfrog=L,
-                         last_accept=acc_sum, warmup_seconds=warm_s, sampling_seconds=draw_s,
-                         inv_mass=inv_mass.tolist())
+        return out, {"chains": chains, "warmup": warmup, "draws": draws, "dtype": dtype, "step_size": eps, "n_leapfrog": L,
+                         "last_accept": acc_sum, "warmup_seconds": warm_s, "sampling_seconds": draw_s,
+                         "inv_mass": inv_mass.tolist()}
     finally:
         lib.es8hmc_free(h)
 

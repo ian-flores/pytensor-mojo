@@ -35,9 +35,9 @@ DEP_ERRORS = {"ModuleNotFoundError", "ImportError", "ExecutableNotFound", "Packa
 DATA_ERRORS = {"FileNotFoundError", "HTTPError", "URLError", "ConnectionError", "gaierror", "SSLError",
                "EmptyDataError", "RemoteDisconnected", "IncompleteRead", "ContentTooShortError"}
 _DATA_MSG = re.compile(r"No such file|Errno 2|not a valid package style|HTTP Error|urlopen error|"
-                       r"offline and not cached|Name or service not known|nodename nor servname", re.I)
+                       r"offline and not cached|Name or service not known|nodename nor servname", re.IGNORECASE)
 _DEP_MSG = re.compile(r"No module named|failed to execute .*dot|ExecutableNotFound|graphviz executables|"
-                      r"MovieWriter \(ffmpeg\) not available", re.I)
+                      r"MovieWriter \(ffmpeg\) not available", re.IGNORECASE)
 # modules that no longer exist in this stack: the notebook targets an older API
 _LEGACY = re.compile(r"No module named '(pymc3|theano|aesara|aeppl|pymc4|arviz\.preview|pymc\.sampling_jax)")
 FAILURE_CLASSES = ("X-upstream", "missing-dependency", "data-unavailable", "timeout", "harness-bug", "unconfirmed")
@@ -145,8 +145,8 @@ def notebooks(records):
                                                                       else "estimated"),
                         plain_wall_s=(plain or {}).get("wall_s", proj["plain_estimate_s"]),
                         wall_s=nb.get("wall_s"), n_calls=len(one),
-                        n=dict(A=sum(c.get("tier") == "A" for c in one), B=sum(c.get("tier") == "B" for c in one),
-                               C=sum(c.get("tier") == "C" for c in one)),
+                        n={"A": sum(c.get("tier") == "A" for c in one), "B": sum(c.get("tier") == "B" for c in one),
+                               "C": sum(c.get("tier") == "C" for c in one)},
                         missing_ops=miss, logp_ok=lp_ok, n_a=len(a_calls), walls=walls, **proj))
     return sorted(out, key=lambda d: (d["section"] or "", d["notebook"]))
 
@@ -196,8 +196,8 @@ def projection(nb, plain, by_call) -> dict:
         overhead = max(overhead, nb.get("budget_s") or 0.0)
     phase3 = overhead + REPS * (sample1 + norm)
     est = None if base is not None or nb.get("status") != "ok" else overhead + handed
-    return dict(sample1_s=sample1, normalized1_s=norm, overhead_s=overhead, phase3_s=phase3,
-                projected_lower_bound=lower, plain_estimate_s=est)
+    return {"sample1_s": sample1, "normalized1_s": norm, "overhead_s": overhead, "phase3_s": phase3,
+                "projected_lower_bound": lower, "plain_estimate_s": est}
 
 
 # ---------------------------------------------------------------- aggregates
@@ -210,8 +210,8 @@ def ranking(nbs):
         if len(ops) == 1:
             alone.update(ops)
     rows = sorted(need, key=lambda o: (-alone[o], -need[o], o))
-    return [dict(op=o, notebooks=need[o], unblocks_alone=alone[o],
-                 names=sorted(n for n, ops in blocked.items() if o in ops)) for o in rows]
+    return [{"op": o, "notebooks": need[o], "unblocks_alone": alone[o],
+                 "names": sorted(n for n, ops in blocked.items() if o in ops)} for o in rows]
 
 
 def data_sources(records):
@@ -220,9 +220,9 @@ def data_sources(records):
         if r.get("type") != "data":
             continue
         key = (r.get("url"), r.get("sha256"))
-        ent = seen.setdefault(key, dict(url=r.get("url"), source=r.get("source"), path=r.get("path"),
-                                        sha256=r.get("sha256"), bytes=r.get("bytes"), fetched=r.get("fetched"),
-                                        notebooks=set(), cache=set()))
+        ent = seen.setdefault(key, {"url": r.get("url"), "source": r.get("source"), "path": r.get("path"),
+                                        "sha256": r.get("sha256"), "bytes": r.get("bytes"), "fetched": r.get("fetched"),
+                                        "notebooks": set(), "cache": set()})
         ent["notebooks"].add(r.get("notebook"))
         ent["cache"].add(r.get("cache"))
     return sorted(seen.values(), key=lambda e: (e["source"] or "", e["url"] or ""))
@@ -238,8 +238,8 @@ def summary_numbers(nbs):
     plain = [d["plain_wall_s"] for d in nbs if d["plain_wall_s"] is not None
              and d["plain_status"] in ("ok", "estimated")]
     p3 = sum(d["phase3_s"] for d in nbs)
-    return dict(n=len(nbs), tiers=tiers, failures=fails, calls=calls, logp=lp, plain_total_s=sum(plain),
-                n_plain=len(plain), phase3_total_s=p3, n_lower_bound=sum(d["projected_lower_bound"] for d in nbs))
+    return {"n": len(nbs), "tiers": tiers, "failures": fails, "calls": calls, "logp": lp, "plain_total_s": sum(plain),
+                "n_plain": len(plain), "phase3_total_s": p3, "n_lower_bound": sum(d["projected_lower_bound"] for d in nbs)}
 
 
 def cap_recommendation(nbs, cap_s=2 * 3600):
@@ -281,8 +281,8 @@ def table_summary(nbs, records) -> str:
 
 
 def table_notebooks(nbs) -> str:
-    t = ["| section | notebook | tier | failure | calls A/B/C (tier reached) | missing ops | logp match | "
-         "plain s | PyMC / nutpie / NumPyro s | Phase 3 h | error |",
+    t = [("| section | notebook | tier | failure | calls A/B/C (tier reached) | missing ops | logp match | "
+         "plain s | PyMC / nutpie / NumPyro s | Phase 3 h | error |"),
          "|---|---|---|---|---|---|---|---:|---|---:|---|"]
     for d in nbs:
         w = d["walls"]

@@ -1,11 +1,15 @@
 """Q2: time Mojo eight-schools logp+grad vs PyMC/PyTensor compiled (C and Numba)."""
-import pathlib, sys, timeit
+import pathlib
+import sys
+import timeit
+
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "mojo_src")]
 import eight_schools as es  # noqa: E402
-from pytensor_mojo.eight_schools_ref import J, SIGMA, Y, build_model, compile_flat  # noqa: E402
+
+from pytensor_mojo.eight_schools_ref import SIGMA, J, Y, build_model, compile_flat  # noqa: E402
 
 
 def best(fn, number, repeat=7):
@@ -32,7 +36,9 @@ def main():
         ("Mojo logp_dlogp(addr...) from Python", best(lambda: es.logp_dlogp(qa, ga, ya, sa, J), N)),
     ]
     # Toy generated backend (pytensor_mojo.linker), on the value_vars signature.
-    import pytensor, pytensor.tensor as pt
+    import pytensor
+    import pytensor.tensor as pt
+
     from pytensor_mojo.linker import MOJO
     lp = model.logp(jacobian=True); outs = [lp, *pt.grad(lp, model.value_vars)]
     vv = [np.array(q[0]), np.array(q[1]), q[2:].copy()]
