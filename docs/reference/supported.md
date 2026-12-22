@@ -15,6 +15,7 @@ gallery notebook or test model):
 - [finite discrete unknowns](../guide/discrete.md) in mixed models, by marginalization or
   experimental CPU NUTS with `discrete="gibbs"`;
 - multivariate normals, LKJ correlation priors, exact and HSGP Gaussian processes;
+- [real symmetric eigendecompositions, SVD and blocked Cholesky](../guide/linear-algebra.md);
 - time series and ODEs written with `pytensor.scan`, over a fixed number of steps, a number
   read at run time from shapes or integer inputs, or until a condition holds (`until`);
 - order statistics and ranks with `pt.sort` / `pt.argsort`, including their gradient;
@@ -28,8 +29,8 @@ gallery notebook or test model):
   does PyMC's automatic imputation of `NaN`s in `observed=`;
 - Bessel functions whose order is computed at run time or is not supported (`Ive` other than
   an integer in -2..2, `Jv` other than an integer in -50..50, `Kve` other than an integer or
-  half-integer in -50..50; not planned), and eigen, SVD and QR decompositions (Cholesky, solves,
-  inverses and determinants do work);
+  half-integer in -50..50);
+- general nonsymmetric eigenproblems and QR decompositions;
 - `hyp2f1` where SciPy has no real value either: it returns inf for z > 1 (outside the
   polynomial cases) and at poles of c, as `scipy.special.hyp2f1` does; complex arguments are
   not planned (`owens_t` and `hyp2f1` with their gradients do work);

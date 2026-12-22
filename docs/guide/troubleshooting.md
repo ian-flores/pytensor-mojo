@@ -25,7 +25,7 @@ them. Common ones and where they come from:
 |---|---|---|
 | `AdvancedSubtensor[data-dependent bool mask]`, `AdvancedIncSubtensor[data-dependent bool mask]` | indexing with a boolean mask computed from model variables, such as `x[x > 0]`, whose size changes from one evaluation to the next | not supported; use `pt.switch(x > 0, ..., 0.0)` or a weighted sum. A mask built from data, such as `x[~np.isnan(data)]`, does work |
 | `GammaIncInv`, `GammaIncCInv`, `BetaIncInv` | quantile functions of gamma- and beta-family distributions (`icdf`), not logp | not supported; `GammaInc`, `GammaIncC`, `BetaInc` and their `ScalarLoop` gradients (censored / truncated likelihoods) are |
-| `Eig`, `Eigh`, `SVD`, `QR` | `pt.linalg.eigh`, `svd`, `qr` | not supported; Cholesky, solves, `inv`, `det` and `slogdet` are |
+| `Eig`, `QR` | `pt.linalg.eig`, `qr` | Use [`eigh`](linear-algebra.md) for real symmetric inputs. General eigenproblems and QR remain unsupported. |
 | `OpFromGraph` | some PyMC helpers wrap a subgraph in one op | supported when everything inside it is |
 | `MinibatchIndexRV` | `pm.Minibatch` | out of scope |
 
