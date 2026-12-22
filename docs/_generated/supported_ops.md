@@ -16,6 +16,7 @@
 | `Subtensor` | view, constant integer index or slice; slice bounds may be integer expressions of shapes and int64 inputs, constant steps on any dim |
 | `Sum` | all axes or given axes; fused as a SIMD accumulator when it consumes a 1-D loop |
 | `TensorFromScalar` | view |
+| `ARange` | int64 `arange(n)` for shape expressions and integer inputs, including triangular masks (`ndcodegen_ext`) |
 | `AdvancedSubtensor / AdvancedIncSubtensor (N-d)` | int index arrays of any rank (0-d included) broadcast together, consecutive or separated by full slices (NumPy placement); get, set and inc, duplicates accumulate; constant indices on every dim become a fused 1-D gather, row gathers x[idx] are read in place and row scatter-adds fuse with their Elemwise producer; a constant bool mask (from data) becomes its `np.nonzero` integer indices, a data-dependent mask is not supported (`ndcodegen_ext`, `fusion_rewrites`) |
 | `All (N-d)` | AND over a materialized bool array of ndim >= 2 (`ndcodegen_ext`) |
 | `AllocDiag` | zero matrix with a 1-D diagonal, any offset (`ndcodegen_ext`) |
@@ -23,18 +24,20 @@
 | `ArgSortOp` | argsort along one axis, NumPy's stable order (ties keep input order), NaN last; also the gradient of sort (`ndcodegen_ext`) |
 | `ArgSortOp (permutation)` | argsort of a `PivotToPermutations` result, its inverse permutation (`ndcodegen_ext`) |
 | `BatchedDot` | (k, n, p) x (k, p, m) as row axpys per batch (`ndcodegen_ext`) |
-| `Blockwise (linalg)` | batch dims of Cholesky, SolveTriangular, Solve, CholeskySolve, MatrixInverse, Det, SLogDet, LUFactor, PivotToPermutations, AllocDiag, integer argsort and row gathers: the core op in a loop over the batch (`ndcodegen_ext`) |
+| `Blockwise (linalg)` | batch dims of Cholesky, Eigh, Eigvalsh, SVD, SolveTriangular, Solve, CholeskySolve, MatrixInverse, Det, SLogDet, LUFactor, PivotToPermutations, AllocDiag, integer argsort and row gathers: the core op in a loop over the batch (`ndcodegen_ext`) |
 | `BranchFence` | identity (alias) that keeps elemwise fusion from merging work across an IfElse branch boundary (`ndcodegen_ifelse`) |
 | `CAReduce[AND] (some axes)` | all() over some axes, as a packed 0/1 buffer (`ndcodegen_ext`) |
 | `CAReduce[Maximum/Minimum]` | max / min over all or some axes (`ndcodegen_ext`) |
 | `CAReduce[Mul/MulWithoutZeros]` | prod over all or some axes; the zero-skipping product of Prod's gradient (`ndcodegen_ext`) |
 | `CAReduce[OR]` | any() over all axes (`ndcodegen_scan`) |
-| `Cholesky` | unblocked left-looking Cholesky, lower or upper; NaN factor when not positive definite, as PyTensor (`ndcodegen_ext`) |
+| `Cholesky` | blocked SIMD Cholesky, lower or upper; NaN factor when not positive definite, as PyTensor (`ndcodegen_ext`) |
 | `CholeskySolve` | two triangular solves with the given factor, reads its stated triangle (`ndcodegen_ext`) |
 | `CumOp` | cumsum / cumprod along one axis or flattened (`ndcodegen_ext`) |
 | `DeepCopyOp` | view (`ndcodegen_ext`) |
 | `Det` | sign * exp(sum log |U[j, j]|) from the LU, as NumPy; 0 when singular (`ndcodegen_ext`) |
+| `Eigh / Eigvalsh` | symmetric eigendecomposition, selected triangle, optional positive definite B, ascending values (`ndcodegen_spectral`) |
 | `ExtractDiag` | strided view, any offset and axis pair (`ndcodegen_ext`) |
+| `Eye` | float64 or bool identity matrix, integer size and offset expressions (`ndcodegen_ext`) |
 | `IfElse` | lazy: each branch's exclusive subgraph is emitted inside a Mojo `if`/`else` (scalar condition, float64/bool 0-d and float64 tensor outputs; `ndcodegen_ifelse`) |
 | `IncSubtensor` | set/inc into a copy of the base, constant int indices and constant slices (`ndcodegen_ext`) |
 | `LUFactor` | getrf: unblocked LU with partial pivoting, 0-based swaps; NaN factor on a zero pivot, as PyTensor (`ndcodegen_ext`) |
@@ -42,6 +45,7 @@
 | `OpFromGraph` | inlined when every inner op is supported (`ndcodegen_ext`) |
 | `PivotToPermutations` | row swaps to a permutation or its inverse (`ndcodegen_ext`) |
 | `SLogDet` | (sign, log |det|) from the LU, as NumPy; (0, -inf) when singular (`ndcodegen_ext`) |
+| `SVD` | one-sided Jacobi for square or rectangular matrices, full or reduced vectors or values only (`ndcodegen_spectral`) |
 | `Scan` | n_steps static or read at run time from shapes / int64 inputs, float64 states: sequences, sit-sot, mit-sot, mit-mot (gradient scans), nit-sot, untraced sit-sot, non-sequences; while-loops (`until`) with outputs cut to the steps done; inner graph emitted as the loop body (`ndcodegen_scan`) |
 | `Solve` | assume_a gen / sym / her: LU with partial pivoting (sym reads one triangle); pos: Cholesky; 1 or 2-D `b`; NaN when singular / not positive definite, as PyTensor (`ndcodegen_ext`) |
 | `SolveTriangular` | forward / back substitution, lower or upper, unit diagonal, 1 or 2-D `b`; NaN on a zero pivot (`ndcodegen_ext`) |
@@ -62,7 +66,7 @@
 | `ArcTan` | libm `atan` per lane |
 | `ArcTan2` | libm `atan2` per lane |
 | `ArcTanh` | libm `atanh` per lane |
-| `BetaInc` | own per-lane implementation, I_x(a, b): power series, DiDonato-Morris BFRAC for a, b > 1, Cephes continued fractions otherwise; exact x or 1 - x throughout (`mojo_incomplete`) |
+| `BetaInc` | uniform expansion for shapes ≥ 1e7, otherwise I_x(a, b): power series, DiDonato-Morris BFRAC for a, b > 1, Cephes continued fractions otherwise; exact x or 1 - x throughout (`mojo_incomplete`) |
 | `Cast` | inline SIMD: to int truncates (libm `trunc`), narrow ints wrap, float32 rounds, bool is != 0 |
 | `Ceil` | libm `ceil` per lane |
 | `Clip` | inline SIMD |
@@ -81,8 +85,8 @@
 | `GE` | inline SIMD |
 | `GT` | inline SIMD |
 | `Gamma` | libm `tgamma` per lane |
-| `GammaInc` | own per-lane implementation, P(a, x): Cephes igam branches (power series, 1 - continued fraction), Stirling-remainder prefactor; NaN if not converged (`mojo_incomplete`) |
-| `GammaIncC` | own per-lane implementation, Q(a, x): Cephes igamc branches (continued fraction, small-x series), Stirling-remainder prefactor; NaN if not converged (`mojo_incomplete`) |
+| `GammaInc` | uniform expansion for shapes ≥ 1e7, otherwise P(a, x): Cephes igam branches (power series, 1 - continued fraction), Stirling-remainder prefactor; NaN if not converged (`mojo_incomplete`) |
+| `GammaIncC` | uniform expansion for shapes ≥ 1e7, otherwise Q(a, x): Cephes igamc branches (continued fraction, small-x series), Stirling-remainder prefactor; NaN if not converged (`mojo_incomplete`) |
 | `GammaLn` | vectorized: Chebyshev kernel at the zeros, recurrence, Stirling (`mojo_math`); libm for x <= 0 |
 | `Hyp2F1` | own per-lane implementation, Cephes hyp2f1 with compensated direct and Pfaff series, recurrences and Euler and AMS 15.3.6 / 15.3.7 transformations (`mojo_owens_hyp`) |
 | `I0` | vectorized I0: Taylor series below abs(x) = 8, fitted polynomial times a scaled exp above (<= 3 ulp) (`mojo_math`) |
@@ -120,7 +124,7 @@
 | `Reciprocal` | inline SIMD |
 | `RoundHalfAwayFromZero` | libm `round` per lane |
 | `RoundHalfToEven` | libm `rint` per lane |
-| `ScalarLoop` | per-lane while loop over the inner scalar graph (finished lanes keep their state); the gradients of GammaInc, GammaIncC, BetaInc and Hyp2F1 (Grad2F1Loop) |
+| `ScalarLoop` | per-lane while loop over the inner scalar graph (finished lanes keep their state); gradients of GammaInc, GammaIncC, BetaInc and Hyp2F1 (differentiated Pfaff series for eligible negative z) |
 | `Second` | inline SIMD |
 | `Sigmoid` | vectorized fdlibm-style exp (`mojo_math`, <= 1 ulp) (inside formula) |
 | `Sign` | inline SIMD |

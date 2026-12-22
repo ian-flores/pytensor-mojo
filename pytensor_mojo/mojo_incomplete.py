@@ -4,15 +4,17 @@ Per-lane scalar kernels (like ``vpolygamma``), spliced into the prelude by
 ``mojo_math.prelude()``:
 
 * ``vgammainc[w](a, x)`` = P(a, x), ``vgammaincc[w](a, x)`` = Q(a, x) = 1 - P(a, x). The branch
-  layout is SciPy's Cephes ``igam`` / ``igamc`` without Temme's uniform asymptotic expansion:
+  layout for a < 1e7 follows SciPy's Cephes ``igam`` / ``igamc``:
   the power series of P for x <= max(a, 1), the continued fraction of Q above (modified Lentz
   in Cephes' p/q form, rescaled before overflow), and for x <= 1.1 the series of Q
   (``igamc_series``: ``-expm1(a log x - lgamma(1 + a))`` minus a short alternating sum) where Q
   is small and 1 - P would cancel. lgamma(1 + a) uses its Taylor series in zeta values for
   |a| <= 1/2 (and around a = 1), so it keeps relative accuracy near its zeros.
-* ``vbetainc[w](a, b, x)`` = I_x(a, b). Cephes ``incbet``: the power series when b x <= 1 and
-  x <= 0.95, otherwise the two continued fractions (``incbcf``, ``incbd``) after swapping
-  (a, b, x) -> (b, a, 1 - x) above the mean a / (a + b).
+* ``vbetainc[w](a, b, x)`` = I_x(a, b). For min(a,b) < 1e7 use the Cephes power series,
+  the DiDonato-Morris BFRAC continued fraction when both shapes exceed one, or one of
+  Cephes' two continued fractions (``incbcf``, ``incbd``) for smaller shapes.
+* With all shapes >= 1e7, transform the gamma or beta density to saddle-point
+  coordinates and integrate its uniform expansion through the sixth power.
 
 The prefactors x^a e^-x / Gamma(a) and x^a (1 - x)^b / B(a, b) are where the naive form
 ``exp(a log x - x - lgamma(a))`` loses accuracy (the exponent cancels to a small number for
@@ -32,10 +34,8 @@ Smaller parameters use pow and libm tgamma (each within an ulp), or, when one be
 small and the other large, lgamma(a + b) - lgamma(b) through g* so it does not cancel. Of x and
 1 - x the kernel always uses whichever is exact (the input, or 1 - x when x >= 1/2).
 
-Iteration caps: 100000 terms for the gamma series and continued fraction (a ~ 1e8 near x = a
-needs ~ 8 sqrt(a) terms), 20000 for the beta continued fractions. A sum or fraction that has
-not converged by then returns NaN rather than a wrong value (there is no uniform asymptotic
-expansion here, so a above ~1e8 with x near a gives NaN; SciPy uses Temme's expansion there).
+Iteration caps: 100000 terms for the gamma series and continued fraction, 20000 for the
+beta continued fractions. A sum or fraction that has not converged by then returns NaN.
 Edge values follow SciPy: P(0, x > 0) = 1, Q(0, x > 0) = 0, I_x(0, b) = 1 for x > 0,
 I_x(a, 0) = 0 for x < 1, NaN outside the domain.
 """
@@ -301,6 +301,63 @@ def _ig_qseries(a: Float64, x: Float64) -> Float64:
     return t - _ig_pow(x, a) / _ig_tgamma(a) * s
 
 
+def _ig_uniform(v: Float64, left: Bool, d: Float64, e: Float64, upper: Bool) -> Float64:
+    # Uniform expansion at the mean for both gamma and beta. In coordinates
+    # t = (x-a)/sqrt(a) or ((a+b)x-a)/sqrt(ab/(a+b)), write the density as
+    # C exp(-v(t))/D(t), where D=1+d*t+e*t^2 and v'=t/D. The signed root
+    # u=sign(t)*sqrt(2v) makes the density C exp(-u^2/2) H(u), H=u/t.
+    # Matching powers in H-u*H' = H^3+d*u*H^2+e*u^2*H yields h_0=1 and
+    # h_1..h_6 below. With shapes >= 1e7, |d*u| <= 0.013 and |e*u^2|
+    # <= 8e-5 throughout the representable tails (|u| < 40).
+    if v >= 800.0:
+        return 1.0 if upper == left else 0.0
+    var u = external_call["sqrt", Float64](2.0 * v)
+    if left:
+        u = -u
+    var d2 = d * d
+    var h1 = -d / 3.0
+    var h2 = (d2 - 3.0 * e) / 12.0
+    var h3 = d * (-2.0 * d2 + 9.0 * e) / 135.0
+    var h4 = h2 * h2 / 6.0
+    var h5 = d * (d2 * (2.0 * d2 - 15.0 * e) + 27.0 * e * e) / 5670.0
+    var h6 = (d2 * (d2 * (-139.0 * d2 + 1251.0 * e) - 3321.0 * e * e) + 2025.0 * e * e * e) / 777600.0
+    # Integrate the polynomial against the Gaussian by parts. The full
+    # integral (even moments only) normalizes both tails. Evaluate the
+    # small tail directly, including in the subnormal range.
+    var m2 = u
+    var m3 = u * u + 2.0
+    var m4 = u * (u * u + 3.0)
+    var m5 = u * u * u * u + 4.0 * m3
+    var m6 = u * u * u * u * u + 5.0 * m4
+    var corr = h1 + h2 * m2 + h3 * m3 + h4 * m4 + h5 * m5 + h6 * m6
+    corr *= _IG_SQRT_INV_2PI * _ig_exp(-v) / (1.0 + h2 + 3.0 * h4 + 15.0 * h6)
+    var tail = 0.5 * external_call["erfc", Float64](abs(u) * 0.7071067811865475244)
+    tail += -corr if left else corr
+    return 1.0 - tail if upper == left else tail
+
+
+def _ig_large(a: Float64, x: Float64, upper: Bool) -> Float64:
+    var y = (x - a) / a
+    if abs(y) > 0.02:
+        return 1.0 if upper == (y < 0.0) else 0.0
+    return _ig_uniform(-a * _ig_log1pmx(y), y < 0.0, 1.0 / external_call["sqrt", Float64](a), 0.0, upper)
+
+
+def _ib_large(a: Float64, b: Float64, x: Float64) -> Float64:
+    # Keep the low part of a+b and fuse multiplication with subtraction:
+    # near the mean even one ulp lost in (a+b)*x can move the CDF by 1.
+    var scale = 0.5 if a + b == POS_INF else 1.0
+    var ab = _two_sum[1](scale * a, scale * b)
+    var delta = (ab[0].fma(x, -scale * a) + ab[1] * x) / scale
+    var y = delta / a
+    var z = -delta / b
+    if max(abs(y), abs(z)) > 0.02:
+        return 1.0 if delta > 0.0 else 0.0
+    var m = external_call["sqrt", Float64](min(a, b) / (1.0 + min(a, b) / max(a, b)))
+    var v = -a * _ig_log1pmx(y) - b * _ig_log1pmx(z)
+    return _ig_uniform(v, delta < 0.0, m / a - m / b, -(m / a) * (m / b), False)
+
+
 def _igam(a: Float64, x: Float64) -> Float64:
     if _ig_isnan(a) or _ig_isnan(x) or a < 0.0 or x < 0.0:
         return NAN
@@ -312,6 +369,8 @@ def _igam(a: Float64, x: Float64) -> Float64:
         return NAN if x == POS_INF else 0.0
     if x == POS_INF:
         return 1.0
+    if a >= 1.0e7:
+        return _ig_large(a, x, False)
     if x > 1.0 and x > a:
         return 1.0 - _ig_qcf(a, x)
     return _ig_pseries(a, x)
@@ -328,6 +387,8 @@ def _igamc(a: Float64, x: Float64) -> Float64:
         return NAN if x == POS_INF else 1.0
     if x == POS_INF:
         return 0.0
+    if a >= 1.0e7:
+        return _ig_large(a, x, True)
     if x > 1.1:
         if x < a:
             return 1.0 - _ig_pseries(a, x)
@@ -631,6 +692,8 @@ def _incbet(aa: Float64, bb: Float64, xx: Float64) -> Float64:
         return 0.0
     if xx == 1.0:
         return 1.0
+    if min(aa, bb) >= 1.0e7:
+        return _ib_large(aa, bb, xx)
     var w = 1.0 - xx
     if bb * xx <= 1.0 and xx <= 0.95:
         return _ib_pseries(aa, bb, xx, w)

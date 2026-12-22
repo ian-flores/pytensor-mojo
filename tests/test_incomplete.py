@@ -11,7 +11,9 @@
   (looser where PyTensor's own algorithm is only that accurate, see the tests);
 * ScalarLoop itself on hand-built loops: per-lane step counts, early exit, n_steps <= 0.
 """
-import pathlib, sys
+import pathlib
+import sys
+
 import numpy as np
 import pytensor
 import pytensor.scalar as ps
@@ -25,6 +27,7 @@ from pytensor.tensor.elemwise import Elemwise
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
 import incomplete_accuracy as acc  # noqa: E402
+
 from pytensor_mojo.ndcodegen import missing_ops  # noqa: E402
 from pytensor_mojo.ndlinker import MOJO_ND  # noqa: E402
 
@@ -57,9 +60,6 @@ def test_special_values():
     P, Q = f(av, xv)
     with np.errstate(all="ignore"):
         refP, refQ = sp.gammainc(av, xv), sp.gammaincc(av, xv)
-        # a = x = 1e300: no asymptotic expansion here, the series does not converge -> NaN
-        # (SciPy: 0.5 from Temme's expansion)
-        refP[13] = refQ[13] = nan
         np.testing.assert_allclose(P, refP, rtol=1e-14)
         np.testing.assert_allclose(Q, refQ, rtol=1e-14)
     g = pytensor.function([a, b, x], pt.betainc(a, b, x), mode=MOJO_ND)
@@ -68,6 +68,58 @@ def test_special_values():
     X = np.array([.5, .5, .5, 0, 1, 0, 1, .5, .5, -.1, .5, 0, 1, .5, 1.5, .5, .5, .5])
     with np.errstate(all="ignore"):
         np.testing.assert_allclose(g(A, B, X), sp.betainc(A, B, X), rtol=1e-14)
+
+
+def test_large_gamma_and_beta():
+    """70-digit quadrature of the original densities, rescaled by their std.
+    Integrate the smaller tail starting at x, over [0, 1, 5, 16, 50] standard
+    deviations away from the mean. Divide by the density at x before quadrature
+    to resolve the smallest tails. Evaluate at the exact binary64 inputs.
+    """
+    a, b, x = pt.dvectors("a", "b", "x")
+    gamma = pytensor.function([a, x], [pt.gammainc(a, x), pt.gammaincc(a, x)], mode=MOJO_ND)
+    # a, x, P, Q. Include the switch at 1e7, slowly converging central
+    # regions, both tails and an input whose width is smaller than one ulp.
+    av, xv, p, q = np.array([
+        (1e7, 1e7, 0.5000420522087237, 0.4999579477912763),
+        (1e7, 10100000, 1.0, 2.455322949189105e-218),
+        (1e7, 9950000, 8.54635416912509e-57, 1.0),
+        (1e10, 9999900000, 0.1586552539274242, 0.8413447460725758),
+        (1e14, 1e14 + 2e7, 0.9772498626527244, 0.022750137347275587),
+        (1e16, 1e16 + 8e8, 0.9999999999999993, 6.22097118404947e-16),
+        (1e20, 1e20 - 4e10, 3.167129658311009e-05, 0.9999683287034169),
+        (1e300, 1e300, 0.5, 0.5),
+        (1e300, np.nextafter(1e300, 0), 0, 1),
+        (1e300, np.nextafter(1e300, np.inf), 1, 0),
+    ]).T
+    P, Q = gamma(av, xv)
+    for actual, expected in [(P, p), (Q, q)]:
+        np.testing.assert_allclose(actual, expected, rtol=5e-13)
+        normal = expected > 1e-12
+        np.testing.assert_allclose(actual[normal], expected[normal], rtol=4e-15)
+    np.testing.assert_allclose(P + Q, 1.0, rtol=2e-16)
+
+    beta = pytensor.function([a, b, x], pt.betainc(a, b, x), mode=MOJO_ND)
+    # a, b, x, I_x. In particular, binary64 1/3 is below the mean at 1:2.
+    av, bv, xv, expected = np.array([
+        (1e7, 5e8, 0.0194, 2.9325811961940007e-253),
+        (5e8, 1e7, 0.9804, 0.8992980877477762),
+        (3e12, 1e12, 0.75, 0.4999999232235223),
+        (1e14, 2e14, 1 / 3, 0.5000000051576879),
+        (1e16, 2e16, 1 / 3, 0.4999999978306029),
+        (1e20, 2e20, 1 / 3, 0.49999972877654963),
+        (1e10, 1e20, 1e-10, 0.5000053192318585),
+        (1e12, 1e12, 0.49999, 2.6979325878091117e-176),
+        (1e20, 1e14, 0.999999000001, 0.4998010044320585),
+        (1e7, 1e18, 1e-11, 0.5000420648243092),
+        (1e308, 1e308, 0.5, 0.5),
+        (1e308, 1e308, np.nextafter(0.5, 0), 0),
+        (1e308, 1e308, np.nextafter(0.5, 1), 1),
+    ]).T
+    actual = beta(av, bv, xv)
+    np.testing.assert_allclose(actual, expected, rtol=5e-13)
+    normal = expected > 1e-12
+    np.testing.assert_allclose(actual[normal], expected[normal], rtol=4e-15)
 
 
 def test_complement_relations():
