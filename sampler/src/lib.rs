@@ -19,6 +19,7 @@ use nuts_rs::{
 };
 use nuts_storable::HasDims;
 
+mod diagonal;
 mod gibbs;
 pub use gibbs::run_gibbs;
 mod guard;
@@ -333,7 +334,7 @@ pub struct DrawStats {
 pub struct RunOut {
     pub dim: usize,
     pub chains: Vec<ChainOut>,
-    /// Wall time from Sampler::new to having all traces, seconds.
+    /// Wall time from starting the sampler to having all traces, seconds.
     pub sample_seconds: f64,
     /// Leapfrog steps (= gradient evaluations) across chains, warmup + draws.
     pub grad_evals: u64,
@@ -446,6 +447,17 @@ impl Default for NutsOptions {
 }
 
 impl NutsOptions {
+    fn diagonal_settings(&self) -> (DiagNutsSettings, Option<f64>) {
+        let mut st = nutpie_like_settings(self.chains, self.tune, self.draws, self.seed);
+        let grad_based = self.mass_matrix == MassMatrix::Diag;
+        st.adapt_options.mass_matrix_options.use_grad_based_estimate = grad_based;
+        st.adapt_options.step_size_settings.target_accept = self.target_accept;
+        st.maxdepth = self.maxdepth;
+        st.max_energy_error = self.max_energy_error;
+        let guard = if grad_based { self.guard } else { None };
+        (st, guard)
+    }
+
     /// Reject values nuts-rs would misbehave on.
     pub fn validate(&self) -> Result<()> {
         if !(self.target_accept > 0.0 && self.target_accept < 1.0) {
@@ -473,7 +485,11 @@ pub fn run_options(
     cores: usize,
     init: Init,
 ) -> Result<RunOut> {
-    run_logp_options(MojoLogp { lib }, opts, cores, init)
+    if opts.mass_matrix == MassMatrix::LowRank {
+        return run_logp_options(MojoLogp { lib }, opts, cores, init);
+    }
+    opts.validate()?;
+    diagonal::run(MojoLogp { lib }, opts, cores, init)
 }
 
 /// [`run_options`] for any CPU logp function (the Rust tests use plain Rust densities).
@@ -485,13 +501,7 @@ where
     let (c, t, d, s) = (opts.chains, opts.tune, opts.draws, opts.seed);
     match opts.mass_matrix {
         MassMatrix::Diag | MassMatrix::Draw => {
-            let mut st = nutpie_like_settings(c, t, d, s);
-            let grad_based = opts.mass_matrix == MassMatrix::Diag;
-            st.adapt_options.mass_matrix_options.use_grad_based_estimate = grad_based;
-            st.adapt_options.step_size_settings.target_accept = opts.target_accept;
-            st.maxdepth = opts.maxdepth;
-            st.max_energy_error = opts.max_energy_error;
-            let guard = if grad_based { opts.guard } else { None };
+            let (st, guard) = opts.diagonal_settings();
             run_logp(logp, st, cores, init, guard)
         }
         MassMatrix::LowRank => {
