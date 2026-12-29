@@ -45,7 +45,8 @@ def test_every_model_has_a_tiny_and_a_small_size():
 
 def test_cold_env_isolates_every_compile_cache(tmp_path):
     import launch_bench
-    env = launch_bench.cache_env(tmp_path, base={"PATH": "/bin", "PYTENSOR_FLAGS": "floatX=float64"})
+    base = {"PATH": "/bin", "PYTENSOR_FLAGS": "compiledir=/old,floatX=float64,base_compiledir=/shared"}
+    env = launch_bench.cache_env(tmp_path, base=base)
     assert env["PYTENSOR_MOJO_CACHE"] == str(tmp_path / "mojo")
     assert env["NUMBA_CACHE_DIR"] == str(tmp_path / "numba")
     assert env["PYTENSOR_FLAGS"] == f"floatX=float64,base_compiledir={tmp_path / 'pytensor'}"
@@ -135,3 +136,93 @@ def test_large_table_takes_the_median_of_repeated_runs():
             _rec("nutpie", "cold", 240.0, size="large")]
     lines = launch_bench.large_table(recs).splitlines()
     assert any("| pytensor-mojo | 2 min 0 s |" in l and l.rstrip().endswith("| 2.0x faster |") for l in lines)
+
+
+def _experiment():
+    return [
+        _rec(impl, "cold", (20 + rep) * scale, model=model, size="large", chains=4, draws=10_000,
+             cpu="test", system="Linux", machine="x86_64", cpus=8, load_1min=rep + 0.5,
+             blas_threads=1, rep=rep, seed=rep + 10, dim=1)
+        for model in ("geo_mmm", "poisson_glm", "hier_regression")
+        for rep in range(5)
+        for impl, scale in (("mojo", 1), ("nutpie", 2))
+    ]
+
+
+def _write_records(path, records):
+    path.write_text("".join(json.dumps(r) + "\n" for r in records))
+
+
+def test_large_report_checks_every_pair_and_uses_the_worst_gap(tmp_path, monkeypatch, capsys):
+    import launch_bench as lb
+
+    path = tmp_path / "server.jsonl"
+    sums = tmp_path / "server_summaries"
+    sums.mkdir()
+    records = _experiment()
+    _write_records(path, reversed(records))
+    for r in records:
+        name = f"{r['model']}_large_{r['impl']}_{r['seed']}.npz"
+        mean = 0.25 if r["impl"] == "mojo" and r["rep"] == 2 else 0.0
+        np.savez(sums / name, names=["a"], mean=[mean], sd=[1.0])
+    report = lb.large_report(path)
+    assert "test (Linux x86_64, 8 logical CPUs)" in report
+    assert "0.50 to 4.50" in report
+    assert report.count("| 5 | 20 s–24 s | 2.0x faster |") == 3
+    assert report.count("0.25 posterior standard deviations") == 3
+    monkeypatch.setattr(sys, "argv", ["launch_bench.py", "large-report", str(path)])
+    lb.main()
+    assert capsys.readouterr().out == report + "\n"
+    missing = sums / "geo_mmm_large_mojo_12.npz"
+    missing.unlink()
+    with pytest.raises(SystemExit) as error:
+        lb.main()
+    output = capsys.readouterr()
+    assert error.value.code == 2 and missing.name in output.err and not output.out
+    np.savez(missing, names=["a"], mean=[np.nan], sd=[1.0])
+    with pytest.raises(ValueError, match="posterior mean"):
+        lb.large_report(path)
+    for impl in ("mojo", "nutpie"):
+        np.savez(sums / f"geo_mmm_large_{impl}_12.npz", names=["a", "b"], mean=[0, 1], sd=[1, 1])
+    with pytest.raises(ValueError, match="expected 1 posterior"):
+        lb.large_report(path)
+
+
+@pytest.mark.parametrize("change,error", [
+    ({"seed": 11}, "duplicate"),
+    ({"seed": 99}, "unpaired"),
+    ({"cpu": "other"}, "separate file"),
+    ({"system": "Darwin"}, "separate file"),
+    ({"impl": "pymc"}, "unexpected"),
+    ({"blas_threads": 2}, "blas_threads"),
+    ({"cache": "warm"}, "cache"),
+    ({"dim": 2}, "inconsistent dimensions"),
+    ({"chains": 2}, "chains"),
+    ({"tune": 50}, "tune"),
+    ({"draws": 1000}, "draws"),
+    ({"size": "tiny"}, "size"),
+    ({"fit_s": 0}, "fit_s"),
+    ({"max_rhat": np.nan}, "max_rhat"),
+    ({"min_ess": np.inf}, "min_ess"),
+    ({"divergences": None}, "divergences"),
+    ({"max_mcse_sd": -1}, "max_mcse_sd"),
+])
+def test_large_report_rejects_incompatible_fits_before_loading_summaries(tmp_path, change, error):
+    import launch_bench as lb
+
+    path = tmp_path / "large.jsonl"
+    records = _experiment()
+    records[0].update(change)
+    _write_records(path, records)
+    with pytest.raises(ValueError, match=error):
+        lb.large_report(path)
+
+
+@pytest.mark.parametrize("drop", [1, 2, 10, 30])
+def test_large_report_rejects_incomplete_experiments(tmp_path, drop):
+    import launch_bench as lb
+
+    path = tmp_path / "large.jsonl"
+    _write_records(path, _experiment()[drop:])
+    with pytest.raises(ValueError, match="geo_mmm mojo: need at least 5"):
+        lb.large_report(path)
