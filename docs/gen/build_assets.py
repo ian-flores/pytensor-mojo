@@ -23,6 +23,7 @@ Writes into docs/_generated/:
   launch_single.md      median one-thread sampling wall time for 4,000 draws
   gallery_speed.md      speed against PyMC and nutpie over the gallery correctness run
   machines_table.md     the five-model benchmark on each machine (bench/gcp/{x86,arm} for Linux)
+  simd_epyc.md          two AVX-512 sweeps of logp and gradient kernel timings
   gpu_math_table.md     math functions inside GPU kernels, per GPU and precision (bench/gpu-math)
   gpu_match.md          five benchmark models: GPU posterior against the CPU's (bench/<machine>/issue56/match.jsonl)
   gpu_crossover.md      five benchmark models: rows from which the GPU evaluates faster (.../sweep.jsonl)
@@ -498,6 +499,39 @@ def machines_table():
     return "\n".join(out) + "\n"
 
 
+def simd_epyc():
+    """Show the two sweeps separately. Check every timed kernel against its PyMC record."""
+    base = BENCH / "simd_epyc_9v74"
+    checks = json.loads((base / "pymc.json").read_text())
+    labels = {"hlr": "Hierarchical", "poisson": "Poisson", "studentt": "Student-t"}
+    configs = [(8, 1)] + [(w, u) for w in (4, 8, 16) for u in (2, 4)]
+    keys = [(model, w, u) for model in labels for w, u in configs]
+    passed = [(r["model"], r["width"], r["unroll"]) for r in checks["checks"]
+              if r["match"] and r["n_finite"] == r["n_points"] == 20 and not r["n_nonfinite_grad"]]
+    if sorted(passed) != sorted(keys) or len(checks["checks"]) != len(keys):
+        raise ValueError("incomplete or failed SIMD reference checks")
+    sweeps = []
+    for name in ("first", "second"):
+        doc = json.loads((base / f"{name}.json").read_text())
+        times = {(r["model"], r["width"], r["unroll"]): r["us"] for r in doc["runs"]}
+        if (doc["host"] != checks["host"] or doc["evals"] != 20_000 or len(doc["runs"]) != len(keys)
+                or set(times) != set(keys)):
+            raise ValueError(f"incompatible SIMD sweep: {name}")
+        sweeps.append(times)
+    lines = ["| Model | Lanes | Unroll | First sweep (µs) | Second sweep (µs) |",
+             "|---|---:|---:|---:|---:|"]
+    for key in keys:
+        model, w, u = key
+        cells = []
+        for times in sweeps:
+            us = times[key]
+            if len(us) != 7 or not np.isfinite(us).all() or min(us) <= 0:
+                raise ValueError(f"invalid SIMD timing: {key}")
+            cells.append(f"{np.median(us):.2f} ({min(us):.2f}–{max(us):.2f})")
+        lines.append(f"| {labels[model]} | {w} | {u} | {cells[0]} | {cells[1]} |")
+    return "\n".join(lines) + "\n"
+
+
 def gallery_speed():
     """Three-way sampling times from the gallery correctness run (one run per call, machine not idle)."""
     by = {}
@@ -845,6 +879,7 @@ def build():
         "speed_table.md": speed_table(models),
         "gallery_speed.md": gallery_speed(),
         "machines_table.md": machines_table(),
+        "simd_epyc.md": simd_epyc(),
         "gpu_math_table.md": gpu_math_table(),
         **gpu5_match_tables(),
         **gpu5_crossover_tables(),

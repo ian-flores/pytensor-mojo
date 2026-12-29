@@ -3,6 +3,8 @@
 Run on each host with pixi run python bench/simd_sweep.py --out FILE [--asm-dir DIR].
 Keep the default (8, 1) as a control. One set of builds, then interleaved timing
 rounds from Rust with no interpreter or compilation time in the measured loop.
+Use --check-pymc with a separate output file to check all kernels against PyMC
+at 20 random points per model without taking timings.
 """
 
 import argparse
@@ -41,20 +43,35 @@ def host():
     }
 
 
-def build(models, directory):
+def require_avx2_only():
+    """Check the features exposed to Linux on every CPU, independently of compiler flags."""
+    if sys.platform != "linux" or platform.machine() != "x86_64":
+        raise ValueError("the AVX2-only protocol requires Linux x86-64")
+    flags = [line.partition(":")[2].split() for line in pathlib.Path("/proc/cpuinfo").read_text().splitlines()
+             if line.partition(":")[0].strip() == "flags"]
+    if not flags or any("avx2" not in row or "avx512f" in row for row in flags):
+        raise ValueError("the AVX2-only protocol requires avx2 without avx512f on every CPU")
+
+
+def make_model(name):
     import phase4_sampling as p4
 
     from pytensor_mojo import hlr_ref
+
+    return {
+        "hlr": lambda: hlr_ref.build_model(hlr_ref.make_data()),
+        "poisson": p4.poisson_glm,
+        "studentt": p4.robust_regression,
+    }[name]()
+
+
+def build(models, directory):
     from pytensor_mojo import ndcodegen as nd
     from pytensor_mojo.ndlinker import CapiModel, compile_model_capi
 
     result = {}
     for name in models:
-        model = {
-            "hlr": lambda: hlr_ref.build_model(hlr_ref.make_data()),
-            "poisson": p4.poisson_glm,
-            "studentt": p4.robust_regression,
-        }[name]()
+        model = make_model(name)
         symbol = f"sweep_{name}_{nd.W}_{nd.UNROLL}"
         so, data, dim, info = compile_model_capi(model, symbol)
         if nd.UNROLL > 1 and f"comptime for u in range({nd.UNROLL})" not in info["source"]:
@@ -68,7 +85,7 @@ def build(models, directory):
             if rc or not np.isfinite(lp) or not np.isfinite(g).all():
                 raise ValueError(f"invalid evaluation in {symbol}")
             checks.append([lp, *g])
-        result[name] = {"lib": str(so), "symbol": symbol, "data": str(fp), "checks": checks}
+        result[name] = {"lib": str(so), "symbol": symbol, "data": str(fp), "dim": dim, "checks": checks}
     print("RESULT " + json.dumps(result))
 
 
@@ -98,6 +115,27 @@ def compile_all(a, directory):
             kernels[name, w, u] = k
         print(f"Checked width {w}, unroll {u}", file=sys.stderr, flush=True)
     return kernels
+
+
+def check_pymc(a, directory):
+    """Compare each width and unroll directly to PyMC, including the control."""
+    import pymc
+    import pytensor
+    from posteriordb.sweep import check_vs_pymc
+
+    kernels = compile_all(a, directory)
+    models = {name: make_model(name) for name in a.models}
+    checks = []
+    for (name, width, unroll), k in kernels.items():
+        result = check_vs_pymc(models[name], k["lib"], k["symbol"], np.fromfile(k["data"], dtype="<f8"),
+                               k["dim"], n_points=20, seed=42, rtol=1e-10)
+        checks.append(dict(model=name, width=width, unroll=unroll, **result))
+    return {
+        "host": host(),
+        "versions": {"pymc": pymc.__version__, "pytensor": pytensor.__version__, "numpy": np.__version__},
+        "seed": 42,
+        "checks": checks,
+    }
 
 
 def sweep(a, directory):
@@ -158,17 +196,32 @@ def main():
     ap.add_argument("--evals", type=int, default=20000)
     ap.add_argument("--out", type=pathlib.Path)
     ap.add_argument("--asm-dir", type=pathlib.Path)
+    ap.add_argument("--check-pymc", action="store_true", help="check against PyMC instead of timing")
+    ap.add_argument("--require-avx2-only", action="store_true",
+                    help="require Linux x86-64 with avx2 and without avx512f before building")
     ap.add_argument("--build", type=pathlib.Path, help=argparse.SUPPRESS)
     a = ap.parse_args()
+    if a.require_avx2_only:
+        try:
+            require_avx2_only()
+        except ValueError as exc:
+            ap.error(str(exc))
     if a.build:
         return build(a.models, a.build)
     if a.reps < 1 or a.evals < 1 or not a.out:
         ap.error("provide --out and positive --reps and --evals")
     with tempfile.TemporaryDirectory() as d:
-        doc = sweep(a, pathlib.Path(d))
+        doc = (check_pymc if a.check_pymc else sweep)(a, pathlib.Path(d))
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(doc, indent=2) + "\n")
-    print(table(doc))
+    if a.check_pymc:
+        failed = [(c["model"], c["width"], c["unroll"]) for c in doc["checks"]
+                  if not c["match"] or c["n_finite"] != c["n_points"] or c["n_nonfinite_grad"]]
+        if failed:
+            raise SystemExit(f"Failed PyMC checks (model, width, unroll): {failed}")
+        print(f"All {len(doc['checks'])} kernels matched PyMC at 20 points each.")
+    else:
+        print(table(doc))
 
 
 if __name__ == "__main__":

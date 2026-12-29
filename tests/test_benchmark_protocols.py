@@ -127,6 +127,37 @@ def test_simd_sweep_keeps_unroll_and_lane_counts_separate():
     assert "| hlr | 4 | 4 | 3.000 | 2.000–10.000 |" in table
 
 
+def test_avx2_only_protocol_requires_matching_linux_cpus(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(simd_sweep.platform, "machine", lambda: "x86_64")
+    flags = "flags\t: avx avx2 fma\n"
+    monkeypatch.setattr(pathlib.Path, "read_text", lambda self: flags)
+    simd_sweep.require_avx2_only()
+    flags += "flags : avx2 avx512f\n"
+    with pytest.raises(ValueError, match="without avx512f"):
+        simd_sweep.require_avx2_only()
+    for flags in ("", "flags : avx fma", "flags : avx2_missing"):
+        with pytest.raises(ValueError, match="requires avx2"):
+            simd_sweep.require_avx2_only()
+    monkeypatch.setattr(simd_sweep.platform, "machine", lambda: "aarch64")
+    with pytest.raises(ValueError, match="x86-64"):
+        simd_sweep.require_avx2_only()
+
+
+@pytest.mark.parametrize("failure", [{"match": False}, {"n_finite": 19}, {"n_nonfinite_grad": 1}])
+def test_simd_pymc_check_saves_failures_and_exits_nonzero(tmp_path, monkeypatch, failure):
+    import json
+
+    path = tmp_path / "checks.json"
+    check = {"model": "poisson", "width": 8, "unroll": 2, "n_points": 20, "n_finite": 20,
+             "match": True, "n_nonfinite_grad": 0, **failure}
+    monkeypatch.setattr(sys, "argv", ["simd_sweep.py", "--check-pymc", "--out", str(path)])
+    monkeypatch.setattr(simd_sweep, "check_pymc", lambda *args: {"checks": [check]})
+    with pytest.raises(SystemExit, match="poisson"):
+        simd_sweep.main()
+    assert json.loads(path.read_text())["checks"] == [check]
+
+
 def test_resume_keeps_matching_seeds_and_refuses_incompatible_workloads(tmp_path):
     from types import SimpleNamespace
 
