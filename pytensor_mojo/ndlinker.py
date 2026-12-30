@@ -282,7 +282,7 @@ def compile_model_capi(model, name):
     _Capture.sink.clear()
     pytensor.function([q], [lp, g], mode=Mode(_Capture(), QUERY))
     so, info = build_library(_Capture.sink[-1], name, flat_input_dim=dim)
-    data = pack_data(info["consts"])
+    data = pack_data(info["consts"], share=True)
     return so, data, dim, info
 
 

@@ -498,15 +498,55 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
             log_warnings(warns)
     return dt
 
+def _batch_posterior(draws, inputs, shapes, outputs, names):
+    """Handle only direct values and their PyTensor exp / sigmoid transforms.
+
+    Match the actual output graph, not variable names or distribution classes.
+    Return None for anything else, including transforms that couple coordinates.
+    """
+    import pytensor.tensor as pt
+    from scipy.special import expit
+
+    columns = {}
+    start = 0
+    for v, shape in zip(inputs, shapes, strict=True):
+        end = start + int(np.prod(shape))
+        columns[v] = draws[..., start:end].reshape(draws.shape[:2] + shape)
+        start = end
+    plan = []
+    for out in outputs:
+        if out in columns:
+            plan.append((out, None))
+            continue
+        node = out.owner
+        if node is None or (node.op is not pt.exp and node.op is not pt.sigmoid):
+            return None
+        x = node.inputs[0]
+        if x not in columns or x.dtype != "float64" or out.dtype != "float64":
+            return None
+        plan.append((x, np.exp if node.op is pt.exp else expit))
+
+    # Materialize independent arrays, just as stacking the pointwise outputs does.
+    post = {}
+    with np.errstate(over="ignore", under="ignore"):
+        for name, (x, transform) in zip(names, plan, strict=True):
+            if transform is None:
+                post[name] = columns[x].astype(x.dtype, order="C", copy=True)
+            else:
+                post[name] = transform(columns[x].astype(x.dtype, copy=False))
+    return post
+
+
 def raw_to_datatree(model, raw, *, source_model=None, include_transformed: bool = False,
                     coords: dict | None = None, dims: dict | None = None,
                     tuning_steps: int | None = None):
     """Convert a mojo-nuts JSON result (unconstrained draws) to an ArviZ DataTree.
 
     Unconstrained draws are mapped back to the constrained space, and deterministics are
-    evaluated, with a compiled PyMC point function (``model.unobserved_value_vars``). The
-    result is laid out like ``pm.sample``'s: ``posterior`` and ``sample_stats`` with the
-    model's coords and dims, plus ``observed_data`` and ``constant_data``.
+    evaluated, using ``model.unobserved_value_vars``. Direct values and simple exponential
+    and sigmoid transforms are handled in batches, with a compiled point function
+    for other graphs. Like ``pm.sample``, the result has ``posterior`` and ``sample_stats``
+    with the model's coords and dims, plus ``observed_data`` and ``constant_data``.
 
     Parameters
     ----------
@@ -563,20 +603,22 @@ def raw_to_datatree(model, raw, *, source_model=None, include_transformed: bool 
     assert len(all_outs) == len(names_all), (len(all_outs), len(names_all))
     outs = [o for o, n in zip(all_outs, names_all) if n is not None]
     names = [n for n in names_all if n is not None]
-    f = pytensor.function(vv, outs, on_unused_input="ignore")
     shapes = value_shapes(model)
-    sizes = [int(np.prod(s)) if s else 1 for s in shapes]
-    nc, nd = U.shape[:2]
-    acc = {n: [] for n in names}
-    for c in range(nc):
-        for t in range(nd):
-            x, parts, i = U[c, t], [], 0
-            for v, n_, shp in zip(vv, sizes, shapes):
-                parts.append(x[i:i + n_].reshape(shp).astype(v.dtype, copy=False))
-                i += n_
-            for n, val in zip(names, f(*parts)):
-                acc[n].append(np.asarray(val))
-    post = {n: np.stack(v).reshape((nc, nd) + np.asarray(v[0]).shape) for n, v in acc.items()}
+    post = _batch_posterior(U, vv, shapes, outs, names)
+    if post is None:
+        f = pytensor.function(vv, outs, on_unused_input="ignore")
+        sizes = [int(np.prod(s)) if s else 1 for s in shapes]
+        nc, nd = U.shape[:2]
+        acc = {n: [] for n in names}
+        for c in range(nc):
+            for t in range(nd):
+                x, parts, i = U[c, t], [], 0
+                for v, n_, shp in zip(vv, sizes, shapes):
+                    parts.append(x[i:i + n_].reshape(shp).astype(v.dtype, copy=False))
+                    i += n_
+                for n, val in zip(names, f(*parts)):
+                    acc[n].append(np.asarray(val))
+        post = {n: np.stack(v).reshape((nc, nd) + np.asarray(v[0]).shape) for n, v in acc.items()}
     # diverging and n_steps sit on each chain; the rest under "stats" (older mojo-nuts builds
     # wrote only the first two).
     per_chain = [{"diverging": c["diverging"], "n_steps": c["n_steps"], **c.get("stats", {})}
