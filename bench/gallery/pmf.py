@@ -46,21 +46,28 @@ def checked_model(model):
     return frozen, info
 
 
-def diagnostics(trace):
+def diagnostics(trace, *, test=None):
     """Process the factors in slices so the diagnostics need no full-size trace copy."""
-    import arviz_stats as azs
+    from pmf_mixing import mixing, summarize_blocks
 
-    rhat, ess = [], []
-    for name, size in (("U", 943), ("V", 1682)):
-        x = trace.posterior[name].values
-        if x.shape != (4, 500, size, 10):
-            raise ValueError(f"unexpected {name} shape {x.shape}")
-        for i in range(0, size, 32):
-            values = x[:, :, i:i + 32, :]
-            rhat.append(np.max(azs.rhat(values)))
-            ess.append(np.min(azs.ess(values, method="bulk")))
-    return {"max_rhat": float(np.max(rhat)), "min_bulk_ess": float(np.min(ess)),
-            "divergences": int(trace.sample_stats["diverging"].sum().item())}
+    def factors():
+        for name, size in (("U", 943), ("V", 1682)):
+            x = trace.posterior[name].values
+            if x.shape != (4, 500, size, 10):
+                raise ValueError(f"unexpected {name} shape {x.shape}")
+            for i in range(0, size, 32):
+                yield x[:, :, i:i + 32, :]
+
+    raw = summarize_blocks(factors())
+    result = {"max_rhat": raw["max_rhat"], "min_bulk_ess": raw["min_bulk_ess"],
+              "divergences": int(trace.sample_stats["diverging"].sum().item())}
+    if test is not None:
+        if np.isfinite(test).sum() != 10_000:
+            raise ValueError("expected 10,000 held-out ratings")
+        checks = mixing(trace.posterior["U"].values, trace.posterior["V"].values, test)
+        result["mixing"] = {"raw_coordinates": raw, **checks}
+        result["max_depth_hits"] = int(trace.sample_stats["reached_max_treedepth"].sum().item())
+    return result
 
 
 def notebook_trace(trace):
@@ -71,7 +78,7 @@ def notebook_trace(trace):
     return SimpleNamespace(posterior=posterior)
 
 
-def run(path, seed):
+def run(path, seed, *, mixing_only=False):
     import matplotlib
     matplotlib.use("Agg")
     import pymc as pm
@@ -91,7 +98,8 @@ def run(path, seed):
         trace = sample(model, chains=4, cores=4, random_seed=seed, progressbar=False,
                        compute_convergence_checks=False, name=info["symbol"], **kwargs)
         record.update(wall_s=time.perf_counter() - start, sample_s=float(trace.attrs["sampling_time"]),
-                      load_after=os.getloadavg(), **diagnostics(trace))
+                      load_after=os.getloadavg(),
+                      **diagnostics(trace, test=shell.user_ns["test"] if mixing_only else None))
         print("PMF before predictions:", json.dumps(record, allow_nan=False), flush=True)
         return notebook_trace(trace)
 
@@ -102,6 +110,8 @@ def run(path, seed):
             if cell.cell_type == "code":
                 print(f"PMF cell {i}", flush=True)
                 shell.run_cell(cell.source, store_history=True).raise_error()
+                if "mixing" in record:
+                    return record
     if "sample_s" not in record:
         raise ValueError("PMF did not reach sampling")
     for key in ("final_train_rmse", "final_test_rmse", "pmf_map_rmse"):
@@ -113,12 +123,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=100)
+    parser.add_argument("--mixing-only", action="store_true",
+                        help="Stop after sampling and diagnose rotation and held-out conditional means")
     args = parser.parse_args()
     if args.out.exists():
         parser.error("use a fresh --out file for each run")
     path = notebook(harness.EXAMPLES)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    result = run(path, args.seed)
+    result = run(path, args.seed, mixing_only=args.mixing_only)
     payload = json.dumps(result, allow_nan=False, indent=2)
     with args.out.open("x") as f:
         print(payload, file=f)
