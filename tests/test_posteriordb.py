@@ -108,6 +108,17 @@ def pilot(tmp_path, monkeypatch):
     return run, path, calls
 
 
+def test_summary_distinguishes_skipped_and_failed_reference_checks(pilot):
+    run, _, _ = pilot
+    skipped = run("--no-sample")["results"]
+    skipped[0]["matches_reference"] = None
+    assert "no completed reference comparisons" in sweep.summary(skipped)
+    checked = run()["results"]
+    assert "0/2 match the reference posterior" in sweep.summary(checked)
+    checked[0]["matches_reference"] = True
+    assert "1/2 match the reference posterior" in sweep.summary(checked + skipped)
+
+
 def test_resume_after_interruption(pilot, monkeypatch):
     run, path, calls = pilot
     run_one = sweep.run_one

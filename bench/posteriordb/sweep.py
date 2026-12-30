@@ -362,9 +362,13 @@ def summary(results):
     n = len(results)
     c = sum(r["compiles"] for r in results)
     p = sum(bool(r["matches_pymc"]) for r in results)
-    f = sum(bool(r.get("matches_reference")) for r in results)
+    compared = [r["matches_reference"] for r in results if r.get("matches_reference") is not None]
     sp = [r["speedup"] for r in results if "speedup" in r]
-    s = f"{n} posteriors: {c} compile, {p} match PyMC (rtol 1e-10, or a documented port rtol), {f} match the reference posterior"
+    s = f"{n} posteriors: {c} compile, {p} match PyMC (rtol 1e-10, or a documented port rtol)"
+    if compared:
+        s += f", {sum(compared)}/{len(compared)} match the reference posterior"
+    else:
+        s += ", no completed reference comparisons"
     if sp:
         s += f"; speedup vs nutpie median {np.median(sp):.2f}x (min {min(sp):.2f}x, max {max(sp):.2f}x, n={len(sp)})"
     return s
