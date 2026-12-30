@@ -83,3 +83,26 @@ def test_queue_skips_dependents_and_continues_after_failure(monkeypatch, tmp_pat
     state = json.loads((tmp_path / "queue.json").read_text())
     assert state["failures"] == {"stan-check": 1}
     assert state["finished"] == ["gallery"]
+
+
+def test_large_only_queue_keeps_idle_checks_and_resumes_its_own_selection(monkeypatch, tmp_path):
+    monkeypatch.setattr(idle, "output", lambda *args: "" if "status" in args else "abc")
+    monkeypatch.setattr(idle, "ready", lambda: False)
+    calls = []
+    monkeypatch.setattr(idle, "run_job", lambda cmd, log: calls.append(cmd) or 0)
+    idle.queue(tmp_path, once=True, large_only=True)
+    assert not calls
+    monkeypatch.setattr(idle, "ready", lambda: True)
+    idle.queue(tmp_path, once=True, large_only=True)
+    idle.queue(tmp_path, once=True, large_only=True)
+    assert calls == [idle.protocols(tmp_path)["large"]]
+    assert json.loads((tmp_path / "queue.json").read_text())["finished"] == ["large"]
+    with pytest.raises(SystemExit, match="selection changed"):
+        idle.queue(tmp_path, once=True)
+
+
+def test_old_full_queue_does_not_become_a_large_only_run(monkeypatch, tmp_path):
+    monkeypatch.setattr(idle, "output", lambda *args: "abc")
+    (tmp_path / "queue.json").write_text(json.dumps({"revision": "abc", "finished": ["large"]}))
+    with pytest.raises(SystemExit, match="selection changed"):
+        idle.queue(tmp_path, once=True, large_only=True)

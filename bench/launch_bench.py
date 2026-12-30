@@ -3,6 +3,7 @@
 USAGE
   python bench/launch_bench.py end-to-end [--reps 3] [--models a,b] [--impls mojo,nutpie,pymc]
   python bench/launch_bench.py large      [--models geo_mmm,poisson_glm] [--impls mojo,nutpie]
+  python bench/launch_bench.py large-report PATH
   python bench/launch_bench.py single-thread [--reps 5] [--size small]
   python bench/launch_bench.py tables
   python bench/launch_bench.py worker --impl mojo --model poisson_glm --size small
@@ -16,6 +17,8 @@ large
     Models people wait for: a region-level media mix model and regressions with a million
     rows. 4 chains, 1000 warmup + 10,000 draws, compile time included, with effective sample
     size, R-hat and Monte Carlo error, and a check that the samplers agree on the posterior.
+large-report
+    Check a completed large-model experiment and print its table without running any fits.
 single-thread
     One chain, 1000 warmup + 4000 draws. Time from the compiled model to an ArviZ
     DataTree on both sides. Measure cold compilation separately. Each worker starts
@@ -41,6 +44,9 @@ import numpy as np  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "bench" / "launch"
 IMPLS = {"mojo": "pytensor-mojo", "nutpie": "nutpie", "pymc": "PyMC"}
+LARGE_MODELS = ("geo_mmm", "poisson_glm", "hier_regression")
+LARGE_IMPLS = ("mojo", "nutpie")
+LARGE_FIT = {"size": "large", "chains": 4, "tune": 1000, "draws": 10_000}
 
 
 # ---------------------------------------------------------------- one fit, in this process
@@ -142,7 +148,9 @@ def cache_env(cache_dir, base=None):
     env = dict(os.environ if base is None else base)
     env["PYTENSOR_MOJO_CACHE"] = str(cache_dir / "mojo")
     env["NUMBA_CACHE_DIR"] = str(cache_dir / "numba")
-    flags = [f for f in env.get("PYTENSOR_FLAGS", "").split(",") if f and not f.startswith("base_compiledir=")]
+    # An explicit compiledir takes precedence over base_compiledir.
+    flags = [f for f in env.get("PYTENSOR_FLAGS", "").split(",")
+             if f and f.partition("=")[0].strip() not in ("compiledir", "base_compiledir")]
     env["PYTENSOR_FLAGS"] = ",".join(flags + [f"base_compiledir={cache_dir / 'pytensor'}"])
     return env
 
@@ -180,10 +188,20 @@ def run_worker(impl, model, size, *, tune=1000, draws=1000, chains=4, seed=1, ca
     return rec
 
 
-def posterior_gap(a, b):
+def posterior_gap(a, b, *, dim=None):
     """Largest difference between two runs' posterior means, in posterior standard deviations."""
     if list(a["names"]) != list(b["names"]):
         raise ValueError("the two summaries describe different variables")
+    if dim is not None and len(a["names"]) != dim:
+        raise ValueError(f"expected {dim} posterior variables, found {len(a['names'])}")
+    for summary in (a, b):
+        n = len(summary["names"])
+        for key in ("mean", "sd"):
+            values = np.asarray(summary[key])
+            if not n or values.shape != (n,) or not np.isfinite(values).all():
+                raise ValueError(f"invalid posterior {key}")
+        if np.any(np.asarray(summary["sd"]) <= 0):
+            raise ValueError("nonpositive posterior sd")
     sd = 0.5 * (np.asarray(a["sd"]) + np.asarray(b["sd"]))
     return float(np.max(np.abs(np.asarray(a["mean"]) - np.asarray(b["mean"])) / sd))
 
@@ -260,26 +278,86 @@ def large(a):
                 _append(out, rec)
                 print(f"{model} {impl} rep {rep}: fit {rec['fit_s']:.1f}s, min ESS {rec['min_ess']:.0f}, "
                       f"max R-hat {rec['max_rhat']:.4f}, divergences {rec['divergences']}", flush=True)
-    recs = load(out)
-    print(large_table(recs, gaps=gaps(recs, sums)))
+    full_fit = all(getattr(a, k) == v for k, v in LARGE_FIT.items())
+    if (full_fit and a.reps >= 5 and set(a.models.split(",")) == set(LARGE_MODELS)
+            and set(a.impls.split(",")) == set(LARGE_IMPLS)):
+        print(large_report(out))
+    else:
+        recs = load(out)
+        print(large_table(recs, gaps=gaps(recs, sums)))
 
 
 def gaps(recs, sums):
-    """model -> posterior_gap(pytensor-mojo, nutpie), where both summaries were saved."""
-    res = {}
+    """Largest posterior gap per model. Check the pairings before opening any files."""
+    pairs = []
     for model, size in _groups(recs):
         rows = [r for r in recs if (r["model"], r["size"]) == (model, size)]
         seeds = [{r["seed"] for r in rows if r["impl"] == impl and "rep" in r}
-                 for impl in ("mojo", "nutpie")]
-        suffixes = [f"_{seed}" for seed in seeds[0] & seeds[1]]
-        if all(any(r["impl"] == impl and "rep" not in r for r in rows) for impl in ("mojo", "nutpie")):
+                 for impl in LARGE_IMPLS]
+        if all(seeds) and seeds[0] != seeds[1]:
+            raise ValueError(f"unpaired seeds for {model}: {sorted(seeds[0] ^ seeds[1])}")
+        suffixes = [f"_{seed}" for seed in sorted(seeds[0] & seeds[1])]
+        # The original pilot saved one unnumbered pair per model.
+        if all(any(r["impl"] == impl and "rep" not in r for r in rows) for impl in LARGE_IMPLS):
             suffixes.append("")
+        dims = {r.get("dim") for r in rows}
+        if len(dims) != 1:
+            raise ValueError(f"inconsistent dimensions for {model}")
+        dim = dims.pop()
         for suffix in suffixes:
-            paths = [sums / f"{model}_{size}_{impl}{suffix}.npz" for impl in ("mojo", "nutpie")]
-            if all(q.exists() for q in paths):
-                with np.load(paths[0]) as left, np.load(paths[1]) as right:
-                    res[model] = max(res.get(model, 0), posterior_gap(left, right))
+            paths = [sums / f"{model}_{size}_{impl}{suffix}.npz" for impl in LARGE_IMPLS]
+            pairs.append((model, dim, paths))
+    res = {}
+    for model, dim, (a, b) in pairs:
+        with np.load(a) as left, np.load(b) as right:
+            try:
+                gap = posterior_gap(left, right, dim=dim)
+            except (KeyError, ValueError) as exc:
+                raise ValueError(f"{a.name} and {b.name}: {exc}") from exc
+            res[model] = max(res.get(model, 0), gap)
     return res
+
+
+def large_report(path):
+    """Require the complete paired protocol for issue #91, including every summary."""
+    path = pathlib.Path(path)
+    recs = load(path)
+    settings = {**LARGE_FIT, "blas_threads": 1, "cache": "cold"}
+    hosts = set()
+    seeds = {(m, i): set() for m in LARGE_MODELS for i in LARGE_IMPLS}
+    for line, r in enumerate(recs, 1):
+        key = (r.get("model"), r.get("impl"))
+        seed = r.get("seed")
+        if key not in seeds or type(seed) is not int or type(r.get("rep")) is not int:
+            raise ValueError(f"{path}:{line}: unexpected model, sampler, seed or repetition")
+        if type(r.get("dim")) is not int or r["dim"] < 1:
+            raise ValueError(f"{path}:{line}: invalid dimension")
+        if seed in seeds[key]:
+            raise ValueError(f"duplicate {key} seed {seed}")
+        seeds[key].add(seed)
+        for field, expected in settings.items():
+            if r.get(field) != expected:
+                raise ValueError(f"{path}:{line}: expected {field}={expected}")
+        host = tuple(r.get(k) for k in ("cpu", "system", "machine", "cpus"))
+        if not all(host):
+            raise ValueError(f"{path}:{line}: missing machine information")
+        hosts.add(host)
+        for field in ("fit_s", "min_ess", "max_rhat", "max_mcse_sd", "divergences", "load_1min"):
+            value = r.get(field)
+            if (type(value) not in (int, float) or not np.isfinite(value) or value < 0
+                    or (field in ("fit_s", "min_ess", "max_rhat") and value == 0)
+                    or (field == "divergences" and type(value) is not int)):
+                raise ValueError(f"{path}:{line}: invalid {field}")
+    if len(hosts) > 1:
+        raise ValueError("use a separate file per machine")
+    for (model, impl), runs in seeds.items():
+        if len(runs) < 5:
+            raise ValueError(f"{model} {impl}: need at least 5 distinct seeds, found {len(runs)}")
+    paired = gaps(recs, path.with_name(path.stem + "_summaries"))
+    cpu, system, machine, cpus = hosts.pop()
+    loads = [r["load_1min"] for r in recs]
+    return (f"{cpu} ({system} {machine}, {cpus} logical CPUs). One-minute load average "
+            f"ranged from {min(loads):.2f} to {max(loads):.2f}.\n\n" + large_table(recs, gaps=paired))
 
 
 def single_thread(a):
@@ -442,8 +520,7 @@ def tables(a):
         print(single_table(load(path)), "\n")
     fresh = OUT / "large_blas1.jsonl"
     if fresh.exists():
-        rows = load(fresh)
-        print(large_table(rows, gaps=gaps(rows, OUT / "large_blas1_summaries")))
+        print(large_report(fresh))
     if l.exists():
         recs = load(l)
         print(large_table(recs, gaps=gaps(recs, OUT / "summaries")))
@@ -467,10 +544,12 @@ def main():
     p.add_argument("--reps", type=int, default=3)
     p.set_defaults(fn=end_to_end)
     p = sub.add_parser("large")
-    common(p, 10_000, "geo_mmm,poisson_glm,hier_regression", "mojo,nutpie", "large")
+    common(p, 10_000, ",".join(LARGE_MODELS), ",".join(LARGE_IMPLS), "large")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--reps", type=int, default=5)
     p.set_defaults(fn=large)
+    p = sub.add_parser("large-report")
+    p.add_argument("path", type=pathlib.Path, help="large JSONL file with an adjacent <stem>_summaries directory")
     p = sub.add_parser("single-thread")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--reps", type=int, default=5)
@@ -491,6 +570,12 @@ def main():
     p.add_argument("--single", action="store_true")
     p.set_defaults(fn=worker)
     a = ap.parse_args()
+    if a.cmd == "large-report":
+        try:
+            print(large_report(a.path))
+        except (OSError, ValueError) as exc:
+            ap.error(str(exc))
+        return
     a.fn(a)
 
 

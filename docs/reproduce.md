@@ -116,11 +116,25 @@ pixi run --locked python bench/launch_bench.py single-thread --reps 5 \
   --out "$OUT/single.jsonl" | tee "$OUT/single.log"
 pixi run --locked python bench/launch_bench.py large --reps 5 \
   --chains 4 --tune 1000 --draws 10000 --out "$OUT/large.jsonl" | tee "$OUT/large.log"
+pixi run --locked python bench/launch_bench.py large-report "$OUT/large.jsonl" > "$OUT/large.md"
 ```
 
 The final tables in these logs should have five runs per row. Expect 40 and
 30 records. To measure one-thread times on the three large builders as well,
 add `--size large` to the single-thread command and choose a new output path.
+
+For [#91](https://github.com/ian-flores/pytensor-mojo/issues/91), run
+`large-report` separately for the M1 Pro and Linux x86-64 results. It reads
+the saved fits without sampling again. The full `large` run uses the same
+checks before printing its table. Each of the three models needs at least
+five distinct seeds shared by both samplers, matching machine and cold-cache
+settings, and a posterior summary for every fit. Keep the JSONL file and
+its adjacent `<stem>_summaries` directory together when moving results.
+
+Read the median and range alongside the worst diagnostics and the largest
+paired difference in posterior means. Review the load averages and the host
+logs for competing work. The records alone cannot establish that the machine
+was idle or that the chains converged.
 
 ## Gallery and posteriordb
 
@@ -208,6 +222,20 @@ pixi run --locked -e docs docs-build
 ```
 
 ## Resuming long runs on an idle Mac
+
+For the three large models alone, use the default environment and sampler
+from the setup at the top of this page. Start from a clean checkout and a
+fresh output directory. This skips the Stan, gallery and posteriordb setup.
+
+```bash
+pixi run --locked python bench/idle.py --large-only --out "$OUT"
+pixi run --locked python bench/launch_bench.py large-report "$OUT/large.jsonl" > "$OUT/large.md"
+```
+
+To resume, reuse the same output directory and keep `--large-only`. The full
+queue uses its own directory. Both modes apply the power and idle checks below.
+
+### Running the full queue
 
 Start with the environment setup above, a clean checkout, the pinned notebook and
 posteriordb data, and an isolated environment without personal credentials.

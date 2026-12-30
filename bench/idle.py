@@ -121,15 +121,21 @@ def run_job(command, log):
                 proc.wait()
 
 
-def queue(out, once):
+def queue(out, once, *, large_only=False):
     path = out / "queue.json"
     revision = output("git", "rev-parse", "HEAD").strip()
-    state = json.loads(path.read_text()) if path.exists() else {"revision": revision, "finished": []}
+    state = json.loads(path.read_text()) if path.exists() else {
+        "revision": revision, "finished": [], "large_only": large_only,
+    }
     if state["revision"] != revision:
         raise SystemExit("The source revision changed. Choose a fresh output directory.")
+    if state.get("large_only", False) != large_only:
+        raise SystemExit("The queue selection changed. Restore the original flags or use a fresh output directory.")
     prerequisites = {"five-table": "five", "eight": "stan-check", "eight-table": "eight"}
     failures = state["failures"] = {}
     for name, command in protocols(out).items():
+        if large_only and name != "large":
+            continue
         if name in state["finished"]:
             continue
         if name in prerequisites and prerequisites[name] not in state["finished"]:
@@ -168,6 +174,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--once", action="store_true", help="exit instead of waiting for an idle period")
+    parser.add_argument("--large-only", action="store_true", help="run just the three large models with both samplers")
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("idle power and input checks require macOS")
@@ -176,7 +183,7 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     with (out / "queue.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        queue(out, args.once)
+        queue(out, args.once, large_only=args.large_only)
 
 
 if __name__ == "__main__":
