@@ -1,0 +1,917 @@
+{
+ "meta": {
+  "source": {
+   "revision": "ea144a4d8239ac2c45c04294f94f735bbb33ef71",
+   "source_sha256": "b054c8cb1c2e2a63b257c89f4e455b8badce180ac3067ae23d9967c1750d7bb7",
+   "python": "3.12.16",
+   "packages": {
+    "pymc": "6.5.1",
+    "pytensor": "3.4.1",
+    "numpy": "2.5.5",
+    "numba": "0.67.0",
+    "nutpie": "0.16.11",
+    "arviz-stats": "1.4.0",
+    "mojo-compiler": "1.2.0",
+    "numpyro": "0.22.0",
+    "jax": "0.12.2",
+    "jaxlib": "0.12.2",
+    "cmdstanpy": "2.0.0"
+   },
+   "sampler_sha256": "c3b6a70a8b518610cb2da231f052913a43b2a87a1c0cbd3276d77ff9d444dfd8"
+  },
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "platform": "linux",
+  "data_revision": "91027f9cdd13b7e76283fec3f2898f59d4b83ec4",
+  "chains": 4,
+  "tune": 1000,
+  "draws": 1000,
+  "seed": 1,
+  "z_tol": 4.5,
+  "rhat_tol": 1.05,
+  "rtol": 1e-10,
+  "n_points": 20,
+  "reps": 5,
+  "timing": "sampler only, median of reps: mojo-nuts sample_seconds vs nutpie.sample(return_raw_trace=True) wall time",
+  "sampled": false
+ },
+ "results": [
+  {
+   "posterior": "Rate_1_data-Rate_1_model",
+   "family": "GLM (binomial)",
+   "notes": [],
+   "symbol": "pdb_rate1model",
+   "dim": 1,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 18.135253468999963,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 4.597880480827834e-16,
+    "max_rel_err_grad": 6.755396699471214e-15,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 23.27039780899986,
+   "load_before": 4.46484375,
+   "load_after": 5.0517578125
+  },
+  {
+   "posterior": "Rate_3_data-Rate_3_model",
+   "family": "GLM (binomial)",
+   "notes": [],
+   "symbol": "pdb_rate3model",
+   "dim": 1,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 16.435769905000143,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 3.5940686860284493e-16,
+    "max_rel_err_grad": 1.2209273083384048e-13,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 20.126154040000074,
+   "load_before": 5.0517578125,
+   "load_after": 6.6591796875
+  },
+  {
+   "posterior": "wells_data-wells_dist",
+   "family": "GLM (logistic)",
+   "notes": [
+    "No prior in Stan: pm.Flat / pm.HalfFlat (improper uniform)."
+   ],
+   "symbol": "pdb_wellsdist",
+   "dim": 2,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [
+    "IncSubtensor"
+   ],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 15.569322662000104,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 3.1898226288793574e-15,
+    "max_rel_err_grad": 3.974444817852909e-15,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 21.554212456000187,
+   "load_before": 6.6591796875,
+   "load_after": 7.42333984375
+  },
+  {
+   "posterior": "nes_logit_data-nes_logit_model",
+   "family": "GLM (logistic)",
+   "notes": [
+    "No prior in Stan: pm.Flat / pm.HalfFlat (improper uniform).",
+    "bernoulli_logit_glm(x, alpha, beta) written as Bernoulli(logit_p=alpha + x @ beta)."
+   ],
+   "symbol": "pdb_neslogitmodel",
+   "dim": 2,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 24.159707998000158,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 1.1228852180794545e-14,
+    "max_rel_err_grad": 4.893914694005987e-14,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 27.7581315970001,
+   "load_before": 7.42333984375,
+   "load_after": 7.9423828125
+  },
+  {
+   "posterior": "dogs-dogs",
+   "family": "GLM (logistic)",
+   "notes": [
+    "n_avoid / n_shock depend only on data: computed in NumPy."
+   ],
+   "symbol": "pdb_dogs",
+   "dim": 3,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [
+    "IncSubtensor"
+   ],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 19.89352921999989,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 2.2605452899301366e-15,
+    "max_rel_err_grad": 2.722632341981063e-14,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 23.834268877999875,
+   "load_before": 7.947265625,
+   "load_after": 8.02587890625
+  },
+  {
+   "posterior": "dogs-dogs_hierarchical",
+   "family": "GLM (Bernoulli, power link)",
+   "notes": [
+    "Uniform(0, 1) for <lower=0, upper=1> with no prior (same logit transform).",
+    "prev_shock / prev_avoid computed in NumPy."
+   ],
+   "symbol": "pdb_dogshierarchical",
+   "dim": 2,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 13.40438051000001,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 1.971465185317643e-15,
+    "max_rel_err_grad": 2.020254483984219e-15,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 19.241138820000288,
+   "load_before": 8.02587890625,
+   "load_after": 8.03515625
+  },
+  {
+   "posterior": "earnings-logearn_interaction",
+   "family": "linear regression",
+   "notes": [
+    "No prior in Stan: pm.Flat / pm.HalfFlat (improper uniform)."
+   ],
+   "symbol": "pdb_logearninteraction",
+   "dim": 5,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [
+    "IncSubtensor"
+   ],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 18.283924156000012,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 5.183720487841956e-16,
+    "max_rel_err_grad": 2.3870458964136706e-15,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 24.120003429000008,
+   "load_before": 8.03515625,
+   "load_after": 8.1337890625
+  },
+  {
+   "posterior": "earnings-logearn_logheight_male",
+   "family": "linear regression",
+   "notes": [
+    "No prior in Stan: pm.Flat / pm.HalfFlat (improper uniform)."
+   ],
+   "symbol": "pdb_logearnlogheightmale",
+   "dim": 4,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [
+    "IncSubtensor"
+   ],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 14.52858205099983,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 7.012105323786774e-16,
+    "max_rel_err_grad": 5.29368477871761e-16,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 17.143428207000397,
+   "load_before": 8.1337890625,
+   "load_after": 8.86865234375
+  },
+  {
+   "posterior": "kidiq-kidscore_momhsiq",
+   "family": "linear regression",
+   "notes": [
+    "No prior in Stan: pm.Flat / pm.HalfFlat (improper uniform).",
+    "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant)."
+   ],
+   "symbol": "pdb_kidscoremomhsiq",
+   "dim": 4,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [
+    "IncSubtensor"
+   ],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 16.143189132000316,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 8.36644267900135e-16,
+    "max_rel_err_grad": 7.27645477750933e-16,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 19.17177123500005,
+   "load_before": 8.86865234375,
+   "load_after": 8.05322265625
+  },
+  {
+   "posterior": "kidiq_with_mom_work-kidscore_interaction_c",
+   "family": "linear regression",
+   "notes": [
+    "No prior in Stan: pm.Flat / pm.HalfFlat (improper uniform)."
+   ],
+   "symbol": "pdb_kidscoreinteractionc",
+   "dim": 5,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [
+    "IncSubtensor"
+   ],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 20.424103635999927,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 6.344414294987068e-16,
+    "max_rel_err_grad": 5.825611669814802e-16,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 24.84130441299976,
+   "load_before": 8.05322265625,
+   "load_after": 8.68505859375
+  },
+  {
+   "posterior": "kilpisjarvi_mod-kilpisjarvi",
+   "family": "linear regression",
+   "notes": [
+    "No prior in Stan: pm.Flat / pm.HalfFlat (improper uniform)."
+   ],
+   "symbol": "pdb_kilpisjarvi",
+   "dim": 3,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 13.510584440000002,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 4.0703200370254046e-16,
+    "max_rel_err_grad": 6.105613425382232e-16,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 18.445867385000383,
+   "load_before": 8.68505859375,
+   "load_after": 8.341796875
+  },
+  {
+   "posterior": "mesquite-logmesquite_logvas",
+   "family": "linear regression",
+   "notes": [
+    "No prior in Stan: pm.Flat / pm.HalfFlat (improper uniform)."
+   ],
+   "symbol": "pdb_logmesquitelogvas",
+   "dim": 8,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [
+    "IncSubtensor"
+   ],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 12.749134863000108,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 5.979510213356582e-16,
+    "max_rel_err_grad": 6.053615614956928e-16,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 17.588181660999908,
+   "load_before": 8.341796875,
+   "load_after": 8.0849609375
+  },
+  {
+   "posterior": "nes2000-nes",
+   "family": "linear regression",
+   "notes": [
+    "No prior in Stan: pm.Flat / pm.HalfFlat (improper uniform)."
+   ],
+   "symbol": "pdb_nes",
+   "dim": 10,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [
+    "IncSubtensor"
+   ],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 14.030350215999988,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 6.407809824524155e-16,
+    "max_rel_err_grad": 2.0073353993896485e-15,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 21.339409829000033,
+   "load_before": 8.0849609375,
+   "load_after": 7.8125
+  },
+  {
+   "posterior": "radon_mn-radon_pooled",
+   "family": "linear regression",
+   "notes": [
+    "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant)."
+   ],
+   "symbol": "pdb_radonpooled",
+   "dim": 3,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 36.01840788100026,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 6.138153607937306e-16,
+    "max_rel_err_grad": 4.002536923190984e-15,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 45.232472790999964,
+   "load_before": 7.8125,
+   "load_after": 8.0732421875
+  },
+  {
+   "posterior": "sblrc-blr",
+   "family": "linear regression",
+   "notes": [
+    "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant)."
+   ],
+   "symbol": "pdb_blr",
+   "dim": 6,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 14.32078707699975,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 4.0357430953352656e-16,
+    "max_rel_err_grad": 5.613055633647719e-15,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 21.46753287399997,
+   "load_before": 8.0732421875,
+   "load_after": 7.37255859375
+  },
+  {
+   "posterior": "diamonds-diamonds",
+   "family": "linear regression (K=24, N=5000)",
+   "notes": [
+    "student_t_lpdf(sigma | 3, 0, 10) - student_t_lccdf(0 | 3, 0, 10): HalfStudentT(3, 10) (exact).",
+    "normal_id_glm_lpdf written as Normal(Intercept + Xc @ b, sigma)."
+   ],
+   "symbol": "pdb_diamonds",
+   "dim": 26,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 17.101974133000112,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 5.798111571270206e-16,
+    "max_rel_err_grad": 2.4568457453165826e-15,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 29.58919453899989,
+   "load_before": 7.37255859375,
+   "load_after": 8.1748046875
+  },
+  {
+   "posterior": "eight_schools-eight_schools_centered",
+   "family": "hierarchical",
+   "notes": [
+    "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant)."
+   ],
+   "symbol": "pdb_eightschoolscentered",
+   "dim": 10,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 17.579043785000067,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 2.0238127309705018e-16,
+    "max_rel_err_grad": 1.8158776031992478e-15,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 21.991122888000064,
+   "load_before": 8.1748046875,
+   "load_after": 7.85400390625
+  },
+  {
+   "posterior": "eight_schools-eight_schools_noncentered",
+   "family": "hierarchical",
+   "notes": [
+    "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant)."
+   ],
+   "symbol": "pdb_eightschoolsnoncentered",
+   "dim": 10,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 0.4753910009999345,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 1.672225437290104e-16,
+    "max_rel_err_grad": 1.1170180938970222e-13,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 1.3749930669996502,
+   "load_before": 7.85400390625,
+   "load_after": 7.85400390625
+  },
+  {
+   "posterior": "low_dim_gauss_mix-low_dim_gauss_mix",
+   "family": "mixture",
+   "notes": [
+    "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant).",
+    "log_mix written as logaddexp over a Potential; ordered[2] mu uses PyMC's ordered transform (same as Stan's)."
+   ],
+   "symbol": "pdb_lowdimgaussmix",
+   "dim": 5,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [
+    "AllocEmpty",
+    "CumOp",
+    "IncSubtensor",
+    "Second"
+   ],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 15.592464496000048,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 7.213688569123788e-16,
+    "max_rel_err_grad": 2.1592719089653542e-14,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 32.614164058999904,
+   "load_before": 7.85400390625,
+   "load_after": 7.85498046875
+  },
+  {
+   "posterior": "arK-arK",
+   "family": "time series (AR(5))",
+   "notes": [
+    "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant).",
+    "Lagged design matrix built in NumPy (vectorized; same likelihood)."
+   ],
+   "symbol": "pdb_ark",
+   "dim": 7,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 14.15609851499994,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 4.190210402382119e-16,
+    "max_rel_err_grad": 1.6766893925440115e-15,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 19.125215373000174,
+   "load_before": 7.85498046875,
+   "load_after": 7.80517578125
+  },
+  {
+   "posterior": "arma-arma11",
+   "family": "time series (ARMA(1,1))",
+   "notes": [
+    "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant).",
+    "Error recursion written with pytensor.scan; err ~ normal(0, sigma) as a Potential."
+   ],
+   "symbol": "pdb_arma11",
+   "dim": 4,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [
+    "AllocEmpty",
+    "IncSubtensor"
+   ],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 12.280023821999748,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 4.0461405048896754e-16,
+    "max_rel_err_grad": 2.1962494133592082e-15,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 36.329314277999856,
+   "load_before": 7.80517578125,
+   "load_after": 6.13818359375
+  },
+  {
+   "posterior": "garch-garch11",
+   "family": "time series (GARCH(1,1))",
+   "notes": [
+    "No prior in Stan: pm.Flat / pm.HalfFlat (improper uniform).",
+    "beta1 <upper=1-alpha1>: Uniform(0, 1 - alpha1) plus Potential log(1 - alpha1) to cancel its density (same interval transform).",
+    "Volatility recursion written with pytensor.scan."
+   ],
+   "symbol": "pdb_garch11",
+   "dim": 4,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [
+    "AllocEmpty",
+    "IncSubtensor",
+    "SpecifyShape"
+   ],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 20.842256083999928,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 5.937200184844291e-16,
+    "max_rel_err_grad": 2.329824571599879e-13,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 53.48043947699989,
+   "load_before": 6.13818359375,
+   "load_after": 4.296875
+  },
+  {
+   "posterior": "hmm_example-hmm_example",
+   "family": "hidden Markov model",
+   "notes": [
+    "simplex[2]: Dirichlet(1, 1) with PyMC's simplex transform (Stan uses stick-breaking; same posterior, different unconstrained space).",
+    "positive_ordered mu written as cumsum(exp(mu_raw__)) with its Jacobian; normal_lpdf terms as Potentials.",
+    "Forward algorithm written with pytensor.scan."
+   ],
+   "symbol": "pdb_hmmexample",
+   "dim": 4,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [
+    "AllocEmpty",
+    "CAReduce[Maximum]",
+    "CumOp",
+    "IncSubtensor",
+    "Second"
+   ],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 23.078134728999885,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 2.111465974771484e-16,
+    "max_rel_err_grad": 2.079266006847195e-14,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 133.8750146479997,
+   "load_before": 4.296875,
+   "load_after": 7.94140625
+  },
+  {
+   "posterior": "mcycle_gp-accel_gp",
+   "family": "Gaussian process (basis-function approx.)",
+   "notes": [
+    "student_t_lpdf - student_t_lccdf(0 | ...) on sdgp: HalfStudentT (exact).",
+    "The length-1 vector wrappers vsdgp / vlscale are dropped.",
+    "Sampled with init='uniform': from PyMC's start (support point + U(-1, 1)) the chains do not mix (seeds 1-3: R-hat 1.5-4.0, bulk ESS 4-7, 1165-3068 divergences; nutpie, which also starts there, fails the same way), while U(-2, 2) matches the reference on all three seeds (R-hat <= 1.008)."
+   ],
+   "symbol": "pdb_accelgp",
+   "dim": 66,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 20.97130501499987,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 5.95402852232899e-14,
+    "max_rel_err_grad": 1.3021745140232117e-13,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 47.265801833000296,
+   "load_before": 7.94140625,
+   "load_after": 8.47265625
+  },
+  {
+   "posterior": "gp_pois_regr-gp_regr",
+   "family": "Gaussian process (exact)",
+   "notes": [
+    "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant).",
+    "multi_normal_cholesky as MvNormal(chol=cholesky(cov))."
+   ],
+   "symbol": "pdb_gpregr",
+   "dim": 3,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [
+    "AdvancedIncSubtensor[N-d target or several index arrays]",
+    "AllocDiag",
+    "Cholesky",
+    "ExtractDiag",
+    "SolveTriangular"
+   ],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 1.040151638000225,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 4.3664718807779503e-16,
+    "max_rel_err_grad": 2.2188909308734238e-14,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 5.400189667999712,
+   "load_before": 8.47265625,
+   "load_after": 8.61474609375
+  },
+  {
+   "posterior": "gp_pois_regr-gp_pois_regr",
+   "family": "Gaussian process (latent, Poisson)",
+   "notes": [
+    "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant).",
+    "Checked against PyMC at rtol 1e-6, not 1e-10: the covariance has jitter 1e-10, so cholesky(K) is ill-conditioned (cond(K) up to 1e11 and beyond at large rho). PyMC's own logp and gradient move by up to 3e-8 and 5e-5 (relative) when the inputs are nudged by 1 ulp; Mojo agrees with PyMC to 1.6e-8 and 1.8e-5 and passes at 1e-7."
+   ],
+   "symbol": "pdb_gppoisregr",
+   "dim": 13,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [
+    "AllocDiag",
+    "Cholesky",
+    "ExtractDiag",
+    "SolveTriangular"
+   ],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 18.715194234000137,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-06,
+    "max_rel_err_logp": 1.6513587713116958e-08,
+    "max_rel_err_grad": 2.0860204572938908e-05,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 37.32391058999974,
+   "load_before": 8.61474609375,
+   "load_after": 8.24072265625
+  },
+  {
+   "posterior": "hudson_lynx_hare-lotka_volterra",
+   "family": "ODE (Lotka-Volterra)",
+   "notes": [
+    "integrate_ode_rk45 (adaptive, rtol 1e-5) replaced by fixed-step RK4, 8 steps per year, in pytensor.scan.",
+    "theta <lower=0> with normal priors: Normal(..., transform=log) (Stan's truncation constant omitted).",
+    "PyMC reference logp / dlogp compiled with mode FAST_COMPILE: the C backend does not finish compiling the Scan gradient within 400 s."
+   ],
+   "symbol": "pdb_lotkavolterra",
+   "dim": 8,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [
+    "AllocEmpty",
+    "IncSubtensor"
+   ],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 59.858123256,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 9.992066767749523e-16,
+    "max_rel_err_grad": 8.305026837905374e-14,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 150.89345026799992,
+   "load_before": 8.24072265625,
+   "load_after": 6.34375
+  },
+  {
+   "posterior": "one_comp_mm_elim_abs-one_comp_mm_elim_abs",
+   "family": "ODE (pharmacokinetic)",
+   "notes": [
+    "<lower=0> scale with a 0-centred prior: Half* distribution (differs by a constant).",
+    "integrate_ode_bdf replaced by fixed-step RK4, 8 steps per 0.5-day interval, in pytensor.scan.",
+    "PyMC reference logp / dlogp compiled with mode FAST_COMPILE: the C backend does not finish compiling the Scan gradient within 400 s."
+   ],
+   "symbol": "pdb_onecompmmelimabs",
+   "dim": 4,
+   "missing_tensor": [],
+   "missing_scalar": [],
+   "baseline_missing": [
+    "AllocEmpty",
+    "IncSubtensor"
+   ],
+   "compiles": true,
+   "matches_pymc": true,
+   "matches_reference": null,
+   "build_s": 43.41308101200002,
+   "pymc_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 2.0506064216021814e-16,
+    "max_rel_err_grad": 6.319664783002154e-15,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+   },
+   "sweep_s": 227.28700506400037,
+   "load_before": 6.34375,
+   "load_after": 7.44384765625
+  }
+ ]
+}

@@ -14,6 +14,15 @@ directory for a new experiment and reuse it only to resume the same experiment.
 | Linux ARM64 with Neoverse V2 | SIMD sweep and disassembly, five-model comparison, gallery and posteriordb |
 | NVIDIA L4 on Linux | GPU datasets in float32 and float64 |
 
+The standalone posteriordb, baseline, single-thread and large-model runners
+record the checkout revision, a digest of the local sources, the sampler
+binary digest and package versions. A different build or source edit needs
+a fresh output path. This also applies to posteriordb `--merge`. Older
+records without that information remain available for inspection with
+`--tables-only` or plain baseline `tables`, but cannot be resumed or used
+for strict paired reports. Use a copy for `--tables-only`, which reapplies
+the current reference checks and writes the results back.
+
 Linux needs glibc 2.34 or newer. For NVIDIA use a compatible driver as described
 in the [GPU guide](gpu.md#which-gpus-work). These commands run on the current host.
 They do not provision machines.

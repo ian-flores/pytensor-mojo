@@ -15,7 +15,7 @@ def experiment(protocol="five"):
         for sampler in ("mojo", "nutpie", "pymc") if small else run.SAMPLERS:
             for seed in range(1, 6):
                 yield {
-                    "model": model, "sampler": sampler, "seed": seed, "size": None,
+                    "source": {"revision": "test"}, "model": model, "sampler": sampler, "seed": seed, "size": None,
                     "chains": 4, "tune": 1000, "draws": 1000 if small else 10_000,
                     "blas_threads": "1", "blas_env": dict.fromkeys(run.BLAS_VARS, "1"),
                     "machine": {"cpu": "test", "os": "Linux", "cores_logical": 4, "python": "3.12",
@@ -47,6 +47,7 @@ def test_protocol_table_matches_seeds_in_any_order(protocol, count, pairs):
 
 @pytest.mark.parametrize("change,match", [
     ({"model": "other"}, "unexpected"),
+    ({"source": {"revision": "other"}}, "benchmark source"),
     ({"sampler": "numpyro"}, "unexpected"),
     ({"seed": 4}, "duplicate"),
     ({"seed": 99}, "unpaired"),

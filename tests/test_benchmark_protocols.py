@@ -166,10 +166,12 @@ def test_resume_keeps_matching_seeds_and_refuses_incompatible_workloads(tmp_path
     from nuts_bench.runners import cpu_name
 
     cpu = cpu_name()
+    source = {"revision": "test"}
     path = tmp_path / "cold.jsonl"
     record = {
         "model": "geo_mmm",
         "size": "small",
+        "source": source,
         "impl": "mojo",
         "seed": 4,
         "cpu": cpu,
@@ -179,16 +181,17 @@ def test_resume_keeps_matching_seeds_and_refuses_incompatible_workloads(tmp_path
         "blas_threads": 1,
     }
     lb._append(path, record)
-    assert lb._checkpoints(path, 1, 1000, 4000, "small", 3) == {("geo_mmm", "mojo", 4)}
+    assert lb._checkpoints(path, 1, 1000, 4000, "small", 3, source) == {("geo_mmm", "mojo", 4)}
     with pytest.raises(ValueError, match="incompatible"):
-        lb._checkpoints(path, 4, 1000, 4000, "small", 3)
+        lb._checkpoints(path, 4, 1000, 4000, "small", 3, source)
     lb._append(path, record)
     with pytest.raises(ValueError, match="duplicate"):
-        lb._checkpoints(path, 1, 1000, 4000, "small", 3)
+        lb._checkpoints(path, 1, 1000, 4000, "small", 3, source)
     args = SimpleNamespace(model="eight_schools", chains=4, tune=1000, draws=10000, size=None)
     host = {"cpu": cpu, "os": "Linux", "cores_logical": 8, "python": "3.12"}
     old = {
         "machine": host,
+        "source": source,
         "model": args.model,
         "sampler": "stan",
         "size": None,
@@ -198,13 +201,13 @@ def test_resume_keeps_matching_seeds_and_refuses_incompatible_workloads(tmp_path
         "tune": 1000,
         "draws": 10000,
     }
-    assert completed([old], args, host) == {("eight_schools", "stan", "1", 1)}
+    assert completed([old], args, host, source) == {("eight_schools", "stan", "1", 1)}
     with pytest.raises(ValueError, match="duplicate"):
-        completed([old, old], args, host)
+        completed([old, old], args, host, source)
     with pytest.raises(ValueError, match="different host"):
-        completed([old], args, dict(host, cpu="another"))
+        completed([old], args, dict(host, cpu="another"), source)
     with pytest.raises(ValueError, match="different dataset"):
-        completed([dict(old, size={"N": 50})], args, host)
+        completed([dict(old, size={"N": 50})], args, host, source)
 
 
 @pytest.mark.parametrize("width,unroll", [(4, 2), (16, 4)])
@@ -232,3 +235,18 @@ def test_simd_unroll_chunk_boundary_and_remainders(monkeypatch, width, unroll):
         result, total = fn(a)
         np.testing.assert_array_equal(result, a * a + a)
         assert total == (a * a + a).sum()
+
+
+@pytest.mark.parametrize("prior", [{}, {"source": {"revision": "old"}}])
+def test_stale_fits_cannot_be_resumed(tmp_path, prior):
+    from baselines.run import completed
+
+    path = tmp_path / "large.jsonl"
+    lb._append(path, prior)
+    original = path.read_bytes()
+    source = {"revision": "new"}
+    with pytest.raises(ValueError, match="benchmark source"):
+        lb._checkpoints(path, 4, 1000, 10000, "large", 5, source)
+    with pytest.raises(ValueError, match="benchmark source"):
+        completed([prior], None, {}, source)
+    assert path.read_bytes() == original
