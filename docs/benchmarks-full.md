@@ -82,6 +82,59 @@ with BLAS threads at their default, and the Poisson GLM there shows the same pat
 x86, so that speedup is probably overstated too; it has not been rerun. Eight schools is
 about the same as nutpie or slower everywhere, for the reason given above.
 
+### SIMD width and unrolling on an AMD EPYC
+
+The default CPU loop handles eight doubles at a time and leaves unrolling to
+the compiler (8 lanes, unroll 1). We varied both settings on a Linux x86-64
+virtual machine with nine logical CPUs and an AMD EPYC 9V74 with AVX-512.
+Each cell gives the median and range in microseconds for **one log density
+and gradient evaluation**. The Rust driver calls the compiled kernel on one
+thread. Compilation, adaptation and sampling are outside the timer.
+
+Each sweep ran seven shuffled rounds. Each measurement averaged 20,000
+evaluations after 1,000 warmup calls. The two sweeps used the same fixed
+shuffle seed. The host was virtualized and timings varied within each sweep.
+
+**Keep the current default.** In both sweeps the lowest median came from
+four lanes for the hierarchical regression and eight lanes for Poisson and
+Student-t. The winning unroll factor changed between sweeps for every model.
+For example, unrolling the eight-lane Poisson loop four times reduced the
+median by about 10% in the first sweep and increased it by about 11% in the
+second. Sixteen lanes never gave the lowest median. A four-lane build on
+this host still has access to AVX-512. The AVX2-only measurements for
+[#85](https://github.com/ian-flores/pytensor-mojo/issues/85) remain open.
+
+--8<-- "simd_epyc.md"
+
+Each of the 21 kernels passed the [PyMC reference check](https://github.com/ian-flores/pytensor-mojo/blob/main/bench/posteriordb/sweep.py)
+at the same 20 random points for its model. The checks use PyMC's log density
+and gradient, with the gradient tolerance scaled as in the posteriordb sweep.
+The [raw timings and checks](https://github.com/ian-flores/pytensor-mojo/tree/main/bench/simd_epyc_9v74)
+used Mojo 1.2.0, PyMC 6.4.0, PyTensor 3.3.8 and NumPy 2.5.5 from Python
+wheels, with the Linux x86-64 sampler from the
+[tested revision](https://github.com/ian-flores/pytensor-mojo/commit/d8eb7477d8b93edda097383311a39a9163f06f6c).
+
+To repeat the checks, follow the [CPU benchmark setup](reproduce.md#cpu-width-and-unrolling)
+and run the following command separately from the two timing sweeps.
+
+```bash
+pixi run --locked python bench/simd_sweep.py --check-pymc --out "$OUT/simd-pymc.json"
+```
+
+For the AVX2-only comparison, use a Linux x86-64 machine with AVX2 and no
+AVX-512. The flag below checks the features reported by Linux before any
+kernels are built. It cannot detect features hidden by a hypervisor. Confirm
+the CPU model on the host as well. Changing compiler flags on an AVX-512
+machine does not establish timings on a different processor.
+
+```bash
+pixi run --locked python bench/simd_sweep.py --require-avx2-only --check-pymc --out "$OUT/avx2-pymc.json"
+for run in first second; do
+    pixi run --locked python bench/simd_sweep.py --require-avx2-only \
+        --reps 7 --evals 20000 --out "$OUT/avx2-$run.json" --asm-dir "$OUT/asm-$run"
+done
+```
+
 ### 196 real models from PyMC's example notebooks
 
 Every `pm.sample` call in the PyMC example notebooks that pytensor-mojo can compile was
