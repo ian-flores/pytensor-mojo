@@ -13,6 +13,7 @@ import json
 import math
 import os
 import pathlib
+import shutil
 import statistics
 import subprocess
 import sys
@@ -117,6 +118,12 @@ def table(records, census=None):
     return "\n".join(out) + "\n"
 
 
+def _check_environment(rows, env_id):
+    for row in rows:
+        if row.get("env_id") != env_id or (row["type"] == "env" and row["env"].get("id") != env_id):
+            raise ValueError("missing or different gallery environment or source, use another --out file")
+
+
 def run(a):
     import correctness
     import harness
@@ -133,12 +140,18 @@ def run(a):
             names.append(PMF)
         from intercept import fingerprint
 
+        from bench.benchmark_source import digest
+
         env_id = fingerprint()["id"]
         done = set()
-        for r in harness.load_records(out):
-            if r["type"] == "env" and r["env"]["id"] != env_id:
-                raise ValueError("different machine, packages or source revision, use another --out file")
+        previous = harness.load_records(out)
+        _check_environment(previous, env_id)
+        if previous and previous[-1]["type"] != "notebook":
+            raise ValueError("incomplete gallery checkpoint, use another --out file")
+        for r in previous:
             if r["type"] == "notebook":
+                if r.get("notebook_sha256") != digest(harness.path_of(harness.resolve(r["notebook"]))):
+                    raise ValueError("different notebook source, use another --out file")
                 if (r.get("timing_reps"), r.get("as_written_only")) != (a.reps, a.as_written_only):
                     raise ValueError("different timing protocol, use another --out file")
                 done.add(r["notebook"])
@@ -146,6 +159,8 @@ def run(a):
             nb = harness.resolve(name)
             if nb.id in done:
                 continue
+            path = harness.path_of(nb)
+            notebook_sha = digest(path)
             # The child streams to a private file. Commit only completed notebook attempts
             # to the shared results file, including explicit timeout and error records.
             with tempfile.TemporaryDirectory(dir=out.parent) as d:
@@ -163,10 +178,21 @@ def run(a):
                 rows = harness.load_records(scratch)
                 if not rows or rows[-1]["type"] != "notebook":
                     raise RuntimeError(f"{name} has no completion record")
-                rows[-1].update(timing_reps=a.reps, as_written_only=a.as_written_only)
-                with out.open("a") as f:
+                # Timeouts can precede kernel startup, so stamp the parent's completion
+                # record even when there was no environment row from the child.
+                rows[-1].update(timing_reps=a.reps, as_written_only=a.as_written_only,
+                                env_id=env_id, notebook_sha256=notebook_sha)
+                _check_environment(rows, env_id)
+                if fingerprint()["id"] != env_id or digest(path) != notebook_sha:
+                    raise ValueError("gallery source changed during the run, leaving the last checkpoint intact")
+                checkpoint = pathlib.Path(d) / "checkpoint.jsonl"
+                with checkpoint.open("w") as f:
+                    if out.exists():
+                        with out.open() as prior:
+                            shutil.copyfileobj(prior, f)
                     for r in rows:
                         f.write(json.dumps(harness.slim(r)) + "\n")
+                checkpoint.replace(out)
                 print(nb.id, rows[-1]["status"], flush=True)
             done.add(nb.id)
     records = harness.load_records(out)

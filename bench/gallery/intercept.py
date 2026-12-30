@@ -64,17 +64,20 @@ def _rss():
                 "peak_rss_children_mb": round(_mb(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss), 1)}
 
 
-def _git_sha(path):
-    try:
-        return subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"], check=False, capture_output=True, text=True,
-                              timeout=10).stdout.strip() or None
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-
 def fingerprint() -> dict:
     """Machine and environment, without host names, user names or paths."""
     import importlib.metadata as md
+
+    from bench import benchmark_source
+    from pytensor_mojo._paths import find_sampler
+
+    try:
+        sampler = find_sampler()
+    except FileNotFoundError:
+        sampler = None
+    source = benchmark_source.snapshot(
+        ROOT, extra_patterns=("bench/gallery/*.py", "bench/gallery_census.jsonl"), sampler=sampler
+    )
     vers = {}
     for p in ("pymc", "pytensor", "numpy", "nutpie", "numpyro", "jax", "blackjax", "arviz", "pymc-bart", "bambi"):
         try:
@@ -94,7 +97,7 @@ def fingerprint() -> dict:
     # chip model and OS version only: records are published per notebook
     fp = {"os": platform.system(), "os_version": os_ver, "machine": platform.machine(), "cpu": cpu,
               "ncpu": os.cpu_count(), "python": platform.python_version(), "packages": vers,
-              "repo_sha": _git_sha(ROOT)}
+              "repo_sha": source["revision"], "source": source}
     fp["id"] = hashlib.sha256(json.dumps(fp, sort_keys=True).encode()).hexdigest()[:12]
     return fp
 
