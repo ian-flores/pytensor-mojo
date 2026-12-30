@@ -170,6 +170,12 @@ gallery survey. These two models cannot establish a general speed ranking.
 See the [settings and per-seed data](https://github.com/ian-flores/pytensor-mojo/blob/main/bench/warm_fits.md)
 for the exact method.
 
+A [separate Eight Schools experiment](https://github.com/ian-flores/pytensor-mojo/blob/main/bench/warm_fits.md#eight-schools-trace-conversion)
+compared the old and updated trace paths on the same shared Linux VM.
+Across 20 pairs with identical draws and sampler statistics, median time
+outside sampling fell from 63.8 to 38.8 ms. Median wall time for the warm
+fit fell from 81.6 to 55.5 ms. The sampler itself was unchanged.
+
 ## Whole fits, compile time included
 
 The tables above time sampling alone. A user waits for more than that: the model has to be

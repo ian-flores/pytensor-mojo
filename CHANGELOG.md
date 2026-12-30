@@ -10,6 +10,9 @@ All notable changes. Revisions follow the datasheet numbering used in the docume
   Cholesky on CPU. See `docs/guide/linear-algebra.md` for supported inputs.
 - Direct trace collection for diagonal NUTS in the Mojo driver. The sampler skips
   warmup storage and retains the same seeded draws and sampler statistics.
+- Faster trace conversion for small fits such as Eight Schools. The Python
+  sampler accepts packed draws at 256 KiB and shares chain and draw indexes
+  across sampler statistics. Raw results retain their list format (#67).
 - Stable parameter derivatives for eligible negative arguments of 2F1 (#94) and
   uniform expansions for regularized gamma and beta at large shape parameters.
 - Ten hierarchical radon models, independent CmdStan comparisons, per-posterior

@@ -66,7 +66,8 @@ def pairs(name, model, seeds, target):
         for backend in order:
             start = time.perf_counter()
             if backend == "mojo":
-                raw = runners.run_mojo(lib, sym, data=data, extra=("--target-accept", str(target)), **settings)
+                raw = runners.run_mojo(lib, sym, data=data, extra=("--target-accept", str(target)),
+                                       trace_dim=dim, **settings)
                 trace = raw_to_datatree(model, raw, tuning_steps=settings["tune"])
             else:
                 trace = nutpie.sample(cm, target_accept=target, progress_bar=False, **settings)

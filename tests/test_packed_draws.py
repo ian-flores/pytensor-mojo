@@ -97,3 +97,53 @@ def test_driver_protects_draws_destination(tmp_path):
         result = subprocess.run([driver, "--draws-out", path, "--out", new], check=False, capture_output=True, text=True)
         assert result.returncode != 0 and "--draws-out" in result.stderr
     assert existing.read_bytes() == b"keep me" and not new.exists()
+
+
+@pytest.mark.parametrize("dims", [{}, {"lp": ["draw", "chain"]}])
+def test_shared_stat_indexes_preserve_arviz_metadata(dims):
+    import arviz_base
+    import xarray as xr
+
+    stats = {k: np.arange(6).reshape(2, 3).astype(dtype) for k, dtype in sampling.STAT_DTYPES.items()}
+    if dims:
+        stats["lp"] = stats["lp"].T
+    groups = {"posterior": {"x": np.ones((2, 3))}, "sample_stats": stats}
+    attrs = {k: {"created_at": "fixed", "sampling_time": 0.5, "tuning_steps": 11} for k in groups}
+    opts = {"coords": {"chain": ["A", "B"], "draw": [10, 20, 30]},
+            "dims": dims, "attrs": attrs, "sample_dims": ["chain", "draw"]}
+    reference = arviz_base.from_dict(groups, **opts)
+    result = sampling._trace_tree(groups, **opts)
+    xr.testing.assert_identical(result, reference)
+    for key, dtype in sampling.STAT_DTYPES.items():
+        assert result.sample_stats[key].dtype == np.dtype(dtype)
+
+
+def test_packed_eight_schools_is_identical_to_inline(monkeypatch):
+    import arviz_base
+
+    from pytensor_mojo.eight_schools_ref import build_model
+
+    try:
+        sampling.find_sampler()
+    except FileNotFoundError:
+        pytest.skip("build sampler: pixi run build-sampler")
+    model = build_model()
+    opts = {"tune": 100, "draws": 1000, "chains": 4, "cores": 2, "random_seed": 103,
+            "target_accept": 0.95, "compute_convergence_checks": False, "progressbar": False}
+    with monkeypatch.context() as original:
+        original.setattr(sampling, "_BINARY_DRAW_VALUES", 1_000_000)
+        original.setattr(sampling, "_trace_tree", arviz_base.from_dict)
+        reference = sampling.sample(model, **opts)
+    read = sampling._read_draws
+    packed = []
+
+    def check(raw, path, *shape):
+        read(raw, path, *shape)
+        packed.append(raw["_packed_draws"].shape)
+
+    monkeypatch.setattr(sampling, "_read_draws", check)
+    result = sampling.sample(model, **opts)
+    assert packed == [(4, 1000, 10)]
+    assert result.groups == reference.groups
+    for group in result.groups:
+        assert result[group].to_dataset().equals(reference[group].to_dataset())
