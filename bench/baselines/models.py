@@ -16,7 +16,8 @@ would show up in bench/baselines/check_stan.py: the log-density difference betwe
 PyMC would then change from point to point.
 
 ``build(name, **size)`` returns a ``Baseline``; ``size`` overrides the data size (used to
-check the large models at a reduced size).
+check the large models at a reduced size). Workers that use only the PyMC model pass
+``include_stan_data=False`` to avoid generating an unused second copy of the inputs.
 """
 from __future__ import annotations
 
@@ -39,7 +40,7 @@ class Baseline:
     name: str
     model: object            # pymc.Model
     stan_file: pathlib.Path
-    stan_data: dict
+    stan_data: dict | None
     size: dict               # the size arguments used
 
 
@@ -68,10 +69,8 @@ def _beta_binomial_data(G, seed=0):
     return {"G": G, "n": n.astype(int), "y": y.astype(int)}
 
 
-def _hier_data(N, G, K, seed=0):
-    from pytensor_mojo import hlr_ref
-    d = hlr_ref.make_data(N=N, G=G, K=K, seed=seed)
-    return d, {"N": N, "G": G, "K": K, "X": d["X"], "y": d["y"], "g": (d["g"] + 1).astype(int)}
+def _hier_stan_data(d, N, G, K):
+    return {"N": N, "G": G, "K": K, "X": d["X"], "y": d["y"], "g": (d["g"] + 1).astype(int)}
 
 
 def _mmm_stan_data(G, T, C, L, seed=0):
@@ -85,46 +84,56 @@ def _mmm_stan_data(G, T, C, L, seed=0):
 
 
 # ---------------------------------------------------------------- the eight models
-def hier_regression(N=10_000, G=20, K=5):
+def hier_regression(N=10_000, G=20, K=5, *, include_stan_data=True):
     from pytensor_mojo import hlr_ref
-    d, sd = _hier_data(N, G, K)
+    d = hlr_ref.make_data(N=N, G=G, K=K)
+    sd = _hier_stan_data(d, N, G, K) if include_stan_data else None
     return hlr_ref.build_model(d), "hier_regression.stan", sd
 
 
-def poisson_glm(N=10_000, K=5):
+def poisson_glm(N=10_000, K=5, *, include_stan_data=True):
     import phase4_sampling
-    return phase4_sampling.poisson_glm(N=N, K=K), "poisson_glm.stan", _poisson_data(N, K)
+    sd = _poisson_data(N, K) if include_stan_data else None
+    return phase4_sampling.poisson_glm(N=N, K=K), "poisson_glm.stan", sd
 
 
-def robust_studentt(N=5000, K=3):
+def robust_studentt(N=5000, K=3, *, include_stan_data=True):
     import phase4_sampling
-    return phase4_sampling.robust_regression(N=N, K=K), "robust_studentt.stan", _robust_data(N, K)
+    sd = _robust_data(N, K) if include_stan_data else None
+    return phase4_sampling.robust_regression(N=N, K=K), "robust_studentt.stan", sd
 
 
-def beta_binomial(G=200):
+def beta_binomial(G=200, *, include_stan_data=True):
     import phase4_sampling
-    return phase4_sampling.beta_binomial(G=G), "beta_binomial.stan", _beta_binomial_data(G)
+    sd = _beta_binomial_data(G) if include_stan_data else None
+    return phase4_sampling.beta_binomial(G=G), "beta_binomial.stan", sd
 
 
-def eight_schools():
+def eight_schools(*, include_stan_data=True):
     from pytensor_mojo import eight_schools_ref as es8
-    return es8.build_model(), "eight_schools.stan", {"J": es8.J, "y": es8.Y, "sigma": es8.SIGMA}
+    sd = {"J": es8.J, "y": es8.Y, "sigma": es8.SIGMA} if include_stan_data else None
+    return es8.build_model(), "eight_schools.stan", sd
 
 
-def poisson_glm_large(N=1_000_000, K=10):
+def poisson_glm_large(N=1_000_000, K=10, *, include_stan_data=True):
     import launch_models
-    return launch_models.poisson_glm(N=N, K=K), "poisson_glm.stan", _poisson_data(N, K)
+    sd = _poisson_data(N, K) if include_stan_data else None
+    return launch_models.poisson_glm(N=N, K=K), "poisson_glm.stan", sd
 
 
-def hier_regression_large(N=1_000_000, G=200, K=10):
+def hier_regression_large(N=1_000_000, G=200, K=10, *, include_stan_data=True):
     import launch_models
-    _, sd = _hier_data(N, G, K)
+    sd = None
+    if include_stan_data:
+        from pytensor_mojo import hlr_ref
+        sd = _hier_stan_data(hlr_ref.make_data(N=N, G=G, K=K), N, G, K)
     return launch_models.hier_regression(N=N, G=G, K=K), "hier_regression.stan", sd
 
 
-def geo_mmm_large(G=50, T=156, C=6, L=12):
+def geo_mmm_large(G=50, T=156, C=6, L=12, *, include_stan_data=True):
     import launch_models
-    return launch_models.geo_mmm(G=G, T=T, C=C, L=L), "geo_mmm.stan", _mmm_stan_data(G, T, C, L)
+    sd = _mmm_stan_data(G, T, C, L) if include_stan_data else None
+    return launch_models.geo_mmm(G=G, T=T, C=C, L=L), "geo_mmm.stan", sd
 
 
 MODELS = {f.__name__: f for f in (hier_regression, poisson_glm, robust_studentt, beta_binomial, eight_schools,
@@ -136,6 +145,6 @@ REDUCED = {"poisson_glm_large": {"N": 10_000, "K": 10}, "hier_regression_large":
            "geo_mmm_large": {"G": 5, "T": 104, "C": 4, "L": 8}}
 
 
-def build(name, **size):
-    model, stan, data = MODELS[name](**size)
+def build(name, *, include_stan_data=True, **size):
+    model, stan, data = MODELS[name](include_stan_data=include_stan_data, **size)
     return Baseline(name=name, model=model, stan_file=STAN_DIR / stan, stan_data=data, size=size)

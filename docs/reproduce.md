@@ -79,7 +79,16 @@ alone cannot establish the cause.
 The five-model run includes PyMC on all three CPU platforms. The eight-model
 comparison adds the large models, nutpie with JAX, NumPyro and Stan on the M1 Pro
 and on Linux x86-64. The Stan check compares log densities up to an additive
-constant at ten points per model. Keep the two protocols in separate files.
+constant at ten points per model. The Mojo check compares log densities and
+gradients with PyMC at 20 points per model. Both checks use the full datasets.
+They can establish agreement at the checked points even on a busy host. Keep
+the two timing protocols in separate files.
+
+The Linux check in `bench/baselines/checks_linux_x86_64.json` covers all
+eight models, including both million-row regressions. All 160 Mojo points
+and 80 Stan points passed. The file records the package versions used on
+the shared host. It omits Stan compilation times because some programs were
+already cached. Only the Stan worker builds the additional CmdStan inputs.
 
 ```bash
 pixi install --locked -e baselines
@@ -92,6 +101,8 @@ baseline tables --protocol five --out "$OUT/five.jsonl" > "$OUT/five.md"
 ```
 
 ```bash
+pixi run --locked -e baselines python bench/baselines/check_mojo.py \
+  --models "$EIGHT" --out "$OUT/mojo-check.jsonl"
 pixi run --locked -e baselines python bench/baselines/check_stan.py \
   --models "$EIGHT" --points 10 --json "$OUT/stan-check.json"
 baseline run --resume --model "$EIGHT" --sampler mojo,nutpie,nutpie-jax,pymc,numpyro,stan \

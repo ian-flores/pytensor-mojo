@@ -233,7 +233,7 @@ def worker(a):
     sys.path[:0] = [str(ROOT), str(ROOT / "bench"), str(HERE)]
     import models
     t = time.perf_counter()
-    b = models.build(a.model, **json.loads(a.size or "{}"))
+    b = models.build(a.model, include_stan_data=a.sampler == "stan", **json.loads(a.size or "{}"))
     data_s = time.perf_counter() - t
     with tempfile.TemporaryDirectory() as d:
         post, div, times = _fit(a.sampler, b, a.chains, a.tune, a.draws, a.seed, pathlib.Path(d))
