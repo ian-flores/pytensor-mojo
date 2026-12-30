@@ -373,7 +373,9 @@ def one_comp_mm_elim_abs(d):
 
     def dy(t, y, th):
         k_a, K_m, V_m = th
-        dose = pt.switch(pt.gt(t, 0), pt.exp(-k_a * t) * D * k_a / V, f64(0))
+        # The first RK4 stage starts at t0 = 0. Use the right-hand derivative
+        # there or the first step loses dt * D * k_a / (6 * V) of input.
+        dose = pt.switch(pt.ge(t, 0), pt.exp(-k_a * t) * D * k_a / V, f64(0))
         return dose - (V_m / V) * y / (K_m + y)
 
     with pm.Model() as m:
@@ -646,6 +648,6 @@ MODELS: dict[str, Port] = {
     "one_comp_mm_elim_abs-one_comp_mm_elim_abs": Port("ODE (pharmacokinetic)", one_comp_mm_elim_abs,
                                                       [_HALF, "integrate_ode_bdf replaced by fixed-step RK4, 8 steps per 0.5-day interval, in pytensor.scan.",
                                                        _REF_FC], ref_mode="FAST_COMPILE",
-                                                      ref_mismatch="fixed-step RK4 instead of Stan's integrate_ode_bdf; "
-                                                                   "nutpie misses the reference by as much (max z 12.6 vs 13.0)"),
+                                                      ref_mismatch="fixed-step RK4 port still misses reference "
+                                                                   "means for some seeds on both backends"),
 }
