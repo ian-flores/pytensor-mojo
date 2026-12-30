@@ -31,6 +31,11 @@ log-probability is not finite; this is `pm.sample`'s default start, and what `sa
 from PyMC's initial point (with `initvals` applied, if given). Without `--init`, every
 coordinate starts uniform in (-2, 2).
 
+For diagonal NUTS, `--init-per-chain` changes the layout of the `--init` file.
+Write one unconstrained point per chain, in chain order, as a row-major array of
+shape `(chains, dim)`. The sampler applies jitter independently to each row.
+The flag requires `--mass-matrix diag` or `draw` and is unavailable with `--gibbs`.
+
 `sample()` passes `random_seed` (or `seed`) as `--seed` when it is an int; a NumPy
 Generator, a sequence of ints or `None` is first turned into one int. The other `pm.sample`
 arguments `sample()` accepts (`var_names`, `idata_kwargs`, convergence checks, ...) act on
@@ -54,6 +59,7 @@ the result in Python and do not change the command line.
 | `--max-energy-error X` | 1000 | Energy error above which a trajectory counts as divergent |
 | `--mass-matrix M` | `diag` | `diag` (nutpie's default, `sqrt(var(draws) / var(gradients))`), `draw` (diagonal from `var(draws)`, as PyMC and Stan; for flat exponential tails, see [Troubleshooting](troubleshooting.md)) or `low-rank` mass-matrix adaptation |
 | `--init FILE` | none | Little-endian float64 starting point, `dim` values, unconstrained space |
+| `--init-per-chain` | off | Read `chains` consecutive starting points from `--init` |
 | `--init-jitter J` | 1 | Jitter half-width around `--init`; 0 starts every chain exactly there |
 | `--gibbs` | off | [Finite discrete updates](discrete.md) for a mixed CPU library and its own packed data |
 | `--repeat N` | 1 | Sample N times in-process (seeds `seed .. seed+N-1`); all timings go to `repeat_seconds` |

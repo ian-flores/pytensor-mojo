@@ -218,11 +218,12 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
         PyMC's initial point without jitter. ``"uniform"``: every coordinate uniform in
         (-2, 2), the behaviour before rev 0.2. The mass matrix is adapted in every case (see
         ``mass_matrix``). Other ``pm.sample`` inits (ADVI, ``adapt_full``) are rejected.
-    initvals : dict, optional
+    initvals : dict or sequence of dicts, optional
         Initial values by variable name (constrained space), as in ``pm.sample``; they
         replace PyMC's initial point for those variables, and jitter is still added with
-        ``init="jitter+adapt_diag"``. One dict for all chains: a list of per-chain dicts is
-        rejected (mojo-nuts takes one start point), as with nutpie.
+        ``init="jitter+adapt_diag"``. Use one dict for all chains or one dict per chain
+        in chain order. A None entry uses PyMC's initial point. Per-chain starts require
+        diagonal adaptation (``diag`` or ``draw``) and continuous variables.
     var_names : list of str, optional
         Keep only these variables in ``posterior`` (free variables and deterministics).
     idata_kwargs : dict, optional
@@ -373,11 +374,16 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
     if chains is None:
         chains = max(2, cores or min(4, os.cpu_count() or 1))
     if isinstance(initvals, (list, tuple)):
+        if len(initvals) != chains:
+            raise ValueError(f"per-chain initvals must have {chains} entries, got {len(initvals)}")
+        for i, iv in enumerate(initvals):
+            if iv is not None and not isinstance(iv, dict):
+                raise TypeError(f"initvals[{i}] must be a dict or None")
         if all(iv is None for iv in initvals):
             initvals = None
-        else:
-            raise ValueError("per-chain initvals are not supported (mojo-nuts starts every chain "
-                             "from one point plus jitter): pass a single dict")
+        elif mass_matrix == "low_rank" or discrete == "gibbs":
+            raise ValueError("per-chain initvals require continuous diagonal NUTS. "
+                             "Pass a single dict for low_rank or Gibbs")
     if initvals is not None and init == "uniform":
         raise ValueError("initvals cannot be combined with init='uniform'")
     idata_kwargs = dict(idata_kwargs or {})
@@ -457,11 +463,22 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
             cmd += ["--mass-matrix-guard", repr(float(guard))]
         if init != "uniform":
             ip = pathlib.Path(d) / "init.f64"
-            if layout is None:
-                x0 = _start_point(cmodel, initvals)
-            if x0.size != dim:
-                raise ValueError(f"initial point has {x0.size} values, kernel dim is {dim}")
-            x0.tofile(ip)
+            if isinstance(initvals, (list, tuple)):
+                with ip.open("wb") as f:
+                    for i, iv in enumerate(initvals):
+                        point = _start_point(cmodel, iv)
+                        if point.size != dim:
+                            raise ValueError(f"initvals[{i}] has {point.size} values, kernel dim is {dim}")
+                        if not np.isfinite(point).all():
+                            raise ValueError(f"initvals[{i}] is not finite after transformation")
+                        point.tofile(f)
+                cmd += ["--init-per-chain"]
+            else:
+                if layout is None:
+                    x0 = _start_point(cmodel, initvals)
+                if x0.size != dim:
+                    raise ValueError(f"initial point has {x0.size} values, kernel dim is {dim}")
+                x0.tofile(ip)
             cmd += ["--init", str(ip), "--init-jitter", "1" if init == "jitter+adapt_diag" else "0"]
         try:
             subprocess.run(cmd, check=True, capture_output=True, text=True)

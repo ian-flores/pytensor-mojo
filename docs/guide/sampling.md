@@ -57,11 +57,28 @@ What is different from `pm.sample`:
   has no way to register a new sampler name.
 - Without `random_seed` the seed is 1, so two runs give the same draws. Pass
   `random_seed=None` to get a fresh seed on every run.
-- `initvals` must be one dict for all chains, not a list of dicts.
+- With low-rank adaptation or Gibbs updates, `initvals` must be one dict for all chains.
 - There is no progress bar.
 - Warmup draws are not returned.
 - Arguments that only apply to PyMC's own sampler (`step`, `n_init`, `mp_ctx` and similar)
   are ignored with a warning. `callback` and `trace` are rejected.
+
+### Starting chains at different points
+
+For continuous models with the default diagonal adaptation or `mass_matrix="draw"`,
+pass one dictionary per chain. For example, start the intercept of the Poisson model
+above at three different values and use PyMC's default point for the last chain.
+
+```python
+idata = sample(model, chains=4, cores=2, random_seed=1, init="adapt_diag",
+               initvals=[{"a": -1.0}, {"a": 0.0}, {"a": 1.0}, None])
+```
+
+The order follows the chain index even when two chains share a worker. Give values
+in the variable's original space. PyMC fills in omitted variables and applies the
+transforms. Use `init="adapt_diag"` for exact starts. The default adds independent
+jitter to each transformed point. A single dictionary still sets the same starting
+point for all chains.
 
 ## Options
 
@@ -76,7 +93,7 @@ What is different from `pm.sample`:
 | `maxdepth` | 10 | Maximum tree depth: at most about 2^`maxdepth` gradient evaluations per draw. |
 | `mass_matrix` | `"diag"` | `"diag"`: diagonal, the same adaptation nutpie uses. `"draw"`: diagonal, the adaptation PyMC and Stan use. `"low_rank"`: for posteriors with strongly correlated parameters. |
 | `init` | `"jitter+adapt_diag"` | Where chains start. Also `"adapt_diag"` (no jitter) and `"uniform"`. |
-| `initvals` | none | A dict of starting values by variable name. |
+| `initvals` | none | One dict of starting values by variable name, or [one per chain](#starting-chains-at-different-points). |
 | `var_names` | all | Keep only these variables in the result. |
 | `idata_kwargs` | none | `{"log_likelihood": True}` adds pointwise log-likelihoods, which model comparison needs. |
 | `device` | `"cpu"` | `"gpu"` runs the model's loops over the data on a GPU. See [Sampling on a GPU](../gpu.md). |

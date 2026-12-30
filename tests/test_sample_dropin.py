@@ -199,10 +199,68 @@ def test_initvals_var_names_and_positional_draws(monkeypatch):
     assert set(idata["posterior"].data_vars) == {"s", "s_log__"}
     with pytest.raises(ValueError, match="not in the model"):
         sample(m, draws=10, tune=10, chains=1, var_names=["nope"])
-    with pytest.raises(ValueError, match="per-chain"):
-        sample(m, draws=10, tune=10, chains=2, initvals=[{"s": 1.0}, {"s": 2.0}])
     with pytest.raises(ValueError, match="uniform"):
         sample(m, draws=10, tune=10, chains=1, initvals={"s": 1.0}, init="uniform")
+
+
+@needs_sampler
+@pytest.mark.parametrize("init,mass", [("adapt_diag", "diag"), ("jitter+adapt_diag", "draw")])
+def test_per_chain_initvals_follow_chain_id(monkeypatch, init, mass):
+    cap = _Capture(monkeypatch)
+    m = _grouped_model()
+    first = {"s": 0.5, "mu": [1.0, -1.0, 2.0]}
+    last = {"b": 2.0, "s": 3.0}
+    starts = [first, None, last]
+    kw = {"chains": 3, "tune": 60, "draws": 30, "return_raw": True,
+          "random_seed": 421, "init": init, "mass_matrix": mass}
+    serial = sample(m, cores=1, initvals=starts, **kw)
+    assert "--init-per-chain" in cap.cmds[0]
+    np.testing.assert_allclose(cap.inits[0].reshape(3, 5), [
+        [1.0, -1.0, 2.0, np.log(0.5), 0.0],
+        [0.0, 0.0, 0.0, np.log(2.0), 0.0],
+        [0.0, 0.0, 0.0, np.log(3.0), 2.0],
+    ])
+    parallel = sample(m, cores=2, initvals=tuple(starts), **kw)
+    assert serial["chains"] == parallel["chains"]
+    # Keep the same chain IDs and RNG streams, and vary only the shared start.
+    for i, start in enumerate(starts):
+        shared = sample(m, initvals=start, **kw)
+        assert "--init-per-chain" not in cap.cmds[-1]
+        assert serial["chains"][i] == shared["chains"][i]
+        assert serial["chains"][(i + 1) % 3]["draws"] != shared["chains"][(i + 1) % 3]["draws"]
+    with pytest.raises(ValueError, match=r"initvals\[1\].*not finite"):
+        sample(m, initvals=[None, {"b": np.nan}, None], **kw)
+
+
+@pytest.mark.parametrize("starts,options,error,match", [
+    ([None], {}, ValueError, "2 entries"),
+    ([{}, {}, {}], {}, ValueError, "2 entries"),
+    ([{}, 0], {}, TypeError, r"initvals\[1\]"),
+    ([{}, None], {"init": "uniform"}, ValueError, "uniform"),
+    ([{}, None], {"mass_matrix": "low_rank"}, ValueError, "low_rank"),
+    ([{}, None], {"discrete": "gibbs"}, ValueError, "Gibbs"),
+])
+def test_per_chain_initvals_errors(starts, options, error, match):
+    with pytest.raises(error, match=match):
+        sample(_small_model(), chains=2, initvals=starts, **options)
+
+
+@needs_sampler
+def test_per_chain_cli_rejects_invalid_buffers(tmp_path):
+    lib, data, dim, _ = sample_mod.compile_model_capi(_small_model(), "pm_dd")
+    data_path = tmp_path / "data.f64"
+    np.asarray(data, dtype="<f8").tofile(data_path)
+    cmd = [str(find_sampler()), "--lib", str(lib), "--model", "pm_dd",
+           "--data", str(data_path), "--chains", "2", "--init-per-chain"]
+    start = tmp_path / "init.f64"
+    for extra, message in [([], "requires --init"), (["--gibbs"], "without Gibbs"),
+                           (["--mass-matrix", "low-rank"], "diagonal NUTS")]:
+        r = subprocess.run(cmd + extra, check=False, capture_output=True, text=True)
+        assert r.returncode and message in r.stderr
+    for length, message in [(dim * 8, "expected 2 point"), (2 * dim * 8 + 1, "partial float64")]:
+        start.write_bytes(bytes(length))
+        r = subprocess.run(cmd + ["--init", str(start)], check=False, capture_output=True, text=True)
+        assert r.returncode and message in r.stderr
 
 
 @needs_sampler
