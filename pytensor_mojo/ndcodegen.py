@@ -28,8 +28,8 @@ ABI of the generated library <m>
       shp: dims of each input, then of each output, concatenated
   int32 <m>_dim(const double* data)              sampler ABI (flat 1-D input x)
   int32 <m>_logp_grad(const double* data, const double* x, double* grad, double* logp)
-      data: [n_const, (offset, ndim, dims...) per const, payload...] as float64
-            slots (int64 consts are stored bitwise)
+      data: [n_const, offset_1 .. offset_n, payload...] as float64 slots.
+            Int64 values are stored bitwise. Offsets may repeat for read-only data.
 Return status: 0 ok, 1 a CheckParameterValue / non-finite condition failed.
 """
 from __future__ import annotations
@@ -2734,27 +2734,44 @@ def const_array(c, order, dtype="float64"):
     return np.asfortranarray(a) if order == "F" else np.ascontiguousarray(a)
 
 
-def pack_data(consts):
+def pack_data(consts, *, share=False):
     """Pack array constants into the float64 ``data`` buffer of the sampler ABI.
 
-    Layout: ``[n, offset_1 .. offset_n, payload_1 .. payload_n]``. The count, the offsets and
-    int64 payloads are stored bitwise in the float64 slots.
+    The count, offsets and int64 payloads are stored bitwise in float64 slots.
+    Continuous CPU kernels read each offset independently, so identical payloads
+    can share storage. Leave other layouts alone, in particular the GPU's
+    extra data starts after the full, unshared payload.
     """
     n = len(consts)
     head = 1 + n
-    arrs = [const_array(c, o, dt) for c, o, dt in consts]
-    sizes = [a.size for a in arrs]
-    offs = np.cumsum([head] + sizes[:-1]).astype(np.int64)
-    buf = np.zeros(head + sum(sizes), dtype=np.float64)
+    offsets = []
+    payloads = []
+    previous = {}
+    end = head
+    for c, order, dtype in consts:
+        # A column-major design matrix and its row-major transpose have
+        # the same bytes. Compare after conversion, including signed zeros
+        # and NaN payloads. Only probe one candidate per size and dtype so
+        # a model with many equal-length arrays still takes linear work.
+        a = np.asarray(c.data, dtype=np.int64 if dtype == "int64" else np.float64, order=order)
+        bits = a.ravel(order="K").view(np.int64)
+        if share:
+            key = (dtype, bits.size)
+            if key in previous:
+                off, other = previous[key]
+                if np.array_equal(bits, other):
+                    offsets.append(off)
+                    continue
+            previous[key] = end, bits
+        offsets.append(end)
+        payloads.append((end, bits))
+        end += bits.size
+    buf = np.empty(end, dtype=np.float64)
     iv = buf.view(np.int64)
     iv[0] = n
-    iv[1:head] = offs
-    for a, off in zip(arrs, offs):
-        flat = a.ravel(order="K")
-        if a.dtype == np.int64:
-            iv[off:off + a.size] = flat
-        else:
-            buf[off:off + a.size] = flat
+    iv[1:head] = offsets
+    for off, bits in payloads:
+        iv[off:off + bits.size] = bits
     return buf
 
 
