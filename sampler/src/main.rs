@@ -3,6 +3,7 @@
 //!                [--target-accept 0.8] [--init FILE.f64] [--init-jitter 1]
 //!                [--maxdepth 10] [--max-energy-error 1000] [--mass-matrix diag|draw|low-rank]
 //!                [--mass-matrix-guard RATIO|off] [--bench-evals N]
+use std::io::{BufWriter, Write};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
@@ -27,6 +28,8 @@ options:
   --seed N           base random seed (default 1)
   --cores N          worker threads (default: chains)
   --out FILE         write the JSON result here (default: stdout)
+  --draws-out FILE   create a separate little-endian float64 file, ordered by chain,
+                     draw and coordinate. Leaves draws arrays empty in the JSON.
   --target-accept X  step-size adaptation target (default 0.8)
   --maxdepth N       maximum tree depth, at most 2^N - 1 leapfrog steps per draw (default 10)
   --max-energy-error X
@@ -66,6 +69,12 @@ fn main() -> Result<()> {
             .position(|a| a == k)
             .and_then(|i| args.get(i + 1).cloned())
     };
+    let draws_path = get("--draws-out");
+    if let Some(path) = &draws_path
+        && (get("--out").as_ref() == Some(path) || std::path::Path::new(path).exists())
+    {
+        return Err(anyhow!("--draws-out needs a new file distinct from --out"));
+    }
     let lib_path = get("--lib").ok_or_else(|| anyhow!("--lib required"))?;
     let model = get("--model").ok_or_else(|| anyhow!("--model required"))?;
     let chains: usize = get("--chains").map_or(Ok(4), |v| v.parse())?;
@@ -169,10 +178,29 @@ fn main() -> Result<()> {
     }
     let mut out = out.ok_or_else(|| anyhow!("--repeat must be >= 1"))?;
     out.repeat_seconds = times;
-    let json = serde_json::to_string(&out)?;
-    match get("--out") {
-        Some(p) => std::fs::write(p, json)?,
-        None => println!("{json}"),
+    if let Some(path) = draws_path {
+        let file = std::fs::File::create_new(&path)?;
+        // Catch aliases such as ./result and result before writing either stream.
+        if let Some(json) = get("--out")
+            && std::fs::canonicalize(json).ok() == Some(std::fs::canonicalize(&path)?)
+        {
+            std::fs::remove_file(path)?;
+            return Err(anyhow!("--draws-out and --out refer to the same file"));
+        }
+        let mut writer = BufWriter::with_capacity(64 * 1024, file);
+        for chain in &mut out.chains {
+            for value in std::mem::take(&mut chain.draws) {
+                writer.write_all(&value.to_le_bytes())?;
+            }
+        }
+        writer.flush()?;
+    }
+    if let Some(path) = get("--out") {
+        let mut writer = BufWriter::new(std::fs::File::create(path)?);
+        serde_json::to_writer(&mut writer, &out)?;
+        writer.flush()?;
+    } else {
+        println!("{}", serde_json::to_string(&out)?);
     }
     eprintln!(
         "sampled {} chains in {:.4}s, {} grad evals",

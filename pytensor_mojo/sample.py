@@ -24,6 +24,10 @@ from .ndlinker import compile_model_capi, value_shapes
 
 __all__ = ["STAT_DTYPES", "find_sampler", "initial_point", "raw_to_datatree", "sample"]
 
+# At 8 MB of doubles or more, avoid a much larger JSON string and one Python
+# object per draw coordinate. The raw result API keeps its list representation.
+_BINARY_DRAW_VALUES = 1_000_000
+
 INITS = ("jitter+adapt_diag", "adapt_diag", "uniform")
 MASS_MATRICES = ("diag", "draw", "low_rank")
 
@@ -449,6 +453,10 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
                "--chains", str(chains), "--tune", str(tune), "--draws", str(draws),
                "--seed", str(base_seed), "--cores", str(cores or chains), "--out", str(out),
                "--target-accept", repr(float(target_accept))]
+        binary = not return_raw and layout is None and dim * draws * chains >= _BINARY_DRAW_VALUES
+        draws_file = pathlib.Path(d) / "draws.f64"
+        if binary:
+            cmd += ["--draws-out", str(draws_file)]
         if layout is not None:
             cmd += ["--gibbs"]
         if maxdepth != 10:
@@ -487,6 +495,8 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
                 raise
             raise RuntimeError(f"mojo-nuts Gibbs sampling failed: {e.stderr.strip()}") from e
         raw = json.loads(out.read_text())
+        if binary:
+            _read_draws(raw, draws_file, chains, draws, dim)
         if layout is not None:
             if raw["settings"].get("sampler") != "nuts_gibbs":
                 raise RuntimeError("This mojo-nuts binary lacks Gibbs support; rebuild the sampler")
@@ -514,6 +524,24 @@ def sample(model=None, draws: int = 1000, *, tune: int | None = 1000, chains: in
         if not quiet:
             log_warnings(warns)
     return dt
+
+
+def _read_draws(raw, path, chains, draws, dim):
+    """Validate the driver response before handing a packed trace to ArviZ."""
+    records = raw["chains"]
+    if raw["dim"] != dim or len(records) != chains or any(c["n_draws"] != draws for c in records):
+        raise ValueError("unexpected sampler trace shape")
+    if not path.exists():
+        # Older drivers ignore unknown flags and return all draws inline.
+        if all(len(c["draws"]) == draws * dim for c in records):
+            return
+        raise ValueError("missing binary sampler draws")
+    if any(len(c["draws"]) for c in records):
+        raise ValueError("ambiguous inline and binary sampler draws")
+    if path.stat().st_size != chains * draws * dim * 8:
+        raise ValueError("incorrect binary sampler trace length")
+    raw["_packed_draws"] = np.fromfile(path, dtype="<f8").reshape(chains, draws, dim)
+
 
 def _batch_posterior(draws, inputs, shapes, outputs, names):
     """Handle only direct values and their PyTensor exp / sigmoid transforms.
@@ -593,7 +621,9 @@ def raw_to_datatree(model, raw, *, source_model=None, include_transformed: bool 
     import pytensor_mojo
 
     dim = raw["dim"]
-    U = np.stack([np.asarray(c["draws"]).reshape(c["n_draws"], dim) for c in raw["chains"]])
+    U = raw.get("_packed_draws")
+    if U is None:
+        U = np.stack([np.asarray(c["draws"]).reshape(c["n_draws"], dim) for c in raw["chains"]])
     vv = model.value_vars
     # unobserved_value_vars is [value var per free RV] + [back-transformed RV per transformed
     # free RV] + [deterministics]. Keep the constrained values. Name them from the model, not

@@ -54,6 +54,7 @@ the result in Python and do not change the command line.
 | `--seed N` | 1 | Base random seed |
 | `--cores N` | chains | Worker threads |
 | `--out FILE` | stdout | Where to write the JSON result |
+| `--draws-out FILE` | off | Write unconstrained draws to a new binary file and keep statistics in JSON |
 | `--target-accept X` | 0.8 | Step-size adaptation target; higher means smaller steps and fewer divergences |
 | `--maxdepth N` | 10 | Maximum tree depth (1 to 30): at most about 2^N leapfrog steps per draw |
 | `--max-energy-error X` | 1000 | Energy error above which a trajectory counts as divergent |
@@ -79,7 +80,18 @@ the result in Python and do not change the command line.
 | `grad_evals` | Total leapfrog steps over all chains, warmup + draws |
 | `settings` | The nuts-rs settings used, serialized |
 
-`pytensor_mojo.sample.raw_to_datatree(model, result)` maps the draws back to the constrained
+With `--draws-out`, the JSON `draws` arrays are empty. Read the separate file as
+little-endian float64 with no header and shape `(chains, draws, dim)` in C order.
+The file must be new and distinct from `--out`. Use both files only after a successful
+exit. The sampler still collects draws in memory. This option reduces the memory
+needed to transfer them to Python.
+
+The Python wrapper selects this format for continuous traces with at least one
+million scalar values. It checks the chain counts, shapes and byte length before
+building the trace. Older drivers can still supply inline draws. Gibbs sampling
+and `return_raw=True` keep the inline format.
+
+For the default inline JSON, `pytensor_mojo.sample.raw_to_datatree(model, result)` maps the draws back to the constrained
 space and returns an ArviZ `DataTree`. Its `sample_stats` group holds `diverging`, `n_steps`
 and every field of `chains[i].stats`, one value per draw.
 
