@@ -181,7 +181,10 @@ conversion and a cache hit. Timed calls share one notebook process. The
 adjacent Markdown file lists incomplete comparisons and failed checks.
 The JSONL contains load averages and individual diagnostics.
 
-Rerunning skips completed notebook attempts including timeouts. To retry a
+Rerunning skips completed notebook attempts including timeouts. Each checkpoint
+records the notebook contents and the environment, including local source
+edits and the sampler binary, by digest. Use a fresh output path after a
+change. Older records still work with `--table-only`. To retry a
 slow notebook use a separate path and three repetitions at the original
 settings. Allow a separate overnight run for probabilistic matrix factorization.
 
