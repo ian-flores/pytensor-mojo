@@ -19,9 +19,12 @@ BIN = ROOT / "sampler" / "target" / "release" / "mojo-nuts"
 CAPI = ROOT / "mojo_capi"
 
 
-def run_mojo(lib, model, chains=4, tune=1000, draws=1000, seed=1, cores=None, data=None, extra=()):
+def run_mojo(lib, model, chains=4, tune=1000, draws=1000, seed=1, cores=None, data=None, extra=(),
+             *, trace_dim=None):
     """Return dict with draws (chains, draws, dim) unconstrained + stats from the Rust driver.
 
+    With ``trace_dim``, return the driver response for raw_to_datatree instead,
+    using the public sampler's binary threshold and avoiding a redundant stack.
     ``extra``: further mojo-nuts arguments, e.g. ``("--mass-matrix", "low-rank")``.
     """
     with tempfile.TemporaryDirectory() as d:
@@ -34,8 +37,19 @@ def run_mojo(lib, model, chains=4, tune=1000, draws=1000, seed=1, cores=None, da
             np.ascontiguousarray(data, dtype="<f8").tofile(dp)
             cmd += ["--data", str(dp)]
         cmd += list(extra)
+        if trace_dim is not None:
+            from pytensor_mojo.sample import _BINARY_DRAW_VALUES, _read_draws
+
+            packed = chains * draws * trace_dim >= _BINARY_DRAW_VALUES
+            if packed:
+                path = pathlib.Path(d) / "draws.f64"
+                cmd += ["--draws-out", str(path)]
         subprocess.run(cmd, check=True, capture_output=True, text=True)
         r = json.loads(out.read_text())
+        if trace_dim is not None:
+            if packed:
+                _read_draws(r, path, chains, draws, trace_dim)
+            return r
     dim = r["dim"]
     r["draws"] = np.stack([np.asarray(c["draws"]).reshape(c["n_draws"], dim) for c in r["chains"]])
     r["divergences"] = sum(c["divergences"] for c in r["chains"])

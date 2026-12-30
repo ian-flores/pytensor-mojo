@@ -48,3 +48,46 @@ Eight Schools uses the non-centered reference model and target acceptance
 with target acceptance 0.8. The notebook itself runs one chain with different
 draw counts. Each backend uses its native initialization. These timings
 cannot be substituted for a notebook run or a cold fit.
+
+## Eight Schools trace conversion
+
+The driver already supports little-endian float64 draws. A four-chain
+Eight Schools fit has 40,000 retained coordinates and now exceeds the
+32,768-value threshold. The warm-fit helper also skips an extra stack of
+the same draws. ArviZ sets up the chain and draw indexes for the first
+statistic, then xarray attaches the other scalar statistics to those indexes.
+Explicit dimensions on a statistic still use the full ArviZ conversion.
+
+A second experiment compared the two paths **within the same run** on a
+shared Linux AMD EPYC 9V74 VM. The old path uses the inline JSON driver,
+the extra stack and the original ArviZ conversion from `cc7e2c7`. The new
+path uses all three changes together. Both start with the same compiled
+kernel and end with a complete DataTree. The target acceptance was 0.95.
+Each fit used four chains and 1,000 warmup and 1,000 retained draws per chain.
+A pair at seed 99 warmed both paths, then seeds 100 through 119 alternated
+which went first. The log density and gradients passed all 20 PyMC checks.
+Every pair had equal values and coordinates in every group, with zero
+divergences. Timestamps and timing attributes were excluded from equality.
+
+| Median [range] in ms | Original | Updated |
+|---|---:|---:|
+| Driver sampling | 21.3 [12.3–36.8] | 17.6 [11.0–38.4] |
+| Process, files and decoding outside driver sampling | 42.6 [30.7–96.2] | 21.5 [12.5–44.0] |
+| Trace conversion | 20.5 [13.2–75.0] | 16.2 [6.7–30.8] |
+| All time outside driver sampling | 63.8 [43.9–171.2] | 38.8 [19.2–74.7] |
+| Wall time | 81.6 [63.3–197.1] | 55.5 [39.1–113.2] |
+
+Time outside sampling fell in 19 of 20 pairs. It is computed per fit before
+taking the median. Wall time fell in 18 pairs. The Rust sampler did not
+change, and variation in its timing reflects run-to-run noise. The earlier
+80 ms result came from a separate run with different load. These measurements
+exclude model compilation and convergence checks.
+
+[Per-seed data](trace_overhead_linux.jsonl) used Python 3.12.16, Mojo 1.2.0,
+PyMC 6.5.1, PyTensor 3.4.1, NumPy 2.5.5 and ArviZ 1.4.0 from wheels.
+Reproduce after building the release sampler with the locked environment.
+
+```bash
+OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+  pixi run --locked python bench/trace_overhead.py --out .cache/trace-overhead.jsonl
+```

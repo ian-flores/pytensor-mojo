@@ -40,3 +40,18 @@ def test_failed_kernel_stops_before_sampling(monkeypatch, change):
                                                          "n_nonfinite_grad": 0, **change})
     with pytest.raises(ValueError, match="gp_marginal"):
         next(warm_fits.pairs("gp_marginal", None, [100], 0.8))
+
+
+def test_paired_trace_measurements():
+    data = ROOT / "bench/trace_overhead_linux.jsonl"
+    rows = [json.loads(line) for line in data.read_text().splitlines()]
+    assert [r["seed"] for r in rows] == list(range(100, 120))
+    for i, row in enumerate(rows):
+        assert row["order"] == (["packed", "inline"] if i % 2 else ["inline", "packed"])
+        assert row["divergences"] == 0
+        for name in row["order"]:
+            timing = row[name]
+            assert min(timing.values()) > 0
+            assert timing["wall_s"] == pytest.approx(
+                timing["driver_s"] + timing["transfer_s"] + timing["conversion_s"]
+            )

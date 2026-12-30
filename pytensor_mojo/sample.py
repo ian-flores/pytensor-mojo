@@ -24,9 +24,9 @@ from .ndlinker import compile_model_capi, value_shapes
 
 __all__ = ["STAT_DTYPES", "find_sampler", "initial_point", "raw_to_datatree", "sample"]
 
-# At 8 MB of doubles or more, avoid a much larger JSON string and one Python
-# object per draw coordinate. The raw result API keeps its list representation.
-_BINARY_DRAW_VALUES = 1_000_000
+# Pack traces from 256 KiB up, including four 1,000-draw Eight Schools chains.
+# The raw result API keeps its list representation.
+_BINARY_DRAW_VALUES = 32_768
 
 INITS = ("jitter+adapt_diag", "adapt_diag", "uniform")
 MASS_MATRICES = ("diag", "draw", "low_rank")
@@ -689,10 +689,30 @@ def raw_to_datatree(model, raw, *, source_model=None, include_transformed: bool 
     guard = raw.get("mass_matrix_guard") or {}
     if guard.get("threshold") is not None:     # absent from older builds; None: guard unused
         attrs["sample_stats"]["mass_matrix_guard_fallback_chains"] = int(guard["fallback_chains"])
-    dt = arviz_base.from_dict(groups, coords=all_coords, dims=all_dims,
-                              sample_dims=["chain", "draw"], attrs=attrs)
+    dt = _trace_tree(groups, coords=all_coords, dims=all_dims,
+                     sample_dims=["chain", "draw"], attrs=attrs)
     dt.attrs["sampling_time"] = raw["sample_seconds"]
     dt.attrs["sampler"] = "mojo-nuts (nuts-rs 0.18.3)"
     if raw.get("settings", {}).get("sampler") == "nuts_gibbs":
         dt.attrs["sampler"] += " + Gibbs"
     return dt
+
+
+def _trace_tree(groups, *, coords, dims, sample_dims, attrs):
+    """Build the shared chain/draw indexes once for all scalar sampler stats."""
+    import arviz_base
+
+    stats = groups["sample_stats"]
+    # Preserve ArviZ semantics when a caller defines dimensions for a stat.
+    if len(stats) < 2 or stats.keys() & dims.keys():
+        return arviz_base.from_dict(groups, coords=coords, dims=dims, sample_dims=sample_dims, attrs=attrs)
+    first = next(iter(stats))
+    tree = arviz_base.from_dict({**groups, "sample_stats": {first: stats[first]}},
+                                coords=coords, dims=dims, sample_dims=sample_dims, attrs=attrs)
+    # ArviZ sets index origin, coordinates and group attributes on the first
+    # variable. The other stats share its dimensions and need no alignment.
+    group = tree["sample_stats"]
+    group.dataset = group.to_dataset().assign(
+        {k: (sample_dims, v) for k, v in stats.items() if k != first}
+    )
+    return tree
