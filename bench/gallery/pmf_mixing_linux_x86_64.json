@@ -1,0 +1,118 @@
+{
+  "notebook": "probabilistic_matrix_factorization",
+  "backend": "mojo",
+  "environment": {
+    "os": "Linux",
+    "os_version": "6.18.64",
+    "machine": "x86_64",
+    "cpu": "",
+    "ncpu": 9,
+    "python": "3.12.16",
+    "packages": {
+      "pymc": "6.5.1",
+      "pytensor": "3.4.1",
+      "numpy": "2.5.5",
+      "nutpie": "0.16.11",
+      "arviz": "1.4.0"
+    },
+    "repo_sha": "cc7e2c72c9a0f2c64a6e9162037c45fcf84b59d6",
+    "id": "645515e6ab13"
+  },
+  "examples_revision": "ab4b347e91b648c84d4dd763625e0bb54ac4cdd5",
+  "kernel": {
+    "tier": "A",
+    "missing_ops": [],
+    "compiled": true,
+    "dim": 26250,
+    "compile_s": 13.478021391999846,
+    "lib_cache_hit": false,
+    "symbol": "gal_probabilisticmatrixf",
+    "logp_check": {
+      "match": true,
+      "n_points": 20,
+      "n_finite": 20,
+      "rtol": 1e-10,
+      "max_rel_err_logp": 1.3790136201150138e-14,
+      "max_rel_err_grad": 1.3030258445025924e-13,
+      "n_nonfinite_grad": 0,
+      "mismatch": []
+    }
+  },
+  "seed": 100,
+  "chains": 4,
+  "tune": 500,
+  "draws": 500,
+  "sample_s": 275.310996777,
+  "max_rhat": 3.7173357033685686,
+  "min_bulk_ess": 4.398219096546279,
+  "divergences": 0,
+  "max_depth_hits": 0,
+  "mixing": {
+    "raw_coordinates": {
+      "count": 26250,
+      "median_rhat": 1.8516151853816951,
+      "p95_rhat": 2.541715349472205,
+      "max_rhat": 3.7173357033685686,
+      "rhat_ge_1_01": 25835,
+      "min_bulk_ess": 4.398219096546279,
+      "median_bulk_ess": 5.799034345735523,
+      "bulk_ess_lt_400": 25724
+    },
+    "factor_row_norms": {
+      "count": 2625,
+      "median_rhat": 1.0019682501859912,
+      "p95_rhat": 1.0157570580544353,
+      "max_rhat": 1.1958540201378238,
+      "rhat_ge_1_01": 213,
+      "min_bulk_ess": 14.144813893392065,
+      "median_bulk_ess": 1466.1520347543997,
+      "bulk_ess_lt_400": 112
+    },
+    "aligned_coordinates": {
+      "count": 26250,
+      "median_rhat": 1.0052406023960057,
+      "p95_rhat": 1.0804019983620985,
+      "max_rhat": 1.5420782995168303,
+      "rhat_ge_1_01": 9107,
+      "min_bulk_ess": 7.169755854071765,
+      "median_bulk_ess": 1078.609697821543,
+      "bulk_ess_lt_400": 6585
+    },
+    "held_out_means": {
+      "count": 10000,
+      "median_rhat": 1.0048179275838676,
+      "p95_rhat": 1.0401407777606666,
+      "max_rhat": 1.3127970930741462,
+      "rhat_ge_1_01": 2843,
+      "min_bulk_ess": 9.980595362195821,
+      "median_bulk_ess": 1059.9326028973283,
+      "bulk_ess_lt_400": 1588,
+      "chain_mean_rmse": [
+        0.9279264630596559,
+        0.9277562548739264,
+        0.9284040468240166,
+        0.9282132476722927
+      ],
+      "max_chain_mean_range": 0.742462144646165,
+      "p95_chain_mean_range": 0.18634753333517887
+    },
+    "draw_rmse": {
+      "count": 1,
+      "median_rhat": 1.0024323792374312,
+      "p95_rhat": 1.0024323792374312,
+      "max_rhat": 1.0024323792374312,
+      "rhat_ge_1_01": 0,
+      "min_bulk_ess": 1321.3012950230705,
+      "median_bulk_ess": 1321.3012950230705,
+      "bulk_ess_lt_400": 0
+    }
+  },
+  "run_context": {
+    "cpu": "AMD EPYC 9V74",
+    "host": "shared Linux VM",
+    "mojo_compiler": "1.2.0",
+    "arviz_stats": "1.4.0",
+    "source": "Pinned notebook through model setup and MAP, followed by the checked sampling call on environment.repo_sha. Diagnostics in this change ran separately on retained draws.",
+    "scope": "Single seed, conditional means before noise or clipping. No multi-sampler timing comparison."
+  }
+}

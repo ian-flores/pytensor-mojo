@@ -227,6 +227,51 @@ including trace conversion. Both exclude the separate diagnostics and the
 prediction loop. The historical gallery tables still describe the original
 timed-out attempt. There is no paired timing for this notebook yet.
 
+#### Check how rotation affects predictions
+
+The model has zero-centered isotropic priors. Applying the same orthogonal
+matrix to both sets of factors leaves their prior densities and every dot
+product unchanged. Chains can disagree on a coordinate while predicting
+the same rating. Compare the raw diagnostics with the following checks.
+
+```bash
+pixi run --locked -e gallery python bench/gallery/pmf.py --seed 100 \
+  --mixing-only --out "$OUT/pmf-mixing.json"
+```
+
+This stops after sampling. It aligns each draw to the first retained draw of
+chain 0 with one joint orthogonal Procrustes transform for users and movies.
+Alignment is reference-dependent and used only to diagnose rotations.
+The row lengths and held-out dot products are invariant to this choice.
+The calculation uses blocks of up to 64 rows or ratings. It keeps chain and draw
+axes separate and leaves the original draws unchanged.
+
+The conditional means are dot products **before** adding noise or clipping
+to the rating scale. Their errors differ from the notebook's posterior
+prediction errors above. Each chain's mean prediction had a test RMSE
+between 0.9278 and 0.9284. For an individual rating the largest spread
+between chain means was 0.742 stars. The 95th percentile was 0.186 stars.
+
+The [seed-100 rerun](https://github.com/ian-flores/pytensor-mojo/blob/main/bench/gallery/pmf_mixing_linux_x86_64.json)
+reproduced the original worst raw diagnostics. No chain diverged or hit
+maximum tree depth. R-hat here is the rank-normalized split statistic.
+The ESS column is the minimum bulk effective sample size over four chains.
+
+| Quantity | Count | R-hat ≥ 1.01 | Worst R-hat | Min bulk ESS |
+|---|---:|---:|---:|---:|
+| Raw coordinates | 26,250 | 25,835 | 3.717 | 4.4 |
+| Aligned coordinates | 26,250 | 9,107 | 1.542 | 7.2 |
+| Factor row lengths | 2,625 | 213 | 1.196 | 14.1 |
+| Held-out conditional means | 10,000 | 2,843 | 1.313 | 10.0 |
+| Test RMSE per draw | 1 | 0 | 1.002 | 1,321.3 |
+
+**Aggregate error hides disagreement on individual ratings.** Rotation
+explains part of the coordinate disagreement, yet 28.43% of held-out
+conditional means still cross the R-hat threshold. Of those 10,000
+predictions, 1,588 have bulk ESS below 400. This single seed does not
+establish convergence or isolate a backend defect. Keep the run out of the
+timing comparison. A longer run should check the same ratings directly.
+
 ## Equal-sized GPU datasets
 
 Run float32 on the M1 Pro and L4. Repeat with float64 only on the L4.
