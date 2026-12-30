@@ -88,3 +88,29 @@ def test_partial_table_never_substitutes_another_reference(change):
     fits[5].update(change)
     assert "missing paired reference" in run.table(fits)
     assert "missing paired reference" in run.table(fits[::-1])
+
+
+@pytest.mark.parametrize("setting", [None, "unknown", "typo"])
+def test_unknown_blas_settings_do_not_form_a_pair(setting):
+    fits = list(experiment())[:10]
+    for fit in fits:
+        if setting is None:
+            del fit["blas_threads"]
+        else:
+            fit["blas_threads"] = setting
+    text = run.table(fits)
+    assert "missing paired reference" in text
+    assert "| yes |" not in text
+
+
+def test_protocol_checks_observed_blas_threads_when_available():
+    fits = list(experiment())
+    # Accelerate may only be visible in NumPy's build configuration.
+    fits[0]["blas"] = [{"numpy_blas": "blas"}]
+    fits[1]["blas"] = None
+    fits[2]["blas"] = [{"user_api": "openmp", "num_threads": 8},
+                       {"user_api": "blas", "num_threads": 1}]
+    assert run.protocol_table(fits, "five").count("| yes |") == 10
+    fits[2]["blas"].append({"user_api": "blas", "num_threads": 4})
+    with pytest.raises(ValueError, match="BLAS.*4"):
+        run.protocol_table(fits, "five")

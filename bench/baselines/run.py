@@ -377,7 +377,8 @@ def _summ(rec):
 
 
 def _blas(r):
-    return r.get("blas_threads", "unknown")
+    setting = r.get("blas_threads")
+    return setting if setting in ("1", "default") else "unknown"
 
 
 def _label(s, blas, show):
@@ -396,7 +397,8 @@ def agreement(recs, ref="mojo"):
     res = {}
     refs = {}
     for r in recs:
-        if r["sampler"] == ref and r.get("seed") is not None:
+        # Two unknown thread settings do not establish a matched pair.
+        if r["sampler"] == ref and r.get("seed") is not None and _blas(r) != "unknown":
             pair = (r["model"], _blas(r), r["seed"])
             if pair in refs:
                 raise ValueError(f"duplicate reference fit: {pair}")
@@ -520,6 +522,10 @@ def protocol_table(recs, protocol):
             raise ValueError(f"line {line}: expected default model size, 4 chains, 1000 warmup, {draws} draws")
         if _blas(r) != "1" or any(r.get("blas_env", {}).get(k) != "1" for k in BLAS_VARS):
             raise ValueError(f"line {line}: expected single-threaded BLAS settings")
+        # threadpoolctl can see several BLAS libraries, or none on Accelerate.
+        for pool in r.get("blas") or []:
+            if pool.get("user_api") == "blas" and pool.get("num_threads") not in (None, 1):
+                raise ValueError(f"line {line}: BLAS reported {pool['num_threads']} threads, expected 1")
         machine = r.get("machine", {})
         host = tuple(machine.get(k) for k in ("cpu", "cores_logical", "os", "python"))
         if not all(host):

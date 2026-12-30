@@ -94,6 +94,8 @@ Expect 75 and 240 records respectively. A failed fit is reported and can be
 retried with the same command. Each protocol requires at least five distinct
 seeds per model shared by every sampler, default dataset sizes, single-threaded
 BLAS settings, consistent machine and version information, and finite diagnostics.
+When the worker can inspect BLAS thread pools, the report also checks each
+reported thread count. On Apple Accelerate only the settings may be visible.
 Keep each machine's records in a separate file. To inspect a partial run, omit
 `--protocol`. A row with any missing reference seed or BLAS setting is marked
 incomplete. Check posterior agreement, R-hat, divergences,
