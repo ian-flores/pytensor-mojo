@@ -190,3 +190,44 @@ def test_full_sweep(name):
     if why and not r["mojo"]["match"]:
         pytest.xfail(f"port differs from the Stan model: {why}")
     assert r["mojo"]["match"], r["mojo"]
+
+
+@pytest.mark.parametrize("operation", ["--resume", "--merge"])
+@pytest.mark.parametrize("change", ["legacy", "revision", "source_sha256", "sampler_sha256", "packages"])
+def test_source_mismatch_preserves_all_rows(pilot, operation, change):
+    run, path, calls = pilot
+    doc = run()
+    if change == "legacy":
+        del doc["meta"]["source"]
+    else:
+        doc["meta"]["source"][change] = "previous"
+    path.write_text(json.dumps(doc))
+    original = path.read_bytes()
+    with pytest.raises(ValueError, match="incompatible"):
+        run(operation)
+    assert calls == FAST[:2]
+    assert path.read_bytes() == original
+
+
+def test_archive_fingerprint_tracks_edits_but_ignores_outputs(tmp_path):
+    bench = tmp_path / "bench" / "posteriordb"
+    bench.mkdir(parents=True)
+    source = bench / "models.py"
+    source.write_text("a = 0")
+    first = sweep.benchmark_source.snapshot(tmp_path)
+    assert first["revision"] is None
+    (bench / "results.json").write_text("{}")
+    assert sweep.benchmark_source.snapshot(tmp_path) == first
+    source.write_text("a = 1")
+    assert sweep.benchmark_source.snapshot(tmp_path)["source_sha256"] != first["source_sha256"]
+
+
+def test_change_during_fit_keeps_last_good_checkpoint(pilot, monkeypatch):
+    run, path, calls = pilot
+    source = sweep.benchmark_source.snapshot()
+    snapshots = iter([source, source, dict(source, revision="changed")])
+    monkeypatch.setattr(sweep.benchmark_source, "snapshot", lambda: next(snapshots))
+    with pytest.raises(ValueError, match="changed during the run"):
+        run()
+    assert calls == FAST[:2]
+    assert [r["posterior"] for r in json.loads(path.read_text())["results"]] == FAST[:1]

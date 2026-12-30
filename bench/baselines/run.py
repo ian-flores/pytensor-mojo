@@ -63,6 +63,9 @@ import numpy as np  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "bench"))
+import benchmark_source  # noqa: E402
+
 OUT = HERE / "results.jsonl"
 SAMPLERS = ["mojo", "nutpie", "nutpie-jax", "pymc", "numpyro", "stan"]
 LABELS = {"mojo": "pytensor-mojo", "nutpie": "nutpie (numba)", "nutpie-jax": "nutpie (JAX)", "pymc": "PyMC",
@@ -275,8 +278,9 @@ def wait_group_exit(pgid, wait_s=30.0):
     return n
 
 
-def completed(recs, a, host):
+def completed(recs, a, host, source):
     """Do not count partial runs, other datasets or a different host as repetitions."""
+    benchmark_source.check(recs, source)
     done = set()
     for r in recs:
         if any(host[k] != r["machine"][k] for k in ("cpu", "cores_logical", "os", "python")):
@@ -299,9 +303,12 @@ def run(a):
     if a.reps < 1:
         sys.exit("--reps must be positive")
     done = set()
-    if out.exists() and a.resume:
+    source = benchmark_source.snapshot()
+    if out.exists():
         sys.path.insert(0, str(ROOT))
-        done = completed(load(out), a, machine())
+        prior = completed(load(out), a, machine(), source)
+        if a.resume:
+            done = prior
     settings = a.blas_threads.split(",")
     if not set(settings) <= {"1", "default"}:
         sys.exit(f"--blas-threads takes 1, default or both (got {a.blas_threads!r})")
@@ -337,7 +344,8 @@ def run(a):
                     print(f"{tag}: FAILED (exit {r.returncode})\n{r.stderr[-4000:]}", flush=True)
                     continue
                 rec = json.loads(lines[-1][len("RESULT "):])
-                rec.update(rep=rep, total_s=total, leftover_processes=leftover)
+                benchmark_source.require_unchanged(source)
+                rec.update(source=source, rep=rep, total_s=total, leftover_processes=leftover)
                 with out.open("a") as f:
                     f.write(json.dumps(rec) + "\n")
                 print(f"{tag}: compile {rec['compile_s']:.1f}s, sampling "
@@ -506,6 +514,7 @@ def protocol_table(recs, protocol):
     else:
         raise ValueError(f"unknown protocol {protocol!r}")
 
+    benchmark_source.check(recs)
     seeds = {(m, s): set() for m in models for s in samplers}
     hosts, versions, names = set(), {}, {}
     package_names = {}

@@ -39,7 +39,8 @@ import numpy as np
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path[:0] = [str(ROOT), str(HERE)]
+sys.path[:0] = [str(ROOT), str(HERE), str(ROOT / "bench")]
+import benchmark_source  # noqa: E402
 import models as M  # noqa: E402
 
 OUT_JSON = ROOT / "bench" / "posteriordb_results.json"
@@ -450,13 +451,20 @@ def main():
         print(summary(results))
         return
     from nuts_bench.runners import cpu_name
-    meta = {"cpu": cpu_name(), "platform": sys.platform, "data_revision": PINNED_SHA,
+    meta = {"source": benchmark_source.snapshot(), "cpu": cpu_name(), "platform": sys.platform, "data_revision": PINNED_SHA,
                 "chains": 4, "tune": 1000, "draws": 1000, "seed": a.seed, "z_tol": Z_TOL, "rhat_tol": RHAT_TOL, "rtol": RTOL, "n_points": 20,
                 "reps": a.reps, "timing": "sampler only, median of reps: mojo-nuts sample_seconds vs nutpie.sample(return_raw_trace=True) wall time",
                 "sampled": not a.no_sample}
     names = a.models.split(",") if a.models else list(M.MODELS)
     if len(names) != len(set(names)) or set(names) - M.MODELS.keys():
         ap.error("--models must list unique names from the reference-backed sweep")
+    if a.merge:
+        doc = json.loads(path.read_text())
+        # An explicit no-sample replacement can invalidate old timing rows.
+        # Never attach a new run to an older implementation's measurements.
+        expected = dict(meta, sampled=doc.get("meta", {}).get("sampled"))
+        if doc.get("meta") != expected or (meta["sampled"] and not expected["sampled"]):
+            raise ValueError(f"{path} has incompatible source or settings. Choose a different --out.")
     rows = _completed(path, meta, names) if a.resume and path.exists() else {}
     missing = [n for n in names if n not in rows and not M.available(n)]
     if missing:
@@ -475,13 +483,13 @@ def main():
                      "compiles": False, "matches_pymc": False, "error": f"{type(e).__name__}: {e}"[:400]}
         r["sweep_s"] = time.perf_counter() - t
         r.update(load_before=load, load_after=os.getloadavg()[0])
+        benchmark_source.require_unchanged(meta["source"])
         rows[n] = r
         if not a.merge:
             _write_json(path, {"meta": meta, "results": [rows[k] for k in names if k in rows]})
         print(f"{n}: {status_of(r)} {r.get('missing_tensor', [])} {r.get('missing_scalar', [])} "
               f"{r.get('compile_error', '')} speedup={r.get('speedup', '-')} ({r['sweep_s']:.1f}s)", flush=True)
     if a.merge:
-        doc = json.loads(path.read_text())
         results = [rows.pop(r["posterior"], r) for r in doc["results"]] + list(rows.values())
         doc["results"] = results
         _write_json(path, doc)

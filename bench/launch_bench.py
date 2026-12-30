@@ -39,6 +39,7 @@ import time
 
 T_START = time.perf_counter()
 
+import benchmark_source  # noqa: E402
 import numpy as np  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -235,7 +236,7 @@ def end_to_end(a):
     print(end_to_end_table(load(out)))
 
 
-def _checkpoints(out, chains, tune, draws, size, reps):
+def _checkpoints(out, chains, tune, draws, size, reps, source):
     """Resume a file by sampler and seed without double counting earlier fits."""
     sys.path.insert(0, str(ROOT))
     from nuts_bench.runners import cpu_name
@@ -245,7 +246,9 @@ def _checkpoints(out, chains, tune, draws, size, reps):
         return set()
     cpu = cpu_name()
     seen = set()
-    for r in load(out):
+    records = load(out)
+    benchmark_source.check(records, source)
+    for r in records:
         key = (r["model"], r["impl"], r["seed"])
         settings = (r["chains"], r["tune"], r["draws"], r["size"], r.get("blas_threads"), r.get("cpu"))
         if settings != (chains, tune, draws, size, 1, cpu):
@@ -262,7 +265,8 @@ def large(a):
     sys.path.insert(0, str(ROOT))
     from nuts_bench.runners import cpu_name
     out = pathlib.Path(a.out or OUT / "large_blas1.jsonl")
-    done = _checkpoints(out, a.chains, a.tune, a.draws, a.size, a.reps)
+    source = benchmark_source.snapshot()
+    done = _checkpoints(out, a.chains, a.tune, a.draws, a.size, a.reps, source)
     sums = out.parent / (out.stem + "_summaries")
     sums.mkdir(parents=True, exist_ok=True)
     for model in a.models.split(","):
@@ -274,7 +278,8 @@ def large(a):
                     sp = sums / f"{model}_{a.size}_{impl}_{a.seed + rep}.npz"
                     rec = run_worker(impl, model, a.size, tune=a.tune, draws=a.draws, chains=a.chains,
                                      seed=a.seed + rep, cache_dir=d, summary_path=sp, blas_threads=1)
-                rec.update(cache="cold", rep=rep, cpu=cpu_name(), **_machine())
+                benchmark_source.require_unchanged(source)
+                rec.update(source=source, cache="cold", rep=rep, cpu=cpu_name(), **_machine())
                 _append(out, rec)
                 print(f"{model} {impl} rep {rep}: fit {rec['fit_s']:.1f}s, min ESS {rec['min_ess']:.0f}, "
                       f"max R-hat {rec['max_rhat']:.4f}, divergences {rec['divergences']}", flush=True)
@@ -322,6 +327,7 @@ def large_report(path):
     """Require the complete paired protocol for issue #91, including every summary."""
     path = pathlib.Path(path)
     recs = load(path)
+    benchmark_source.check(recs)
     settings = {**LARGE_FIT, "blas_threads": 1, "cache": "cold"}
     hosts = set()
     seeds = {(m, i): set() for m in LARGE_MODELS for i in LARGE_IMPLS}
@@ -364,7 +370,8 @@ def single_thread(a):
     sys.path.insert(0, str(ROOT))
     from nuts_bench.runners import cpu_name
     out = pathlib.Path(a.out or OUT / f"single_{a.size}.jsonl")
-    done = _checkpoints(out, 1, 1000, 4000, a.size, a.reps)
+    source = benchmark_source.snapshot()
+    done = _checkpoints(out, 1, 1000, 4000, a.size, a.reps, source)
     if a.models is None:
         a.models = "geo_mmm,poisson_glm,hier_regression" + ("" if a.size == "large" else ",eight_schools")
     if a.size == "large" and "eight_schools" in a.models.split(","):
@@ -377,7 +384,8 @@ def single_thread(a):
                 with tempfile.TemporaryDirectory() as d:
                     rec = run_worker(impl, model, a.size, tune=1000, draws=4000, chains=1,
                                      seed=a.seed + rep, cache_dir=d, single=True)
-                rec.update(cache="cold", rep=rep, cpu=cpu_name(), **_machine())
+                benchmark_source.require_unchanged(source)
+                rec.update(source=source, cache="cold", rep=rep, cpu=cpu_name(), **_machine())
                 _append(out, rec)
                 print(f"{model} {impl} rep {rep}: compile {rec['compile_s']:.2f}s, "
                       f"wall {rec['sample_s']:.3f}s, load {rec['load_1min']}", flush=True)

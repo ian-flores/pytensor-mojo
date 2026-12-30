@@ -141,7 +141,7 @@ def test_large_table_takes_the_median_of_repeated_runs():
 def _experiment():
     return [
         _rec(impl, "cold", (20 + rep) * scale, model=model, size="large", chains=4, draws=10_000,
-             cpu="test", system="Linux", machine="x86_64", cpus=8, load_1min=rep + 0.5,
+             source={"revision": "test"}, cpu="test", system="Linux", machine="x86_64", cpus=8, load_1min=rep + 0.5,
              blas_threads=1, rep=rep, seed=rep + 10, dim=1)
         for model in ("geo_mmm", "poisson_glm", "hier_regression")
         for rep in range(5)
@@ -190,6 +190,7 @@ def test_large_report_checks_every_pair_and_uses_the_worst_gap(tmp_path, monkeyp
 
 @pytest.mark.parametrize("change,error", [
     ({"seed": 11}, "duplicate"),
+    ({"source": {"revision": "other"}}, "benchmark source"),
     ({"seed": 99}, "unpaired"),
     ({"cpu": "other"}, "separate file"),
     ({"system": "Darwin"}, "separate file"),
