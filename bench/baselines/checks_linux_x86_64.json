@@ -1,0 +1,243 @@
+{
+  "base_revision": "51f3c5ef6f4c888865889302cfb1ef2370aa9de6",
+  "context": "Linux correctness run with the baseline worker changes and check_mojo.py in this PR. Shared AMD EPYC 9V74 VM. No sampling.",
+  "python": "3.12.16",
+  "packages": {
+    "pymc": "6.5.1",
+    "pytensor": "3.4.1",
+    "numpy": "2.5.5",
+    "mojo-compiler": "1.2.0",
+    "cmdstanpy": "1.3.2"
+  },
+  "cmdstan": "2.34.1",
+  "stan_seed": 0,
+  "stan_rtol": 1e-08,
+  "stan_vs_pymc_up_to_constant": [
+    {
+      "points": 10,
+      "constant": -9219.720781163254,
+      "max_abs": 1.979060471057892e-09,
+      "max_rel": 2.850296266914633e-14,
+      "lp_range": [
+        -220374.56296679346,
+        -23635.23626849668
+      ],
+      "ok": true,
+      "model": "hier_regression",
+      "size": "full"
+    },
+    {
+      "points": 10,
+      "constant": -21364.870839593914,
+      "max_abs": 1.9281287677586079e-10,
+      "max_rel": 3.343002465114462e-15,
+      "lp_range": [
+        -57676.55835971961,
+        -20838.86822735872
+      ],
+      "ok": true,
+      "model": "poisson_glm",
+      "size": "full"
+    },
+    {
+      "points": 10,
+      "constant": -2874.7134569296404,
+      "max_abs": 4.8203219193965197e-11,
+      "max_rel": 4.662400517413266e-15,
+      "lp_range": [
+        -14328.804056364053,
+        -8947.345817724487
+      ],
+      "ok": true,
+      "model": "robust_studentt",
+      "size": "full"
+    },
+    {
+      "points": 10,
+      "constant": 3283.283671287102,
+      "max_abs": 1.7280399333685637e-11,
+      "max_rel": 7.390059708823382e-15,
+      "lp_range": [
+        -2843.491729433817,
+        -1665.8277469396392
+      ],
+      "ok": true,
+      "model": "beta_binomial",
+      "size": "full"
+    },
+    {
+      "points": 10,
+      "constant": -39.261609584796304,
+      "max_abs": 1.4210854715202004e-14,
+      "max_rel": 3.21650966742094e-16,
+      "lp_range": [
+        -46.19153127128619,
+        -42.69746592658776
+      ],
+      "ok": true,
+      "model": "eight_schools",
+      "size": "full"
+    },
+    {
+      "points": 10,
+      "constant": -2804013.4399668,
+      "max_abs": 2.9802322387695312e-08,
+      "max_rel": 7.980127469359174e-15,
+      "lp_range": [
+        -5683749.903758252,
+        -2845900.7127662194
+      ],
+      "ok": true,
+      "model": "poisson_glm_large",
+      "size": "full"
+    },
+    {
+      "points": 10,
+      "constant": -919142.3380116839,
+      "max_abs": 1.340918242931366e-05,
+      "max_rel": 1.8701490019912813e-12,
+      "lp_range": [
+        -31988281.23099195,
+        -3031649.0498963217
+      ],
+      "ok": true,
+      "model": "hier_regression_large",
+      "size": "full"
+    },
+    {
+      "points": 10,
+      "constant": -7472.350208006974,
+      "max_abs": 1.0350049706175923e-09,
+      "max_rel": 5.446305833196213e-14,
+      "lp_range": [
+        -41273.72857755224,
+        -14942.49776751979
+      ],
+      "ok": true,
+      "model": "geo_mmm_large",
+      "size": "full"
+    }
+  ],
+  "mojo_vs_pymc": [
+    {
+      "model": "hier_regression",
+      "size": "full",
+      "dim": 28,
+      "seed": 42,
+      "ok": true,
+      "match": true,
+      "n_points": 20,
+      "n_finite": 20,
+      "rtol": 1e-10,
+      "max_rel_err_logp": 7.222990071648351e-15,
+      "max_rel_err_grad": 6.9230713249966375e-15,
+      "n_nonfinite_grad": 0,
+      "mismatch": []
+    },
+    {
+      "model": "poisson_glm",
+      "size": "full",
+      "dim": 6,
+      "seed": 42,
+      "ok": true,
+      "match": true,
+      "n_points": 20,
+      "n_finite": 20,
+      "rtol": 1e-10,
+      "max_rel_err_logp": 8.444709094107713e-16,
+      "max_rel_err_grad": 6.962654832046754e-15,
+      "n_nonfinite_grad": 0,
+      "mismatch": []
+    },
+    {
+      "model": "robust_studentt",
+      "size": "full",
+      "dim": 6,
+      "seed": 42,
+      "ok": true,
+      "match": true,
+      "n_points": 20,
+      "n_finite": 20,
+      "rtol": 1e-10,
+      "max_rel_err_logp": 7.0825093476681304e-15,
+      "max_rel_err_grad": 1.4103083452309608e-12,
+      "n_nonfinite_grad": 0,
+      "mismatch": []
+    },
+    {
+      "model": "beta_binomial",
+      "size": "full",
+      "dim": 202,
+      "seed": 42,
+      "ok": true,
+      "match": true,
+      "n_points": 20,
+      "n_finite": 20,
+      "rtol": 1e-10,
+      "max_rel_err_logp": 5.1890168909145326e-15,
+      "max_rel_err_grad": 7.171095855037817e-13,
+      "n_nonfinite_grad": 0,
+      "mismatch": []
+    },
+    {
+      "model": "eight_schools",
+      "size": "full",
+      "dim": 10,
+      "seed": 42,
+      "ok": true,
+      "match": true,
+      "n_points": 20,
+      "n_finite": 20,
+      "rtol": 1e-10,
+      "max_rel_err_logp": 1.6747547983882957e-16,
+      "max_rel_err_grad": 1.8707568481126862e-14,
+      "n_nonfinite_grad": 0,
+      "mismatch": []
+    },
+    {
+      "model": "poisson_glm_large",
+      "size": "full",
+      "dim": 11,
+      "seed": 42,
+      "ok": true,
+      "match": true,
+      "n_points": 20,
+      "n_finite": 20,
+      "rtol": 1e-10,
+      "max_rel_err_logp": 5.366446189755876e-15,
+      "max_rel_err_grad": 8.132145985539476e-14,
+      "n_nonfinite_grad": 0,
+      "mismatch": []
+    },
+    {
+      "model": "hier_regression_large",
+      "size": "full",
+      "dim": 213,
+      "seed": 42,
+      "ok": true,
+      "match": true,
+      "n_points": 20,
+      "n_finite": 20,
+      "rtol": 1e-10,
+      "max_rel_err_logp": 7.038152579666879e-13,
+      "max_rel_err_grad": 7.734609157003431e-13,
+      "n_nonfinite_grad": 0,
+      "mismatch": []
+    },
+    {
+      "model": "geo_mmm_large",
+      "size": "full",
+      "dim": 382,
+      "seed": 42,
+      "ok": true,
+      "match": true,
+      "n_points": 20,
+      "n_finite": 20,
+      "rtol": 1e-10,
+      "max_rel_err_logp": 5.4350451301408925e-14,
+      "max_rel_err_grad": 2.4082118330672042e-14,
+      "n_nonfinite_grad": 0,
+      "mismatch": []
+    }
+  ]
+}
