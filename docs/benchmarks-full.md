@@ -79,8 +79,8 @@ The gain is smallest on the ARM server, where pytensor-mojo's own code runs abou
 fast as on the other two machines
 ([#65](https://github.com/ian-flores/pytensor-mojo/issues/65)). The ARM column was taken
 with BLAS threads at their default, and the Poisson GLM there shows the same pattern as on
-x86, so that speedup is probably overstated too; it has not been rerun. Eight schools is
-about the same as nutpie or slower everywhere, for the reason given above.
+x86, so that speedup is probably overstated too; it has not been rerun. Eight Schools took
+about as long as nutpie or longer on all three machines in this sampling-only comparison.
 
 ### SIMD width and unrolling on an AMD EPYC
 
@@ -146,9 +146,29 @@ sampled with all three samplers.
 measurement: each call was timed once, on a machine that was busy with other work. Most of
 these models are small (the median nutpie time is 0.07 s).
 
-**Where it is slower than nutpie.** Mostly Gaussian-process models, 2x to 6x slower. Their
-time goes into Cholesky factorizations and matrix products, which pytensor-mojo computes with
-plain loops where nutpie calls an optimized BLAS library.
+**Where the original gallery survey was slower.** Gaussian-process fits took
+2 to 6 times as long as nutpie. That survey predates blocked Cholesky
+factorization and changes to trace collection.
+
+### Two warm fits on Linux
+
+A follow-up timed five pairs of fits per model on a shared Linux AMD EPYC
+9V74 VM. Each fit ran four chains with 1,000 warmup and 1,000 retained draws.
+The timer started with a compiled model and stopped when the ArviZ trace was
+ready. For Mojo we also recorded time in the sampler. The last column is
+the median of the per-fit differences, including process startup, JSON,
+extra array construction in the benchmark helper and trace conversion.
+
+| Model | Mojo wall time, median [range] | nutpie wall time, median [range] | Mojo time outside sampler |
+|---|---:|---:|---:|
+| Eight Schools | 102 ms [88–182] | 202 ms [163–468] | 80 ms |
+| GP marginal, 100 observations | 8.44 s [6.44–9.19] | 8.55 s [7.49–11.95] | 67 ms |
+
+All ten pairs passed posterior checks on their free parameters with zero
+divergences. The host was busy and the timing boundary differs from the
+gallery survey. These two models cannot establish a general speed ranking.
+See the [settings and per-seed data](https://github.com/ian-flores/pytensor-mojo/blob/main/bench/warm_fits.md)
+for the exact method.
 
 ## Whole fits, compile time included
 

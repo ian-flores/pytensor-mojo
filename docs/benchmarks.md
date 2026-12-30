@@ -1,8 +1,8 @@
 # Benchmarks
 
-pytensor-mojo and [nutpie](https://github.com/pymc-devs/nutpie) run the same NUTS
-implementation with the same settings, so the difference between them is how fast each
-evaluates the model. nutpie is the fastest sampler PyMC ships with.
+pytensor-mojo and [nutpie](https://github.com/pymc-devs/nutpie) share a NUTS
+implementation. Model evaluation, sampler setup and collecting the trace can
+all affect the time you wait. The figure below covers sampling alone.
 
 <figure class="ds-figure" markdown>
 --8<-- "fig-seconds.svg"
@@ -11,7 +11,7 @@ evaluates the model. nutpie is the fastest sampler PyMC ships with.
 
 --8<-- "speed_table.md"
 
-## What to expect for your model
+## What the original benchmarks measured
 
 | Your model | Against nutpie |
 |---|---|
@@ -20,8 +20,10 @@ evaluates the model. nutpie is the fastest sampler PyMC ships with.
 | Gaussian processes and other models dominated by matrix factorizations | 2 to 6 times slower |
 
 The gain comes from evaluating the model in one pass over the data. A model with little
-data has nothing to speed up, and matrix factorizations are done with plain loops where
-nutpie calls an optimized linear-algebra library.
+data spends more of its time on setup and collecting draws. The figures for
+Eight Schools and Gaussian processes predate changes to trace collection and
+Cholesky factorization. A [Linux follow-up](benchmarks-full.md#two-warm-fits-on-linux)
+measures where the time goes on two models.
 
 Against PyMC's own sampler the gain is larger: about 20 times on the median model from
 PyMC's example notebooks.
