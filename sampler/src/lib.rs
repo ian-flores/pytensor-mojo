@@ -208,7 +208,8 @@ pub enum Init {
     Uniform,
     /// `point` plus uniform(-jitter, jitter) per coordinate, redrawn up to `max_retries`
     /// times while logp is not finite. With `point` = PyMC's initial point and jitter 1 this
-    /// is pm.sample's default `jitter+adapt_diag` start.
+    /// is pm.sample's default `jitter+adapt_diag` start. The diagonal driver in
+    /// [`run_options`] also accepts one point per chain, concatenated in chain order.
     Jitter {
         point: Vec<f64>,
         jitter: f64,
@@ -243,6 +244,19 @@ where
     }
 
     fn init_position<R: Rng + ?Sized>(&self, rng: &mut R, position: &mut [f64]) -> Result<()> {
+        // The generic nuts-rs Model hook does not receive a chain ID.
+        self.init_chain_position(rng, position, 0, 1)
+    }
+}
+
+impl<F: CpuLogpFunc + Clone> GuardedModel<F> {
+    fn init_chain_position<R: Rng + ?Sized>(
+        &self,
+        rng: &mut R,
+        position: &mut [f64],
+        id: usize,
+        chains: usize,
+    ) -> Result<()> {
         match &self.init {
             Init::Uniform => {
                 for p in position.iter_mut() {
@@ -254,13 +268,18 @@ where
                 jitter,
                 max_retries,
             } => {
-                if point.len() != position.len() {
+                let dim = position.len();
+                let point = if point.len() == dim {
+                    point.as_slice()
+                } else if id < chains && dim.checked_mul(chains) == Some(point.len()) {
+                    // Index by chain, including retries, regardless of which worker runs it.
+                    &point[id * dim..(id + 1) * dim]
+                } else {
                     return Err(anyhow!(
-                        "init point has {} values, model dim is {}",
-                        point.len(),
-                        position.len()
+                        "init has {} values for {chains} chains with model dim {dim}",
+                        point.len()
                     ));
-                }
+                };
                 let mut logp = self.logp.clone();
                 let mut grad = vec![0.0; position.len()];
                 for _ in 0..=*max_retries {

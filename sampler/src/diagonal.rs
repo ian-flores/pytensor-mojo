@@ -18,7 +18,7 @@ fn sample_chain(
     let dim = model.logp.dim();
     let mut point = vec![0.; dim];
     for attempt in 1..=500 {
-        model.init_position(&mut rng, &mut point)?;
+        model.init_chain_position(&mut rng, &mut point, id as usize, settings.num_chains)?;
         match chain.set_position(&point) {
             Ok(()) => break,
             Err(e) if attempt == 500 => return Err(e.context("All initialization points failed")),

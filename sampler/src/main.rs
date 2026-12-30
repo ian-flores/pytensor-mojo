@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
-use mojo_nuts::{Init, MojoLib, NutsOptions, run_gibbs, run_options};
+use mojo_nuts::{Init, MassMatrix, MojoLib, NutsOptions, run_gibbs, run_options};
 
 const USAGE: &str = "\
 usage: mojo-nuts --lib PATH --model NAME [options]
@@ -47,7 +47,8 @@ options:
                      chain starts at it plus uniform(-J, J) jitter, redrawn up to 10 times
                      while logp is not finite (pm.sample's jitter+adapt_diag start).
                      Without --init, every coordinate starts uniform in (-2, 2).
-  --init-jitter J    jitter half-width for --init (default 1; 0 starts every chain at FILE)
+  --init-per-chain   --init holds chains x dim values in chain order (diag or draw, no Gibbs)
+  --init-jitter J    jitter half-width for --init (default 1, 0 for exact starts)
   --gibbs            use a mixed model library, with finite discrete conditional updates
   --repeat N         sample N times in-process (seeds seed..seed+N-1), report all timings
   --bench-evals N    time N logp+grad evaluations at x = 0.1 and exit
@@ -91,12 +92,12 @@ fn main() -> Result<()> {
     };
     opts.validate()?;
     let read_f64 = |p: String| -> Result<Vec<f64>> {
-        Ok(std::fs::read(p)?
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .map(|c| f64::from_le_bytes(*c))
-            .collect())
+        let bytes = std::fs::read(&p)?;
+        let (values, remainder) = bytes.as_chunks::<8>();
+        if !remainder.is_empty() {
+            return Err(anyhow!("{p} contains a partial float64 value"));
+        }
+        Ok(values.iter().map(|c| f64::from_le_bytes(*c)).collect())
     };
     let data = match get("--data") {
         Some(p) => read_f64(p)?,
@@ -106,22 +107,31 @@ fn main() -> Result<()> {
     if !(jitter >= 0.0 && jitter.is_finite()) {
         return Err(anyhow!("--init-jitter must be finite and >= 0"));
     }
+    let per_chain = args.iter().any(|s| s == "--init-per-chain");
+    let gibbs = args.iter().any(|s| s == "--gibbs");
+    if per_chain && (gibbs || opts.mass_matrix == MassMatrix::LowRank) {
+        return Err(anyhow!(
+            "--init-per-chain requires diagonal NUTS without Gibbs"
+        ));
+    }
     let init = match get("--init") {
         Some(p) => Init::Jitter {
             point: read_f64(p)?,
             jitter,
             max_retries: 10,
         },
+        None if per_chain => return Err(anyhow!("--init-per-chain requires --init")),
         None => Init::Uniform,
     };
     let lib = Arc::new(MojoLib::load(&lib_path, &model, data)?);
     if let Init::Jitter { point, .. } = &init
-        && point.len() != lib.dim()
+        && lib.dim().checked_mul(if per_chain { chains } else { 1 }) != Some(point.len())
     {
         return Err(anyhow!(
-            "--init has {} values, model dim is {}",
+            "--init has {} values, model dim is {}, expected {} point(s)",
             point.len(),
-            lib.dim()
+            lib.dim(),
+            if per_chain { chains } else { 1 }
         ));
     }
     if let Some(n) = get("--bench-evals") {
@@ -147,7 +157,7 @@ fn main() -> Result<()> {
     let mut out = None;
     for i in 0..repeat {
         opts.seed = seed + i as u64;
-        let r = if args.iter().any(|s| s == "--gibbs") {
+        let r = if gibbs {
             run_gibbs(lib.clone(), &model, &opts, cores, init.clone())?
         } else {
             run_options(lib.clone(), &opts, cores, init.clone())?
