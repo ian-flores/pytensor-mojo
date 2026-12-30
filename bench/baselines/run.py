@@ -3,7 +3,7 @@
 USAGE
   python bench/baselines/run.py run [--resume] --model hier_regression --sampler stan [--chains 4]
         [--tune 1000] [--draws 10000] [--seed 1] [--reps 5] [--blas-threads 1|default|1,default] [--out FILE]
-  python bench/baselines/run.py tables [--out FILE]
+  python bench/baselines/run.py tables [--protocol five|eight] [--out FILE]
 
 run
     For each repetition, start a new Python process that builds the model, compiles it and
@@ -19,7 +19,8 @@ run
     fit starts only once every process of that group has exited.
 tables
     Markdown table per model and sampler: medians over repetitions with min..max ranges, and
-    a posterior-agreement check of every sampler against pytensor-mojo.
+    a posterior-agreement check of every sampler against pytensor-mojo. Use --protocol
+    five or eight to require the complete paired experiment before producing a table.
 
 Models: see bench/baselines/models.py. Samplers:
   mojo        pytensor_mojo.sample.sample
@@ -376,7 +377,8 @@ def _summ(rec):
 
 
 def _blas(r):
-    return r.get("blas_threads", "unknown")
+    setting = r.get("blas_threads")
+    return setting if setting in ("1", "default") else "unknown"
 
 
 def _label(s, blas, show):
@@ -386,31 +388,41 @@ def _label(s, blas, show):
 
 
 def agreement(recs, ref="mojo"):
-    """(model, sampler) -> list of problems. Each repetition of a sampler is compared with
-    the pytensor-mojo repetition of the same index (or the first one) by
+    """(model, sampler, BLAS setting) -> list of problems. Compare only fits with a
+    matching reference seed and BLAS setting using
     nuts_bench.runners.posterior_disagreements: means more than mean_z_limit(n) combined
     Monte Carlo standard errors apart (Bonferroni over the n coordinates, alpha 1e-4), or
     standard deviations more than 20% apart."""
     from nuts_bench.runners import posterior_disagreements
     res = {}
-    for model in dict.fromkeys(r["model"] for r in recs):
-        for r in recs:
-            if r["model"] != model or r["sampler"] == ref:
-                continue
-            # pytensor-mojo run with the same BLAS setting, else any pytensor-mojo run
-            refs = [q for q in recs if q["model"] == model and q["sampler"] == ref and _blas(q) == _blas(r)] \
-                or [q for q in recs if q["model"] == model and q["sampler"] == ref]
-            if not refs:
-                continue
-            base = next((q for q in refs if q.get("seed") == r.get("seed")), refs[0])
-            if set(base["params"]) != set(r["params"]):
-                res.setdefault((model, r["sampler"], _blas(r)), []).append("different parameter names")
-                continue
-            bad = posterior_disagreements(_summ(r), _summ(base))
-            res.setdefault((model, r["sampler"], _blas(r)), [])
-            if bad:
-                res[(model, r["sampler"], _blas(r))].append(f"rep {r.get('rep')}: " + "; ".join(bad[:3])
-                                                  + (f"; and {len(bad) - 3} more" if len(bad) > 3 else ""))
+    refs = {}
+    for r in recs:
+        # Two unknown thread settings do not establish a matched pair.
+        if r["sampler"] == ref and r.get("seed") is not None and _blas(r) != "unknown":
+            pair = (r["model"], _blas(r), r["seed"])
+            if pair in refs:
+                raise ValueError(f"duplicate reference fit: {pair}")
+            refs[pair] = r
+    for r in recs:
+        if r["sampler"] == ref:
+            continue
+        key = (r["model"], r["sampler"], _blas(r))
+        seed = r.get("seed")
+        base = refs.get((r["model"], _blas(r), seed))
+        # A missing pair makes the whole row incomplete, even if other seeds match.
+        if base is None:
+            res[key] = None
+            continue
+        problems = res.setdefault(key, [])
+        if problems is None:
+            continue
+        if set(base["params"]) != set(r["params"]):
+            problems.append(f"seed {seed}: different parameter names")
+            continue
+        bad = posterior_disagreements(_summ(r), _summ(base))
+        if bad:
+            problems.append(f"seed {seed}: " + "; ".join(bad[:3])
+                            + (f"; and {len(bad) - 3} more" if len(bad) > 3 else ""))
     return res
 
 
@@ -434,8 +446,8 @@ def table(recs):
             key = (model, s, blas)
             if s == "mojo":
                 ag = "(reference)"
-            elif key not in agree:
-                ag = "no reference"
+            elif agree.get(key) is None:
+                ag = "missing paired reference"
             else:
                 ag = "yes" if not agree[key] else f"**NO** ({len(agree[key])} of {len(rs)} runs)"
             out.append(f"| {model if first else ''} | {_label(s, blas, show)} | {len(rs)} | "
@@ -452,15 +464,105 @@ def table(recs):
     if show:
         out.append("BLAS 1 thread: OMP/MKL/OPENBLAS/VECLIB thread variables set to 1; BLAS default: unset. "
                    "Each sampler is compared with the pytensor-mojo run of the same setting.")
-    problems = [f"- {m} / {_label(s, b, show)}: {p}" for (m, s, b), ps in agree.items() for p in ps]
+    problems = [f"- {m} / {_label(s, b, show)}: {p}" for (m, s, b), ps in agree.items() for p in (ps or [])]
     if problems:
         out += ["", "Posterior disagreements with pytensor-mojo:", *problems]
     return "\n".join(out)
 
 
+def _finite(value):
+    return type(value) in (int, float) and np.isfinite(value)
+
+
+def _check_metrics(r, line):
+    """Validate the numbers used by table() and posterior_disagreements()."""
+    for field in ("divergences", "leftover_processes"):
+        if type(r.get(field)) is not int or r[field] < 0:
+            raise ValueError(f"line {line}: invalid {field}")
+    for field in ("compile_s", "sampling_s", "total_s", "min_ess_bulk", "min_ess_tail",
+                  "ess_bulk_per_s", "max_rhat"):
+        value = r.get(field)
+        if not _finite(value) or value < 0 or (value == 0 and field != "compile_s"):
+            raise ValueError(f"line {line}: invalid {field}")
+    if not np.isclose(r["ess_bulk_per_s"], r["min_ess_bulk"] / r["sampling_s"], atol=0):
+        raise ValueError(f"line {line}: inconsistent bulk ESS/s")
+    params = r.get("params")
+    if not isinstance(params, dict) or not params or len(params) != r.get("dim"):
+        raise ValueError(f"line {line}: missing parameters for {r['model']}")
+    for name, p in params.items():
+        if (not isinstance(p, dict) or not all(_finite(p.get(k)) for k in ("mean", "sd", "mcse"))
+                or p["sd"] <= 0 or p["mcse"] <= 0):
+            raise ValueError(f"line {line}: invalid summary for {name}")
+
+
+def protocol_table(recs, protocol):
+    """Require complete, comparable records for the five- or eight-model benchmark."""
+    from baselines.models import LARGE, SMALL
+
+    if protocol == "five":
+        models, samplers, draws = SMALL, ("mojo", "nutpie", "pymc"), 1000
+    elif protocol == "eight":
+        models, samplers, draws = SMALL + LARGE, SAMPLERS, 10_000
+    else:
+        raise ValueError(f"unknown protocol {protocol!r}")
+
+    seeds = {(m, s): set() for m in models for s in samplers}
+    hosts, versions, names = set(), {}, {}
+    package_names = {}
+    loads = []
+    for line, r in enumerate(recs, 1):
+        model, sampler, seed = r.get("model"), r.get("sampler"), r.get("seed")
+        key = model, sampler
+        if key not in seeds or type(seed) is not int:
+            raise ValueError(f"line {line}: unexpected model, sampler or seed")
+        if seed in seeds[key]:
+            raise ValueError(f"line {line}: duplicate fit {key} seed {seed}")
+        seeds[key].add(seed)
+        if (r.get("chains"), r.get("tune"), r.get("draws")) != (4, 1000, draws) or r.get("size"):
+            raise ValueError(f"line {line}: expected default model size, 4 chains, 1000 warmup, {draws} draws")
+        if _blas(r) != "1" or any(r.get("blas_env", {}).get(k) != "1" for k in BLAS_VARS):
+            raise ValueError(f"line {line}: expected single-threaded BLAS settings")
+        # threadpoolctl can see several BLAS libraries, or none on Accelerate.
+        for pool in r.get("blas") or []:
+            if pool.get("user_api") == "blas" and pool.get("num_threads") not in (None, 1):
+                raise ValueError(f"line {line}: BLAS reported {pool['num_threads']} threads, expected 1")
+        machine = r.get("machine", {})
+        host = tuple(machine.get(k) for k in ("cpu", "cores_logical", "os", "python"))
+        if not all(host):
+            raise ValueError(f"line {line}: missing machine information")
+        hosts.add(host)
+        # The worker reports Mojo and CmdStan versions only for their own fits.
+        packages = r.get("versions", {})
+        if not packages or package_names.setdefault(sampler, packages.keys()) != packages.keys():
+            raise ValueError(f"line {line}: missing versions")
+        for name, version in packages.items():
+            if versions.setdefault(name, version) != version:
+                raise ValueError(f"line {line}: mixed versions of {name}")
+        load_avg = machine.get("load_1min")
+        if not _finite(load_avg) or load_avg < 0:
+            raise ValueError(f"line {line}: invalid load average")
+        loads.append(load_avg)
+        _check_metrics(r, line)
+        params = r["params"].keys()
+        if names.setdefault(model, params) != params:
+            raise ValueError(f"line {line}: inconsistent parameters for {model}")
+    if len(hosts) > 1:
+        raise ValueError("mixed hosts or Python versions, use separate result files")
+    for (model, sampler), runs in seeds.items():
+        if len(runs) < 5:
+            raise ValueError(f"{model} {sampler}: need at least 5 distinct seeds, found {len(runs)}")
+        if runs != seeds[model, "mojo"]:
+            raise ValueError(f"{model} {sampler}: unpaired seeds with pytensor-mojo")
+
+    leftovers = sum(r["leftover_processes"] > 0 for r in recs)
+    return (table(recs) + f"\n\nOne-minute load average ranged from {min(loads):.2f} to {max(loads):.2f}. "
+            f"Fits with child processes still present at worker exit: {leftovers} of {len(recs)}.")
+
+
 def tables(a):
-    sys.path[:0] = [p for p in (str(ROOT),) if p not in sys.path]
-    print(table(load(a.out)))
+    sys.path[:0] = [p for p in (str(ROOT), str(ROOT / "bench")) if p not in sys.path]
+    recs = load(a.out)
+    print(protocol_table(recs, a.protocol) if a.protocol else table(recs))
 
 
 def main():
@@ -485,6 +587,7 @@ def main():
                            help="1 (BLAS thread variables set to 1), default (unset), or both: 1,default")
     p = sub.add_parser("tables")
     p.add_argument("--out", default=str(OUT))
+    p.add_argument("--protocol", choices=("five", "eight"), help="require the complete paired protocol")
     p.set_defaults(fn=tables)
     a = ap.parse_args()
     a.fn(a)

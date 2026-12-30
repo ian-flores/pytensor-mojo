@@ -79,7 +79,7 @@ EIGHT="$FIVE,poisson_glm_large,hier_regression_large,geo_mmm_large"
 baseline() { pixi run --locked -e baselines python bench/baselines/run.py "$@"; }
 baseline run --resume --model "$FIVE" --sampler mojo,nutpie,pymc \
   --chains 4 --tune 1000 --draws 1000 --reps 5 --blas-threads 1 --out "$OUT/five.jsonl"
-baseline tables --out "$OUT/five.jsonl" > "$OUT/five.md"
+baseline tables --protocol five --out "$OUT/five.jsonl" > "$OUT/five.md"
 ```
 
 ```bash
@@ -87,11 +87,18 @@ pixi run --locked -e baselines python bench/baselines/check_stan.py \
   --models "$EIGHT" --points 10 --json "$OUT/stan-check.json"
 baseline run --resume --model "$EIGHT" --sampler mojo,nutpie,nutpie-jax,pymc,numpyro,stan \
   --chains 4 --tune 1000 --draws 10000 --reps 5 --blas-threads 1 --out "$OUT/eight.jsonl"
-baseline tables --out "$OUT/eight.jsonl" > "$OUT/eight.md"
+baseline tables --protocol eight --out "$OUT/eight.jsonl" > "$OUT/eight.md"
 ```
 
 Expect 75 and 240 records respectively. A failed fit is reported and can be
-retried with the same command. Check posterior agreement, R-hat, divergences,
+retried with the same command. Each protocol requires at least five distinct
+seeds per model shared by every sampler, default dataset sizes, single-threaded
+BLAS settings, consistent machine and version information, and finite diagnostics.
+When the worker can inspect BLAS thread pools, the report also checks each
+reported thread count. On Apple Accelerate only the settings may be visible.
+Keep each machine's records in a separate file. To inspect a partial run, omit
+`--protocol`. A row with any missing reference seed or BLAS setting is marked
+incomplete. Check posterior agreement, R-hat, divergences,
 effective sample size and process cleanup before interpreting times. XLA
 compilation counts toward NumPyro sampling time. Use total time for a cold fit
 including imports. See [the six-sampler pilot](benchmarks-full.md#six-samplers-on-eight-schools).
