@@ -1,0 +1,74 @@
+{
+  "notebook": "probabilistic_matrix_factorization",
+  "examples_revision": "ab4b347e91b648c84d4dd763625e0bb54ac4cdd5",
+  "backend": "mojo",
+  "seed": 100,
+  "environment": {
+    "os": "Linux",
+    "os_version": "6.18.64",
+    "machine": "x86_64",
+    "cpu": "",
+    "ncpu": 9,
+    "python": "3.12.16",
+    "packages": {
+      "pymc": "6.5.1",
+      "pytensor": "3.4.1",
+      "numpy": "2.5.5",
+      "nutpie": "0.16.11",
+      "numpyro": "0.22.0",
+      "jax": "0.12.2",
+      "arviz": "1.4.0"
+    },
+    "repo_sha": "51f3c5ef6f4c888865889302cfb1ef2370aa9de6",
+    "id": "a2d137e44139"
+  },
+  "kernel": {
+    "tier": "A",
+    "missing_ops": [],
+    "compiled": true,
+    "dim": 26250,
+    "compile_s": 0.14633652999964397,
+    "lib_cache_hit": true,
+    "symbol": "gal_probabilisticmatrixf",
+    "logp_check": {
+      "match": true,
+      "n_points": 20,
+      "n_finite": 20,
+      "rtol": 1e-10,
+      "max_rel_err_logp": 1.4700976262017882e-13,
+      "max_rel_err_grad": 1.3030258445025924e-13,
+      "n_nonfinite_grad": 0,
+      "mismatch": []
+    }
+  },
+  "chains": 4,
+  "load_before": [
+    5.14794921875,
+    6.38427734375,
+    5.38916015625
+  ],
+  "draws": 500,
+  "tune": 500,
+  "wall_s": 337.5208826099997,
+  "sample_s": 336.546137385,
+  "load_after": [
+    7.07177734375,
+    7.75146484375,
+    6.37841796875
+  ],
+  "max_rhat": 3.7173357033685686,
+  "min_bulk_ess": 4.398219096546279,
+  "divergences": 0,
+  "final_train_rmse": 0.779316193753639,
+  "final_test_rmse": 0.9201299141529811,
+  "pmf_map_rmse": 1.1406165786114963,
+  "run_context": {
+    "cpu": "AMD EPYC 9V74",
+    "host": "shared Linux VM",
+    "scope": "single-backend diagnostic",
+    "source": "environment.repo_sha plus the packed draw driver, Python wrapper and notebook runner in this change",
+    "mojo_compiler": "1.2.0",
+    "sampler_sha256": "0c48be8a02f79919e07060edd0e0751baf7f44acbe3e35ef908d698a17e59ac1",
+    "interpretation": "Poor factor mixing despite zero divergences. This run does not establish convergence or a comparative speedup."
+  }
+}

@@ -193,9 +193,39 @@ pixi run --locked python bench/posteriordb/sweep.py --fetch
 pixi run --locked python bench/posteriordb/sweep.py --reps 5 --out "$OUT/posteriordb.json"
 ```
 
-Review all 28 reference comparisons and load averages in the JSON. An explicit
+Review all 28 posteriordb reference comparisons and load averages in the JSON. An explicit
 `--out` keeps the new coverage and ranking tables beside their records and
 preserves the previous published sweep.
+
+### MovieLens diagnostic
+
+To check the 26,250-parameter MovieLens model by itself, run the following
+command from a fresh, isolated gallery environment after `gallery-fetch` and
+`build-sampler`. It executes the pinned notebook in the current Python process.
+It replaces the single sampling call with four Mojo chains, checks the log
+density and gradient against PyMC at 20 points, and keeps the notebook's 500
+warmup and 500 retained draws. The report includes diagnostics for both factor
+matrices and the notebook's prediction errors. Keep this separate from the
+multi-sampler comparison. The notebook expects an xarray Dataset for its
+prediction step, so the runner gives it the posterior group of the DataTree
+as a Dataset with the original chain and draw axes.
+
+```bash
+pixi run --locked -e gallery python bench/gallery/pmf.py --seed 100 --out "$OUT/pmf.json"
+```
+
+The separate Linux run in `bench/gallery/pmf_linux_x86_64.json` reached the
+last cell. Test RMSE was 0.9201 for the posterior predictions and 1.1406 for
+the notebook's maximum a posteriori estimate. **The latent factors did not
+mix well.** There were no divergences, but the largest R-hat across their
+26,250 coordinates was 3.72 and the smallest bulk ESS was 4.4. Prediction
+error alone cannot establish convergence.
+
+This single run used a shared AMD EPYC VM and a cached model library.
+Sampling took 336.55 seconds. The Python sampling call took 337.52 seconds
+including trace conversion. Both exclude the separate diagnostics and the
+prediction loop. The historical gallery tables still describe the original
+timed-out attempt. There is no paired timing for this notebook yet.
 
 ## Equal-sized GPU datasets
 
