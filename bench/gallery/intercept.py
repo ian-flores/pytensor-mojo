@@ -76,7 +76,7 @@ def fingerprint() -> dict:
     except FileNotFoundError:
         sampler = None
     source = benchmark_source.snapshot(
-        ROOT, extra_patterns=("bench/gallery/*.py", "bench/gallery_census.jsonl"), sampler=sampler
+        ROOT, extra_patterns=("bench/gallery/*.py", "bench/gallery/*.mojo", "bench/gallery_census.jsonl"), sampler=sampler
     )
     vers = {}
     for p in ("pymc", "pytensor", "numpy", "nutpie", "numpyro", "jax", "blackjax", "arviz", "pymc-bart", "bambi"):

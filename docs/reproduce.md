@@ -273,7 +273,36 @@ explains part of the coordinate disagreement, yet 28.43% of held-out
 conditional means still cross the R-hat threshold. Of those 10,000
 predictions, 1,588 have bulk ESS below 400. This single seed does not
 establish convergence or isolate a backend defect. Keep the run out of the
-timing comparison. A longer run should check the same ratings directly.
+timing comparison.
+
+#### Longer MovieLens chains
+
+**Longer chains helped. The blocked sampler cleared both prediction checks
+on two seeds.** With four chains, extending each NUTS chain from 500 to
+2,000 retained draws reduced the number of held-out conditional means with
+R-hat of at least 1.01 from 2,843 to 855. The first 500 draws of the longer
+run reproduced the earlier prediction diagnostics exactly.
+
+| Sampler | Seed | Draws per chain | R-hat ≥ 1.01 | Worst R-hat | Bulk ESS < 400 | Min bulk ESS | Largest chain gap in stars |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| NUTS | 100 | 500 | 2,843 | 1.3128 | 1,588 | 10 | 0.742 |
+| NUTS | 100 | 2,000 | 855 | 1.1516 | 432 | 18 | 0.636 |
+| Blocked Gibbs | 100 | 2,000 | 1,518 | 1.2410 | 819 | 12 | 0.676 |
+| Overrelaxed, one sweep | 100 | 2,000 | 53 | 1.0343 | 23 | 141 | 0.375 |
+| Overrelaxed, 16 sweeps | 100 | 2,000 | 0 | 1.0017 | 0 | 1,902 | 0.082 |
+| Overrelaxed, 16 sweeps | 101 | 2,000 | 0 | 1.0019 | 0 | 1,987 | 0.069 |
+
+Counts cover all 10,000 held-out ratings. The last column gives the largest
+range across four chain means for a single rating. Ordinary blocked Gibbs
+did worse than longer NUTS. Moving across each conditional mean with
+correlation −0.8 helped substantially at the same number of Gibbs sweeps.
+The last two rows do 16 times as many post-warmup sweeps, retaining every
+sixteenth state. These runs assess mixing at different computational budgets.
+
+This sampler relies on the pinned model's Gaussian conditionals and
+isotropic priors. The standard NUTS path and gallery comparison are
+unchanged. See the [method and reproduction commands](https://github.com/ian-flores/pytensor-mojo/blob/main/bench/gallery/pmf_study.md)
+and [aggregate results](https://github.com/ian-flores/pytensor-mojo/blob/main/bench/gallery/pmf_study_linux_x86_64.json).
 
 ## Equal-sized GPU datasets
 

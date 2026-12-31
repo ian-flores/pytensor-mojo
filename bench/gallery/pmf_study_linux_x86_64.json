@@ -1,0 +1,329 @@
+{
+  "notebook": "probabilistic_matrix_factorization",
+  "examples_revision": "ab4b347e91b648c84d4dd763625e0bb54ac4cdd5",
+  "repo_sha": "d213058c8bb09ca0be896d1d17509016cc106d30",
+  "scope": "MovieLens convergence study. No speed comparison. Measurements use conditional means before noise or clipping.",
+  "source": "Sampler and notebook setup on the recorded commit plus the blocked kernel and study code in this change. Seed 100 diagnostics were run on saved draws, seed 101 with pmf_study.py.",
+  "platform": "Linux x86-64 AMD EPYC 9V74 shared VM",
+  "python": "3.12.16",
+  "packages": {
+    "pymc": "6.5.1",
+    "pytensor": "3.4.1",
+    "numpy": "2.5.5",
+    "numba": "0.67.0",
+    "nutpie": "0.16.11",
+    "arviz-stats": "1.4.0",
+    "mojo-compiler": "1.2.0"
+  },
+  "driver_sha256": "0c48be8a02f79919e07060edd0e0751baf7f44acbe3e35ef908d698a17e59ac1",
+  "block_source_sha256": "73d63cd50edcdd3fc2f507d7d001f0a47da30f387f94f94a45b9cf082de26e67",
+  "held_out_sha256": "e0899ff6c41f58109813853ccd7f12ca0ef9a8965d65395e538cd522830a4020",
+  "precisions": {
+    "alpha_u": 14.248924693498209,
+    "alpha_v": 14.314066518036178,
+    "alpha": 2
+  },
+  "kernel_check": {
+    "match": true,
+    "n_points": 20,
+    "n_finite": 20,
+    "rtol": 1e-10,
+    "max_rel_err_logp": 1.3790136201150138e-14,
+    "max_rel_err_grad": 1.3030258445025924e-13,
+    "n_nonfinite_grad": 0,
+    "mismatch": []
+  },
+  "conditional_check": {
+    "points_per_block": 20,
+    "max_abs_center_gradient": 1.1599894862005983e-12,
+    "max_rel_whitening_error": 1.2454106262688465e-14
+  },
+  "previous": "pmf_mixing_linux_x86_64.json",
+  "nuts_first_500": {
+    "held_out_means": {
+      "count": 10000,
+      "median_rhat": 1.0048179275838676,
+      "p95_rhat": 1.0401407777606666,
+      "max_rhat": 1.3127970930741462,
+      "rhat_ge_1_01": 2843,
+      "min_bulk_ess": 9.980595362195821,
+      "median_bulk_ess": 1059.9326028973283,
+      "bulk_ess_lt_400": 1588,
+      "chain_mean_rmse": [
+        0.9279264630596559,
+        0.9277562548739264,
+        0.9284040468240166,
+        0.9282132476722927
+      ],
+      "max_chain_mean_range": 0.742462144646165,
+      "p95_chain_mean_range": 0.18634753333517887
+    },
+    "draw_rmse": {
+      "count": 1,
+      "median_rhat": 1.0024323792374312,
+      "p95_rhat": 1.0024323792374312,
+      "max_rhat": 1.0024323792374312,
+      "rhat_ge_1_01": 0,
+      "min_bulk_ess": 1321.3012950230705,
+      "median_bulk_ess": 1321.3012950230705,
+      "bulk_ess_lt_400": 0
+    }
+  },
+  "runs": [
+    {
+      "sampler": "nuts",
+      "seed": 100,
+      "tune": 500,
+      "draws": 2000,
+      "chains": 4,
+      "divergences": 0,
+      "max_depth_hits": 0,
+      "mixing": {
+        "held_out_means": {
+          "count": 10000,
+          "median_rhat": 1.0015630815909924,
+          "p95_rhat": 1.0141891955642994,
+          "max_rhat": 1.1515565213054537,
+          "rhat_ge_1_01": 855,
+          "min_bulk_ess": 18.413084511035574,
+          "median_bulk_ess": 3850.7951646744887,
+          "bulk_ess_lt_400": 432,
+          "chain_mean_rmse": [
+            0.9282439706563657,
+            0.9269376739001677,
+            0.9276865463520562,
+            0.9280738448985081
+          ],
+          "max_chain_mean_range": 0.6357598757557099,
+          "p95_chain_mean_range": 0.09632325839824628
+        },
+        "draw_rmse": {
+          "count": 1,
+          "median_rhat": 1.0013802132627792,
+          "p95_rhat": 1.0013802132627792,
+          "max_rhat": 1.0013802132627792,
+          "rhat_ge_1_01": 0,
+          "min_bulk_ess": 3086.822924400252,
+          "median_bulk_ess": 3086.822924400252,
+          "bulk_ess_lt_400": 0
+        },
+        "factor_row_norms": {
+          "count": 2625,
+          "median_rhat": 1.0005463195781432,
+          "p95_rhat": 1.0053597588808956,
+          "max_rhat": 1.0895139330634336,
+          "rhat_ge_1_01": 58,
+          "min_bulk_ess": 29.792935564940475,
+          "median_bulk_ess": 5709.931871776324,
+          "bulk_ess_lt_400": 35
+        },
+        "aligned_coordinates": {
+          "count": 26250,
+          "median_rhat": 1.0013340071493373,
+          "p95_rhat": 1.0182065927355748,
+          "max_rhat": 1.1336705472207849,
+          "rhat_ge_1_01": 2778,
+          "min_bulk_ess": 25.871270440153207,
+          "median_bulk_ess": 3990.5128524430556,
+          "bulk_ess_lt_400": 1810
+        },
+        "raw_coordinates": {
+          "count": 26250,
+          "median_rhat": 1.7600585331490015,
+          "p95_rhat": 2.3936189139145267,
+          "max_rhat": 3.4626951251777007,
+          "rhat_ge_1_01": 25874,
+          "min_bulk_ess": 4.4011506222728185,
+          "median_bulk_ess": 6.006763845077161,
+          "bulk_ess_lt_400": 25840
+        }
+      }
+    },
+    {
+      "sampler": "blocked",
+      "seed": 100,
+      "tune": 500,
+      "draws": 2000,
+      "chains": 4,
+      "rho": 0.0,
+      "sweeps": 1,
+      "mixing": {
+        "held_out_means": {
+          "count": 10000,
+          "median_rhat": 1.0023539203813,
+          "p95_rhat": 1.0218938236989985,
+          "max_rhat": 1.2409549874498773,
+          "rhat_ge_1_01": 1518,
+          "min_bulk_ess": 12.302038760106793,
+          "median_bulk_ess": 3409.0428757690197,
+          "bulk_ess_lt_400": 819,
+          "chain_mean_rmse": [
+            0.9271848713446008,
+            0.9280134769402877,
+            0.9270474218889181,
+            0.928014732136031
+          ],
+          "max_chain_mean_range": 0.6763313330697476,
+          "p95_chain_mean_range": 0.12221439088005115
+        },
+        "draw_rmse": {
+          "count": 1,
+          "median_rhat": 1.0045458809247492,
+          "p95_rhat": 1.0045458809247492,
+          "max_rhat": 1.0045458809247492,
+          "rhat_ge_1_01": 0,
+          "min_bulk_ess": 2367.2266198340926,
+          "median_bulk_ess": 2367.2266198340926,
+          "bulk_ess_lt_400": 0
+        }
+      }
+    },
+    {
+      "sampler": "blocked",
+      "seed": 100,
+      "tune": 500,
+      "draws": 2000,
+      "chains": 4,
+      "rho": -0.8,
+      "sweeps": 1,
+      "mixing": {
+        "held_out_means": {
+          "count": 10000,
+          "median_rhat": 1.0003592660091027,
+          "p95_rhat": 1.0032862976984949,
+          "max_rhat": 1.0343314731819089,
+          "rhat_ge_1_01": 53,
+          "min_bulk_ess": 141.20375702094967,
+          "median_bulk_ess": 14082.112809953614,
+          "bulk_ess_lt_400": 23,
+          "chain_mean_rmse": [
+            0.9275447893504167,
+            0.9271585848036265,
+            0.9275525876959811,
+            0.9279191569088725
+          ],
+          "max_chain_mean_range": 0.3745220582450215,
+          "p95_chain_mean_range": 0.05617960366307989
+        },
+        "draw_rmse": {
+          "count": 1,
+          "median_rhat": 1.0005650500811891,
+          "p95_rhat": 1.0005650500811891,
+          "max_rhat": 1.0005650500811891,
+          "rhat_ge_1_01": 0,
+          "min_bulk_ess": 8540.036307972015,
+          "median_bulk_ess": 8540.036307972015,
+          "bulk_ess_lt_400": 0
+        }
+      }
+    },
+    {
+      "sampler": "blocked",
+      "seed": 100,
+      "tune": 500,
+      "draws": 2000,
+      "chains": 4,
+      "rho": -0.8,
+      "sweeps": 16,
+      "mixing": {
+        "held_out_means": {
+          "count": 10000,
+          "median_rhat": 1.0001155305457368,
+          "p95_rhat": 1.000657825244169,
+          "max_rhat": 1.001714402994017,
+          "rhat_ge_1_01": 0,
+          "min_bulk_ess": 1901.5751481329355,
+          "median_bulk_ess": 7745.022290616888,
+          "bulk_ess_lt_400": 0,
+          "chain_mean_rmse": [
+            0.9276953567753071,
+            0.9276089469163108,
+            0.9276373802738878,
+            0.9275255690701482
+          ],
+          "max_chain_mean_range": 0.0816721924259638,
+          "p95_chain_mean_range": 0.026598868127905566
+        },
+        "draw_rmse": {
+          "count": 1,
+          "median_rhat": 1.000129029883008,
+          "p95_rhat": 1.000129029883008,
+          "max_rhat": 1.000129029883008,
+          "rhat_ge_1_01": 0,
+          "min_bulk_ess": 7577.700053098667,
+          "median_bulk_ess": 7577.700053098667,
+          "bulk_ess_lt_400": 0
+        },
+        "factor_row_norms": {
+          "count": 2625,
+          "median_rhat": 1.0001086697198298,
+          "p95_rhat": 1.0006148048835282,
+          "max_rhat": 1.0016955545346016,
+          "rhat_ge_1_01": 0,
+          "min_bulk_ess": 2899.0857224848774,
+          "median_bulk_ess": 7818.9976651353045,
+          "bulk_ess_lt_400": 0
+        },
+        "aligned_coordinates": {
+          "count": 26250,
+          "median_rhat": 1.000141084600381,
+          "p95_rhat": 1.0007468052331598,
+          "max_rhat": 1.002955102517861,
+          "rhat_ge_1_01": 0,
+          "min_bulk_ess": 2090.6043600908433,
+          "median_bulk_ess": 7616.910337059739,
+          "bulk_ess_lt_400": 0
+        },
+        "raw_coordinates": {
+          "count": 26250,
+          "median_rhat": 1.0001415326274876,
+          "p95_rhat": 1.0007538844556252,
+          "max_rhat": 1.0019741517280372,
+          "rhat_ge_1_01": 0,
+          "min_bulk_ess": 6513.158773524982,
+          "median_bulk_ess": 7963.61687611299,
+          "bulk_ess_lt_400": 0
+        }
+      }
+    },
+    {
+      "sampler": "blocked",
+      "seed": 101,
+      "draws": 2000,
+      "tune": 500,
+      "chains": 4,
+      "rho": -0.8,
+      "sweeps": 16,
+      "mixing": {
+        "held_out_means": {
+          "count": 10000,
+          "median_rhat": 1.0001137694394153,
+          "p95_rhat": 1.0006653129596816,
+          "max_rhat": 1.001867619006771,
+          "rhat_ge_1_01": 0,
+          "min_bulk_ess": 1986.8623466621889,
+          "median_bulk_ess": 7749.620270449728,
+          "bulk_ess_lt_400": 0,
+          "chain_mean_rmse": [
+            0.9274353415356659,
+            0.9276242134528863,
+            0.9275967409876159,
+            0.9277049080924095
+          ],
+          "max_chain_mean_range": 0.06878889524644008,
+          "p95_chain_mean_range": 0.026068502836882765
+        },
+        "draw_rmse": {
+          "count": 1,
+          "median_rhat": 0.9999700152244455,
+          "p95_rhat": 0.9999700152244455,
+          "max_rhat": 0.9999700152244455,
+          "rhat_ge_1_01": 0,
+          "min_bulk_ess": 7111.560930963951,
+          "median_bulk_ess": 7111.560930963951,
+          "bulk_ess_lt_400": 0
+        }
+      }
+    }
+  ]
+}

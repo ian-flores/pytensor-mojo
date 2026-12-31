@@ -41,7 +41,7 @@ def gallery(tmp_path, monkeypatch):
                            notebooks="example", offline=False, as_written_only=True)
 
 
-@pytest.mark.parametrize("file", ["bench/gallery/timing.py", "mojo-nuts", "example.ipynb"])
+@pytest.mark.parametrize("file", ["bench/gallery/timing.py", "bench/gallery/pmf_block.mojo", "mojo-nuts", "example.ipynb"])
 def test_resume_after_local_edit(gallery, tmp_path, monkeypatch, file):
     timing.run(gallery)
     data = gallery.out.read_bytes()

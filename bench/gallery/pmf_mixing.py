@@ -41,13 +41,7 @@ def _rotations(u, v):
 
 def mixing(u, v, test, block=64):
     """Compare consistently oriented factors, row lengths and held-out signals."""
-    if (u.ndim != 4 or v.ndim != 4 or u.shape[:2] != v.shape[:2] or u.shape[-1] != v.shape[-1]
-            or test.shape != (u.shape[2], v.shape[2]) or block < 1):
-        raise ValueError("incompatible PMF shapes or block size")
-    users, items = np.where(~np.isnan(test))
-    ratings = test[users, items]
-    if not ratings.size or not np.isfinite(ratings).all():
-        raise ValueError("expected finite held-out ratings")
+    predictions = held_out(u, v, test, block)
 
     def rows():
         for factors in (u, v):
@@ -57,6 +51,19 @@ def mixing(u, v, test, block=64):
     norms = summarize_blocks(np.linalg.norm(x, axis=-1) for x in rows())
     rotations = _rotations(u, v)
     aligned = summarize_blocks(x @ rotations for x in rows())
+    return {"factor_row_norms": norms, "aligned_coordinates": aligned, **predictions}
+
+
+def held_out(u, v, test, block=64):
+    """Compute the same predictive checks without needing any coordinate diagnostics."""
+    if (u.ndim != 4 or v.ndim != 4 or u.shape[:2] != v.shape[:2] or u.shape[-1] != v.shape[-1]
+            or test.shape != (u.shape[2], v.shape[2]) or block < 1):
+        raise ValueError("incompatible PMF shapes or block size")
+    users, items = np.where(~np.isnan(test))
+    ratings = test[users, items]
+    if not ratings.size or not np.isfinite(ratings).all():
+        raise ValueError("expected finite held-out ratings")
+
     chain_sse = np.zeros(u.shape[0])
     draw_sse = np.zeros(u.shape[:2])
     spreads = []
@@ -72,10 +79,9 @@ def mixing(u, v, test, block=64):
             draw_sse[:] += np.square(pred - ratings[part]).sum(axis=-1)
             yield pred
 
-    held_out = summarize_blocks(signals())
+    summary = summarize_blocks(signals())
     spread = np.concatenate(spreads)
-    held_out.update(chain_mean_rmse=np.sqrt(chain_sse / ratings.size).tolist(),
-                    max_chain_mean_range=float(spread.max()),
-                    p95_chain_mean_range=float(np.quantile(spread, 0.95)))
-    return {"factor_row_norms": norms, "aligned_coordinates": aligned,
-            "held_out_means": held_out, "draw_rmse": summarize_blocks([np.sqrt(draw_sse / ratings.size)])}
+    summary.update(chain_mean_rmse=np.sqrt(chain_sse / ratings.size).tolist(),
+                   max_chain_mean_range=float(spread.max()),
+                   p95_chain_mean_range=float(np.quantile(spread, 0.95)))
+    return {"held_out_means": summary, "draw_rmse": summarize_blocks([np.sqrt(draw_sse / ratings.size)])}
